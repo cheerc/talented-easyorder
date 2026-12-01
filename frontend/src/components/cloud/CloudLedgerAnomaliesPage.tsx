@@ -44,11 +44,6 @@ function AnomalyItem({ anomaly, onOpenDayClose, onOpenPostCloseEntry }: {
         </p>
         <div className="cloud-ledger-anomalies__actions">
           <Button type="button" variant="secondary" onClick={() => onOpenDayClose(anomaly.dayId)}>到日結頁處理 {anomaly.dayId}</Button>
-          {anomaly.status === 'open' && (
-            <Button type="button" variant="ghost" onClick={() => onOpenDayClose(anomaly.dayId)} data-testid={`anomaly-mark-backfill-${anomaly.dayId}`}>
-              開始補登這一天，補登剩下的交易（{anomaly.dayId}）
-            </Button>
-          )}
         </div>
       </li>
     );

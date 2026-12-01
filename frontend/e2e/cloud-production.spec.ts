@@ -1693,9 +1693,9 @@ test.describe('P11c2b Cloud Backfill', () => {
       await enterSystem(page);
       await expect(page.locator('.operator-strip')).toBeVisible();
 
-      // 1. 異常頁：過去沒關帳的日子有「開始補登這一天」
+      // 1. 異常頁：從尚未關帳的卡片前往該日的日結頁
       await accountCheck(page);
-      await page.getByTestId(`anomaly-mark-backfill-${gap}`).click();
+      await page.getByRole('button', { name: `到日結頁處理 ${gap}`, exact: true }).click();
 
       // 2. 日結頁：補登原因必填，標記成功後可以到訂餐頁
       const main = page.getByRole('main', { name: '雲端日結' });
