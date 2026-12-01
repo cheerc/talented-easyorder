@@ -124,14 +124,19 @@ describe('CloudLedgerAnomaliesPage', () => {
     expect(screen.getByTestId('gap-days-2026-12-01')).toHaveTextContent('共 59 天，這裡先列出最早的 2 天');
   });
 
-  it('offers to mark an open past day as backfilled, but not a reopened one', () => {
+  it.each([
+    ['open', '2026-10-14'],
+    ['reopened', '2026-10-15'],
+  ] as const)('尚未關帳（%s）只提供一個處理動作，並前往 %s 的日結頁', (status, dayId) => {
     const { onOpenDayClose } = renderPage(ready([
-      { kind: 'unclosed-past-day', dayId: '2026-10-14', status: 'open', openingCash: 1200, activeTransactionCount: 2 },
-      { kind: 'unclosed-past-day', dayId: '2026-10-15', status: 'reopened', openingCash: 1200, activeTransactionCount: 2 },
+      { kind: 'unclosed-past-day', dayId, status, openingCash: 1200, activeTransactionCount: 2 },
     ]));
-    fireEvent.click(screen.getByTestId('anomaly-mark-backfill-2026-10-14'));
-    expect(onOpenDayClose).toHaveBeenCalledWith('2026-10-14');
-    expect(screen.queryByTestId('anomaly-mark-backfill-2026-10-15')).not.toBeInTheDocument();
+    const card = within(screen.getByRole('listitem'));
+    const action = card.getByRole('button', { name: `到日結頁處理 ${dayId}`, exact: true });
+    const help = card.getByRole('button', { name: '處理方式說明', exact: true });
+    expect(card.getAllByRole('button').filter(button => button !== help)).toHaveLength(1);
+    fireEvent.click(action);
+    expect(onOpenDayClose).toHaveBeenCalledExactlyOnceWith(dayId);
   });
 
   it('says more when the opening is higher than the last close', () => {
