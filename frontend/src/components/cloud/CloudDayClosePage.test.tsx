@@ -1201,6 +1201,7 @@ describe('CloudDayClosePage: aligned close of a backfilled day (contract §14)',
     renderAt(gap);
     expect(await screen.findByTestId('backfill-align-target')).toHaveTextContent('須等於 2026-10-16 的開帳現金 NT$ 950');
     expect(repository.findNextOpened).toHaveBeenCalledWith(gap);
+    expect(screen.getByTestId('backfill-align')).toHaveClass('cloud-day-close__notice');
     const form = screen.getByRole('form', { name: `${gap} 關帳` });
     expect(within(form).getByRole('textbox', { name: /實點現金/ })).toHaveValue('950');
     expect(screen.queryByTestId('backfill-align-gap')).not.toBeInTheDocument();
@@ -1239,6 +1240,9 @@ describe('CloudDayClosePage: aligned close of a backfilled day (contract §14)',
     const onOpenOrders = vi.fn();
     renderAt(gap, { onOpenOrders });
     const gapNote = await screen.findByTestId('backfill-align-gap');
+    const alert = gapNote.closest('[role="alert"]');
+    expect(alert).toBeInTheDocument();
+    expect(alert?.closest('.cloud-day-close__notice')).toBeNull();
     expect(gapNote).toHaveTextContent('2026-10-16 已經開帳，開帳現金是 NT$ 950');
     expect(gapNote).toHaveTextContent('2026-10-14 的應有現金是 NT$ 1,000，多了 NT$ 50，所以還不能關帳');
     expect(gapNote).toHaveTextContent('2026-10-14 收店後到 2026-10-16 開店前的現金去向');
@@ -1348,6 +1352,7 @@ describe('CloudDayClosePage: aligned close of a backfilled day (contract §14)',
     repository.findNextOpened.mockResolvedValue({ next: null, seq: 20 });
     renderAt(gap);
     expect(await screen.findByTestId('backfill-align-target')).toHaveTextContent('之後沒有已開帳的日子');
+    expect(screen.getByTestId('backfill-align')).toHaveClass('cloud-day-close__notice');
     const form = screen.getByRole('form', { name: `${gap} 關帳` });
     expect(within(form).getByRole('textbox', { name: /實點現金/ })).toHaveValue('950');
     fireEvent.click(within(form).getByRole('button', { name: '確認關帳' }));
