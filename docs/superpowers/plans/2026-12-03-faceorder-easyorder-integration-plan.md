@@ -1,6 +1,6 @@
 # FaceOrder（Android）→ EasyOrder（Firebase Web）刷臉訂餐串接執行計畫
 
-日期：2026-12-03。狀態：**計畫，尚未實作**。本檔只存在 plan 分支 `plan/faceorder-easyorder-integration`，不併入 `main`。
+日期：2026-12-03。狀態：**計畫，尚未實作**（r2：併入 Operator 對 §8 待決問題的決定與 Gate 1 修正，見 §8 與 §9）。本檔只存在 plan 分支 `plan/faceorder-easyorder-integration`，不併入 `main`。
 
 - 計畫基準：talented-easyorder `origin/main` @ `368d8486487f4aaec32a4b9c28d3359311d63b2e`；talented-faceorder `origin/main` @ `f495d1373bf4c1d799159ac54f599ca65537fb9a`，以及待合併分支 `origin/feat/face-circle-avatar` @ `15e5a3c2989d2f3c39adfdbfe8141180df19b27a`（faceorder 各 phase 以這個分支的內容為準，見 Ruling R1）。
 - 來源：Investigation Report（DIAGNOSED，2026-12-03，方案 A′）與 Operator 2026-12-03 決定（Dispatch Brief 轉述）。與 [`faceorder-handoff-spec.md`](../specs/faceorder-handoff-spec.md)（10/13）或 faceorder `docs/PLAN.md` §3 衝突之處（加訂一份、平板取消、Cloud Function、離線補送、照片上雲），以 Operator 決定為準。
@@ -51,7 +51,7 @@
 | faceorder 身分主鍵是 `orderCode`（最多 32 字），Room 版本 1、`exportSchema = false` | faceorder `app/src/main/java/tw/com/talented/faceorder/data/db/FaceOrderDatabase.kt`、`data/RegistrationRules.kt` |
 | faceorder 按鈕只呼叫 `SignalRepository.record` 寫本機訊號；「已訂餐」來自本機訊號 | faceorder `scan/ScanViewModel.kt` `act`、`onTerminal`；`data/SignalRepository.kt` |
 | faceorder Manifest 移除 `INTERNET`、`ACCESS_NETWORK_STATE` 與 ORT telemetry，關閉備份與裝置轉移 | faceorder `app/src/main/AndroidManifest.xml`、`res/xml/data_extraction_rules.xml` |
-| faceorder 是 public repo，機密只放 `local-data/`（gitignore＋pre-commit） | faceorder `CLAUDE.md`「本機機密資料」、`.gitignore` |
+| faceorder `CLAUDE.md` 寫 public，但 GitHub 實際可見性為 **private**（`gh repo view cheerc/talented-faceorder --json visibility` → `PRIVATE`，2026-12-03）；easyorder 為 **public**。faceorder 仍以「當作公開」處理機密：只放 `local-data/`（gitignore＋pre-commit） | faceorder `CLAUDE.md`「本機機密資料」、`.gitignore`；`gh repo view` |
 | faceorder 沒有 CI workflow；`:app` 單元測試用 JUnit 5，沒有 HTTP client 依賴 | faceorder `app/build.gradle.kts`、`gradle/libs.versions.toml` |
 
 ## 3. 契約（Phase 0 的作者照此寫進 spec）
@@ -301,7 +301,9 @@
 - `CLAUDE.md`：「相關專案」段改正（easyorder 路徑、身分是 `studentId` UUID 由櫃台綁定、不得擅改 easyorder）；「模型與資料保護」段把 Manifest 規則改成「`INTERNET` 只供 EasyOrder 通道；`ACCESS_NETWORK_STATE` 與 ORT telemetry 仍移除；驗收看合併後 Manifest 與 APK」；`local-data/` 清單加 `easyorder/`（連線設定）；指令清單加 `./gradlew :easyorderlink:test`（標明 P5 之後才存在）；文案規則改為「看到後台 `accepted` 才能顯示訂餐成功」。
 
 前置：`origin/feat/face-circle-avatar` 已併入 faceorder `main`（該分支改了 `docs/PLAN.md` 45 行）。
-驗證：`git diff --stat`；連結與路徑核對；public repo 檢查（沒有專案 ID、API key、email、真實姓名）。
+- `CLAUDE.md` 的「這個 repo 是 **public**」敘述改為與 GitHub 實際可見性一致（目前 private），但保留「當作公開、機密只放 `local-data/`」的規則。
+
+驗證：`git diff --stat`；連結與路徑核對；機密檢查（沒有專案 ID、API key、email、真實姓名）。
 
 ### P1 — easyorder：Rules 與契約 fixture（High-Risk）
 
@@ -550,12 +552,23 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 ./gradlew :app:assembleDebugAndroidTest   # P6、P7：instrumented 測試只編譯
 ```
 
-P5 的 Emulator 契約測試（在 easyorder worktree 的 `frontend/` 執行，easyorder 需在 P1 合併後的 commit）：
+P5 的 Emulator 契約測試（Gate 1 修正：作者只在**自己的 faceorder worktree** 內執行，不進入 easyorder 的 worktree 或 primary checkout；easyorder 只以 `git -C` 唯讀取 P1 合併 commit `<P1_SHA>` 的檔案，寫到 faceorder worktree 的 `build/`，不提交）：
 
 ```bash
-npx firebase emulators:exec --project demo-easyorder --config ../firebase.json --only auth,firestore \
-  "cd <faceorder worktree 絕對路徑> && EASYORDER_EMULATOR=1 ./gradlew :easyorderlink:test --rerun"
+E=/Users/cheerc/repos/talented-easyorder
+mkdir -p build/easyorder-contract
+git -C "$E" show <P1_SHA>:firestore.rules > build/easyorder-contract/firestore.rules
+cat > build/easyorder-contract/firebase.json <<'JSON'
+{ "firestore": { "rules": "firestore.rules" },
+  "emulators": { "auth": { "port": 9099 }, "firestore": { "port": 8080 }, "ui": { "enabled": false } } }
+JSON
+# firebase-tools 版本釘在 easyorder P1 commit 的 frontend/package-lock.json 所記版本（以 git -C show 讀出）
+npx -y firebase-tools@<版本> emulators:exec --project demo-easyorder \
+  --config build/easyorder-contract/firebase.json --only auth,firestore \
+  "EASYORDER_EMULATOR=1 ./gradlew :easyorderlink:test --rerun"
 ```
+
+埠號以 easyorder `firebase.json` 的 `emulators` 設定為準（實作時用 `git -C` 核對後照抄）。
 
 P6 的 Manifest 與 APK 檢查：
 
@@ -600,21 +613,21 @@ faceorder 沒有 CI；PR 內貼出上列命令的實際結果。提交前確認 
 | Keystore | 解除安裝或換機後金鑰消失 | 維持現狀（重新註冊）；P9 提供密碼保護的匯出 |
 | Room migration | 版本 1→2 失敗會讓 App 無法啟動 | 只加一個可為 null 的欄位與索引；JVM SQL 測試＋匯出 schema；失敗時資料仍在，可裝修正版；instrumented 測試待 Operator 執行 |
 | 網路權限 | ORT telemetry 可能因此可用 | provider 維持移除；P6 檢查 APK |
-| public repo | 專案 ID、API key、帳號進版控 | 只放 `local-data/easyorder/`；fixture 只用 `demo-easyorder` 與合成資料；pre-commit |
+| 機密進版控 | 專案 ID、API key、帳號進版控（easyorder 是 public；faceorder 雖為 private 仍當作公開處理） | 只放 `local-data/easyorder/`；fixture 只用 `demo-easyorder` 與合成資料；pre-commit |
 | 櫃台操作被打斷 | 刷臉訂單讓營業日版本前進，櫃台草稿送出遇版本衝突 | 既有行為是重讀並請操作者再確認，不會重複入帳；P4 以測試記錄；是否要再優化見 Q6 |
 | `feat/face-circle-avatar` 未合併 | faceorder 各 phase 的基準不同 | R1：列為前置；合併後內容若與 `15e5a3c` 不同，先重新核對 P6、P7 的檔案清單 |
 | 單一 consumer 失效 | 瀏覽器沒有 Web Locks 或分頁被瀏覽器凍結 | 不啟動或心跳停止 → 平板在送出前拒絕 |
 
 ## 7. Rulings
 
-- **R1**：faceorder 所有 phase（含 P0b）以 `origin/feat/face-circle-avatar` 併入 `main` 為前置，並依該分支內容規劃 — 該分支改了 `data/`、`db/`、`scan/`、`register/` 與 `docs/PLAN.md`，和本計畫重疊（Dispatch Brief 指定）。
+- **R1**：faceorder 所有 phase（含 P0b）以 `origin/feat/face-circle-avatar` 併入 `main` 為前置，並依該分支內容規劃 — 該分支改了 `data/`、`db/`、`scan/`、`register/` 與 `docs/PLAN.md`，和本計畫重疊（Dispatch Brief 指定）。Operator 2026-12-03 指示由 Coordinator 安排該分支以一般 PR＋獨立 review 流程併入 faceorder `main`。
 - **R2**：Phase 0 拆成 P0a（easyorder）與 P0b（faceorder）兩個 Docs PR；契約全文只在 easyorder spec，faceorder 文件以固定 commit 連結引用 — 一個 PR 只能在一個 repo，且避免同一契約兩份。
 - **R3**：命令與事件結果分兩次寫入，不放進同一個 transaction — `CreateOrder` 的 Rules 存取已 19/20、command create 單筆已 10/10（`docs/ops/p05-rules-budget.md`），依該文件不靠快取的算法，事件文件即使只在 transaction 內被讀，commit 時的 VerifyMutation 也會多出持有人檢查的 2 次存取而超過 20。改以固定 `commandId`、receipt 先查、Rules 要求 `accepted` 必須有 receipt 來保證不重複與不虛報。
 - **R4**：不新增 command kind、不改交易欄位；刷臉訂單是 `sourceDevice: 'pc'`、備註「刷臉訂餐」的一般 `CreateOrder` — 避免動到帳務 Rules、備份 decoder／replay 與 27 種命令的矩陣；10/13 的 `ipad_handoff` 來源值不啟用。
 - **R5**：身分綁定放在雲端 `faceBindings`，由櫃台在 PC 確認；事件只帶 `enrollmentId` — 帳戶歸屬由 EasyOrder 端決定且可立即停用；平板不需要名冊投影（不必把全校姓名放進平板可讀的文件，也不必維護同步）；平板被入侵時也只能替已綁定的帳戶各訂一份。
 - **R6**：平板保留 `orderCode` 當本機唯一鍵與顯示用提示，另加 `enrollmentId` 欄位，不改主鍵 — 改主鍵要重建三張表並改寫辨識比對的鍵，對存有生物特徵中繼資料、沒有 migration 測試基礎的資料庫風險過高。
 - **R7**：平板用 Firebase Auth Email/Password 帳號＋`faceDevices` 白名單 — 與 staff 的 Google 規則天然互斥；換平板可沿用同一 UID；不需要 Google Play 登入設定。匿名登入的 UID 會隨重灌消失，不採用。
-- **R8**：平板用 REST（`HttpURLConnection`），不引入 Firebase Android SDK — 沒有離線寫入佇列、沒有本機快取、不依賴 Google Play services 與 `google-services.json`（public repo），純 JVM 模組可在 Mac 上對 Emulator 做契約測試。代價是用輪詢取代即時監聽。
+- **R8**：平板用 REST（`HttpURLConnection`），不引入 Firebase Android SDK — 沒有離線寫入佇列、沒有本機快取、不依賴 Google Play services 與 `google-services.json`（設定檔不進版控），純 JVM 模組可在 Mac 上對 Emulator 做契約測試。代價是用輪詢取代即時監聽。
 - **R9**：櫃台在線以獨立的 `faceStation/current` 心跳表示，不讓平板讀 `system/accessLease` — 不動租約 Rules；「有人持有租約」不等於「consumer 在跑」。
 - **R10**：「今天已訂」的判定是該帳戶當天有任何 active 的今日餐點訂單（不分櫃台或刷臉）；「其他餐點」與繳費不算 — 比 Coordinator 原 Ruling（只看刷臉訂單）更寬，因為它同時擋住「平板逾時後櫃台代訂、事件又被處理」的重複。Operator 可推翻（Q3）。
 - **R11**：平板不送營業日與時間，由櫃台端依伺服器時間決定 — 平板時鐘不可信，且 Rules 本來就只接受伺服器當天。
@@ -627,15 +640,22 @@ faceorder 沒有 CI；PR 內貼出上列命令的實際結果。提交前確認 
 - **R18**：P4 只提供最小畫面（狀態列、綁定管理、今日事件清單）；不做 10/13 的 F1 動態區、頂部燈號、F3 人臉欄 — Operator 要最簡可運作路徑。
 - **R19**：`EXPIRED` 要等 120 秒才寫 — 先前一次提交可能仍在途中，過早寫拒絕會和稍後落地的訂單矛盾；平板本來就在 25 秒自行逾時。
 
-## 8. 待決問題（不擋 P0；各自註明擋哪一段）
+## 8. Operator 決定（2026-12-03，原待決問題 Q1–Q10）
 
-- **Q1（擋 §5.4 與正式使用，不擋開發）**：是否同意在 Firebase 專案啟用 Email/Password 登入給平板帳號？啟用後任何人都能用公開 API key 自行註冊帳號，但沒有 `faceDevices` 文件就沒有任何權限；若 console 提供關閉自助註冊的選項，建議關閉。不同意的話 R7 要改案。
-- **Q2（擋 §5.4）**：平板在櫃台位置是否有可用的 Wi-Fi，且能連到 Google API？本計畫假設有。
-- **Q3**：R10 的「今天已訂」範圍是否接受？若要改回「只看刷臉訂單」，平板逾時後櫃台代訂的重複就只能靠人工。
-- **Q4**：註冊在平板、綁定在 PC 的兩段式流程是否接受？替代做法是把名冊投影給平板在平板上直接選帳戶，代價是姓名進到平板可讀的文件並多一套同步。
-- **Q5（擋 P9）**：是否同意 P9 的密碼保護匯出檔（解密後的照片與 embedding 以密碼金鑰重新加密後離開平板，經 USB 取出）？
-- **Q6**：刷臉訂單會讓櫃台正在編輯的那一筆在送出時遇到版本衝突而需要再按一次。要不要在整合驗證後另開工作，讓櫃台送出前先補讀營業日版本？
-- **Q7**：平板成功訊息用「{顯示名稱} 訂餐成功」是否合適？faceorder 現行文案規則禁止在後台確認前說成功；本契約是確認後才顯示。
-- **Q8（擋 P8）**：事件保留多久（提案 30 天）？或完全不清理。
-- **Q9**：faceorder 是 public repo，串接協定（集合名稱、欄位、流程）會公開；沒有機密，但請確認可以。
-- **Q10**：櫃台端建立的刷臉訂單，操作人顯示為當時持有租約的櫃台帳號、來源顯示為 PC，只靠備註「刷臉訂餐」區分，是否足夠？要獨立來源欄位就得改帳務 Rules 與備份格式（R4 的反面）。
+Operator 回覆「照 Coordinator 建議」。以下為定案，實作照此執行；與本檔前文衝突時以本節為準。
+
+- **Q1 → 同意**：整合驗證時在 `firebase-test` 啟用 Email/Password 登入給平板帳號（Operator 在 console 操作）；console 若可關閉自助註冊就關閉。R7 維持。
+- **Q2 → 假設成立**：櫃台位置的平板有可連 Google API 的 Wi-Fi；§5.4 實機時若不成立再回報。
+- **Q3 → 接受 R10**：「今天已訂」＝該帳戶當天有任何 active 今日餐點訂單（櫃台或刷臉皆算）。
+- **Q4 → 接受**：註冊在平板、綁定在 PC 的兩段式流程；不把名冊投影給平板。
+- **Q5 → 原則同意**：P9 採密碼保護匯出檔方向；細節（格式、迭代次數、衝突規則）在要做 P9 時另行確認，P9 仍為可選、不在主線。
+- **Q6 → 先接受現行行為**：刷臉訂單造成櫃台草稿送出需再確認一次；不在本計畫優化，整合驗證後若困擾再另開工作。P4 仍以測試記錄現行行為。
+- **Q7 → 接受**：成功訊息「{顯示名稱} 訂餐成功」，只在 `accepted` 後顯示。
+- **Q8 → 先不做 P8**：事件暫不清理；P8 保留為可選，日後需要再定保留天數。
+- **Q9 → 已解決**：faceorder 實際為 private、easyorder 為 public；契約全文本來就在 easyorder spec（public），內容不含機密，可公開。P0b 修正 faceorder `CLAUDE.md` 的可見性敘述（見 P0b）。
+- **Q10 → 接受**：刷臉訂單只以備註「刷臉訂餐」區分來源；不改帳務 Rules 與備份格式（R4 維持）。
+
+## 9. 修訂紀錄
+
+- r1 `47617cc8523abff69bf5ce46f617fce071593312`：Planner（claude-fable-5-2 high, one-shot）初版。
+- r2：Coordinator（acting Planner）併入 §8 Operator 決定；修正 faceorder 可見性事實（§2.3、P0b、R8、§6）；P5 Emulator 契約測試改為只在作者自己的 faceorder worktree 內執行（§5.3）；R1 補記分支併入方式。
