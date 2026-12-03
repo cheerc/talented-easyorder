@@ -22,7 +22,9 @@ const json = <T>(path: string) => JSON.parse(readFileSync(`${root}/${path}`, 'ut
 
 interface Shape { collection: string; where: string[]; orderBy: string[]; operations: string[] }
 const indexes = json<IndexConfig>('firestore.indexes.json');
-const shapes = json<{ shapes: Shape[] }>('docs/ops/p16-query-shapes.json').shapes;
+const p16Shapes = json<{ shapes: Shape[] }>('docs/ops/p16-query-shapes.json').shapes;
+const faceBridgeShapes = json<{ shapes: Shape[] }>('docs/ops/face-bridge-query-shapes.json').shapes;
+const shapes = [...p16Shapes, ...faceBridgeShapes];
 const footprints = json<{ fields: Record<string, string[]> }>('docs/ops/p16-storage-footprints.json');
 
 const fieldOf = (text: string) => text.split(' ')[0]!;
@@ -85,7 +87,7 @@ describe('P16e index coverage', () => {
 
   it('records shapes for the queries the production repositories run (a recorded set that is missing an operation is not a coverage proof)', () => {
     const operations = new Set(shapes.flatMap(shape => shape.operations));
-    for (const name of ['load.orders', 'load.report', 'load.accountHistory', 'load.auditDay', 'load.auditStudent', 'load.auditRange', 'load.rangeClosedDay', 'load.backupExport', 'load.ledgerScan', 'load.ledgerLookup', 'load.dayVendors', 'load.students']) {
+    for (const name of ['load.orders', 'load.report', 'load.accountHistory', 'load.auditDay', 'load.auditStudent', 'load.auditRange', 'load.rangeClosedDay', 'load.backupExport', 'load.ledgerScan', 'load.ledgerLookup', 'load.dayVendors', 'load.students', 'faceBridge.listBindings']) {
       expect(operations.has(name), name).toBe(true);
     }
   });

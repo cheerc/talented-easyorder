@@ -111,7 +111,7 @@ describe('App: 資料備份 in F3', () => {
     render(<App />);
     fireEvent.keyDown(window, { key: 'F3' });
     const buttons = within(settingsNav()).getAllByRole('button').map(button => button.textContent);
-    expect(buttons).toEqual(['學生', '菜單與開帳', '本機診斷', '資料備份']);
+    expect(buttons).toEqual(['學生', '菜單與開帳', '刷臉平板', '本機診斷', '資料備份']);
     fireEvent.click(within(settingsNav()).getByRole('button', { name: '資料備份' }));
     expect(await screen.findByRole('heading', { name: '資料備份' })).toBeVisible();
     expect(within(settingsNav()).getByRole('button', { name: '資料備份' })).toHaveAttribute('aria-current', 'page');
