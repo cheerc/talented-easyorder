@@ -383,6 +383,34 @@ describe('CloudFaceBridgePage', () => {
     expect(screen.queryByRole('combobox')).toBeNull();
   });
 
+  it('unlocks dialog and navigation and shows offline reason when bindEnrollment rejects with OFFLINE', async () => {
+    const user = userEvent.setup();
+    const onNavChange = vi.fn();
+    const pending = makeBinding({ label: '離線測試', bindingRevision: 1 });
+    mocks.listBindings
+      .mockResolvedValueOnce([pending])
+      .mockRejectedValueOnce(new FaceBridgeRepositoryError('OFFLINE', '無法連線確認刷臉綁定資料，請檢查網路後重試'));
+    mocks.bindEnrollment.mockRejectedValueOnce(
+      new FaceBridgeRepositoryError('OFFLINE', '無法連線儲存刷臉綁定變更，請重新載入確認最新狀態'),
+    );
+
+    render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" onNavigationStateChange={onNavChange} />);
+
+    const select = await screen.findByRole('combobox', { name: /離線測試/ });
+    await user.selectOptions(select, STUDENT_1.studentId);
+    const row = select.closest('li, tr') as HTMLElement;
+    await user.click(within(row).getByRole('button', { name: '綁定帳戶' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認綁定' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(onNavChange).toHaveBeenCalledWith('uid-a:7', 'recovering');
+    expect(onNavChange).toHaveBeenLastCalledWith('uid-a:7', 'resolved');
+    expect(onNavChange).not.toHaveBeenCalledWith('uid-a:7', 'revoked');
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts.some(el => /無法連線儲存/.test(el.textContent ?? ''))).toBe(true);
+    expect(screen.getByRole('button', { name: '重新載入' })).toBeEnabled();
+  });
+
   it('wires 刷臉平板 into App F3 今日設定 sub-navigation', async () => {
     mocks.listBindings.mockResolvedValue([]);
     render(<App />);

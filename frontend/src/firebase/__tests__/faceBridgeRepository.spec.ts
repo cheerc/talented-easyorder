@@ -8,7 +8,9 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   Timestamp,
+  disableNetwork,
   doc,
+  enableNetwork,
   getDoc,
   serverTimestamp,
   setDoc,
@@ -613,4 +615,56 @@ describeWithEmulator('P2 faceBridgeRepository (demo-easyorder Firestore Emulator
       'UNSUPPORTED_SCHEMA',
     );
   });
+
+  it('rejects bindEnrollment, revokeBinding, and removeBinding immediately as OFFLINE when network is disabled and never queues writes for reconnect', async () => {
+    await admin(db => setDoc(doc(db, `faceBindings/${ENROLLMENT_A}`), makeBindingDoc()));
+    const sDb = staffDb(STAFF_A);
+    const opts = { currentUser: () => fakeGoogleUser(STAFF_A) };
+
+    const expectOfflineImmediately = async (fn: () => Promise<unknown>) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          expectRepoError(fn(), 'OFFLINE'),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Write hung/queued while offline instead of failing immediately as OFFLINE')), 3000);
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
+    await disableNetwork(sDb);
+    try {
+      await expectOfflineImmediately(() => bindEnrollment(sDb, {
+        enrollmentId: ENROLLMENT_A,
+        studentId: STUDENT_ACTIVE_1,
+        expectedBindingRevision: 1,
+        leaseEpoch: EPOCH,
+      }, opts));
+      await expectOfflineImmediately(() => revokeBinding(sDb, {
+        enrollmentId: ENROLLMENT_A,
+        expectedBindingRevision: 1,
+        leaseEpoch: EPOCH,
+      }, opts));
+      await expectOfflineImmediately(() => removeBinding(sDb, {
+        enrollmentId: ENROLLMENT_A,
+        expectedBindingRevision: 1,
+        leaseEpoch: EPOCH,
+      }, opts));
+    } finally {
+      await enableNetwork(sDb);
+    }
+
+    // Re-enabled network must not flush any queued offline write to the server
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const afterReconnect = (await admin(db => getDoc(doc(db, `faceBindings/${ENROLLMENT_A}`)))).data();
+    expect(afterReconnect).toMatchObject({
+      state: 'pending',
+      bindingRevision: 1,
+      studentId: null,
+      decisionLeaseEpoch: null,
+    });
+  }, 20_000);
 });
