@@ -1,4 +1,6 @@
-# 刷臉訂餐後端計畫（只寫計畫，尚未授權開工）
+# 刷臉訂餐後端計畫（歷史）
+
+> 已由 [2026-12-03 FaceOrder → EasyOrder 串接契約](../specs/faceorder-handoff-spec.md) 取代，僅供歷史查閱，不作為開工或操作依據。下文引用的舊版交接規格可查本檔初版時的 Git 歷史。
 
 日期：2026-10-13。前提：[faceorder-handoff-spec](../specs/faceorder-handoff-spec.md) 的規則已在練習模式實作（#463、#464、#466），並於 2026-10-13 通過本機模擬驗收 FA01–FA10。#465 review 後修訂（見第 4 節的櫃台接手協定）。對應 talented-faceorder `docs/PLAN.md` §3（Phase 2）。
 

@@ -52,6 +52,8 @@
 
 Android SDK、平板登入、刷臉事件處理／自動入帳、人臉資料／照片上雲、設備心跳、背景 worker、多個 Google 身分同時營運、角色權限、線上付款、電子發票、完整會計總帳、多校區、多餐次、菜單圖片、自動匯入舊 Excel、離線自動補單。正式版不顯示模擬刷臉、清交易或重設成範例。
 
+另案的 Android／FaceOrder 範圍以[刷臉訂餐串接契約](faceorder-handoff-spec.md)為準，不改本輪交付。
+
 ## 4. 身分與全公司單一使用中帳號
 
 ### 4.1 白名單與初始化
@@ -303,6 +305,8 @@ Hosting 使用 HTTPS、SPA rewrites、CSP／安全header承接 `vercel.json` 的
 最終本人演練至少連續3個晚餐營業日，完整跑學生→訂餐→繳費→取消→更正→點現金→關帳→隔天查帳及一個備份還原演練。既有K07、實體鍵盤長按、Windows IME／13吋視窗未完成的驗收不得因上雲自動變成通過；P18補驗實際使用設備。
 
 ## 12. Android 往後入口（非本輪交付）
+
+本節保留本輪規劃背景，後續實作的事件、授權及資料界線以[刷臉訂餐串接契約](faceorder-handoff-spec.md)為準。
 
 保留內部穩定鍵 `studentId`（UUID）供 faceorder / 平板名冊註冊與訂餐事件作為穩定帳戶識別鍵；畫面編號 `studentCode`（前導零字串 `001`–`999999`）僅供現場人員視覺識別與輸入查詢，不作底層關聯鍵，避免改編號導致平板註冊脫節；帳戶可代表多人。未來 adapter 將 `eventId + deviceId + businessDate + studentId + action` 轉為同一套受規則保護的 BusinessCommand，eventId映射穩定commandId，成功只在取得receipt後回覆；不得直接改student balance或插交易繞command。
 
