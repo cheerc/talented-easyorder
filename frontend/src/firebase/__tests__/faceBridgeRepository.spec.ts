@@ -241,10 +241,10 @@ describeWithEmulator('P2 faceBridgeRepository (demo-easyorder Firestore Emulator
         rules: readFileSync(rulesPath, 'utf8') as string,
       },
     });
-  });
+  }, 60_000);
 
   afterAll(async () => {
-    await env.cleanup();
+    await env?.cleanup();
   });
 
   beforeEach(async () => {
