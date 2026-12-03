@@ -365,7 +365,7 @@ describe('CloudFaceBridgePage', () => {
     const pending = makeBinding({ label: '失權測試', bindingRevision: 1 });
     mocks.listBindings.mockResolvedValueOnce([pending]);
     mocks.bindEnrollment.mockRejectedValueOnce(
-      new FaceBridgeRepositoryError('LEASE_LOST', '目前沒有有效的櫃台使用權，無法儲存變更。'),
+      new FaceBridgeRepositoryError('LEASE_LOST', '無法儲存變更：可能有其他人已登入，或登入已失效。請重新登入後再試。'),
     );
 
     render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" onNavigationStateChange={onNavChange} />);
@@ -376,7 +376,7 @@ describe('CloudFaceBridgePage', () => {
     await user.click(within(row).getByRole('button', { name: '綁定帳戶' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認綁定' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('使用權');
+    expect(await screen.findByRole('alert')).toHaveTextContent('登入已失效');
     expect(onNavChange).toHaveBeenCalledWith('uid-a:7', 'revoked');
     // Fail-closed: binding rows cleared, no optimistic bound display
     expect(screen.queryByText('已綁定')).toBeNull();

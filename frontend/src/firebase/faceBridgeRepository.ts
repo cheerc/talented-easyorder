@@ -116,7 +116,7 @@ function classifyReadError(error: unknown): FaceBridgeRepositoryError {
   }
   const code = errorCodeOf(error);
   if (code.includes('permission-denied')) {
-    return new FaceBridgeRepositoryError('LEASE_LOST', '目前沒有有效的櫃台使用權，無法讀取刷臉綁定資料。請確認登入狀態或重新取得使用權。');
+    return new FaceBridgeRepositoryError('LEASE_LOST', '目前無法讀取刷臉綁定資料：可能有其他人已登入，或登入已失效。請重新登入後再試。');
   }
   if (code.includes('unauthenticated')) {
     return new FaceBridgeRepositoryError('UNAUTHORIZED', '請重新登入 Google 操作員帳號');
@@ -138,7 +138,7 @@ function assertRevisionAndEpoch(enrollmentId: string, expectedBindingRevision: n
     throw new FaceBridgeRepositoryError('INVALID_INPUT', '綁定版本不正確');
   }
   if (!Number.isSafeInteger(leaseEpoch) || leaseEpoch < 0) {
-    throw new FaceBridgeRepositoryError('INVALID_INPUT', '櫃台使用權資訊不正確');
+    throw new FaceBridgeRepositoryError('INVALID_INPUT', '操作階段資訊不正確');
   }
 }
 
@@ -178,7 +178,7 @@ async function diagnoseDeniedBindingUpdate(
       }
     }
     // Binding revision matched and student exists, so commandHolder(leaseEpoch) rejected it (stale epoch / lost lease).
-    return new FaceBridgeRepositoryError('LEASE_LOST', '目前沒有有效的櫃台使用權，無法儲存變更。請重新取得使用權後再試。');
+    return new FaceBridgeRepositoryError('LEASE_LOST', '無法儲存變更：可能有其他人已登入，或登入已失效。請重新登入後再試。');
   } catch (probeError) {
     if (probeError instanceof FaceBridgeRepositoryError) return probeError;
     if (probeError instanceof FaceBridgeDecodeError) {
@@ -186,12 +186,12 @@ async function diagnoseDeniedBindingUpdate(
     }
     const probeCode = errorCodeOf(probeError);
     if (probeCode.includes('permission-denied')) {
-      return new FaceBridgeRepositoryError('LEASE_LOST', '目前沒有有效的櫃台使用權，無法儲存變更。請重新取得使用權後再試。');
+      return new FaceBridgeRepositoryError('LEASE_LOST', '無法儲存變更：可能有其他人已登入，或登入已失效。請重新登入後再試。');
     }
     if (probeCode.includes('unauthenticated')) {
       return new FaceBridgeRepositoryError('UNAUTHORIZED', '請重新登入 Google 操作員帳號');
     }
-    return new FaceBridgeRepositoryError('LEASE_LOST', '無法儲存變更：櫃台使用權可能已失效或資料已變動，請重新載入確認。');
+    return new FaceBridgeRepositoryError('LEASE_LOST', '無法儲存變更：登入可能已失效或資料已變動，請重新載入確認。');
   }
 }
 
