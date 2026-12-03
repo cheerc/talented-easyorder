@@ -1,11 +1,10 @@
-import type { Firestore } from 'firebase/firestore';
+import { Timestamp, type Firestore } from 'firebase/firestore';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   doc: vi.fn((_db: unknown, path: string) => ({ path })),
   getDocFromServer: vi.fn(),
   runTransaction: vi.fn(),
-  updateDoc: vi.fn(),
   serverTimestamp: vi.fn(() => '__SERVER_TS__'),
 }));
 
@@ -16,7 +15,6 @@ vi.mock('firebase/firestore', async importOriginal => {
     doc: mocks.doc,
     getDocFromServer: mocks.getDocFromServer,
     runTransaction: mocks.runTransaction,
-    updateDoc: mocks.updateDoc,
     serverTimestamp: mocks.serverTimestamp,
   };
 });
@@ -37,12 +35,33 @@ const USER: FaceBridgeCurrentUser = {
   providerData: [{ providerId: 'google.com' }] as FaceBridgeCurrentUser['providerData'],
 };
 
+function validPreflightSnapshot() {
+  return {
+    id: ENROLLMENT_ID,
+    exists: () => true,
+    metadata: { fromCache: false, hasPendingWrites: false },
+    data: () => ({
+      schemaVersion: 1,
+      enrollmentId: ENROLLMENT_ID,
+      deviceUid: 'demo-face-device-01',
+      label: '合成學員甲',
+      codeHint: '001',
+      requestedAt: Timestamp.fromDate(new Date('2026-12-03T01:00:00.000Z')),
+      faceRevision: 1,
+      bindingRevision: 1,
+      state: 'pending',
+      decisionLeaseEpoch: null,
+      studentId: null,
+      decidedAt: null,
+    }),
+  };
+}
+
 describe('faceBridgeRepository post-rejection diagnostic classification (r2 F2)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     const denied = Object.assign(new Error('permission denied'), { code: 'permission-denied' });
     mocks.runTransaction.mockRejectedValue(denied);
-    mocks.updateDoc.mockRejectedValue(denied);
   });
 
   it.each([
@@ -54,7 +73,9 @@ describe('faceBridgeRepository post-rejection diagnostic classification (r2 F2)'
   ] as const)(
     'maps diagnostic probe error %s to %s instead of LEASE_LOST',
     async (probeCode, expectedCode) => {
-      mocks.getDocFromServer.mockRejectedValueOnce(Object.assign(new Error(`probe ${probeCode}`), { code: probeCode }));
+      mocks.getDocFromServer
+        .mockResolvedValueOnce(validPreflightSnapshot())
+        .mockRejectedValueOnce(Object.assign(new Error(`probe ${probeCode}`), { code: probeCode }));
 
       await expect(
         bindEnrollment(
@@ -65,6 +86,10 @@ describe('faceBridgeRepository post-rejection diagnostic classification (r2 F2)'
       ).rejects.toSatisfy((error: unknown) => (
         error instanceof FaceBridgeRepositoryError && error.code === expectedCode
       ));
+
+      expect(mocks.runTransaction).toHaveBeenCalledTimes(1);
+      expect(mocks.runTransaction).toHaveBeenCalledWith(FAKE_DB, expect.any(Function), { maxAttempts: 1 });
+      expect(mocks.getDocFromServer).toHaveBeenCalledTimes(2);
     },
   );
 });

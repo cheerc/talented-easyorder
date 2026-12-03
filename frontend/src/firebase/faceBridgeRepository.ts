@@ -6,8 +6,8 @@ import {
   getDocsFromServer,
   limit,
   query,
+  runTransaction,
   serverTimestamp,
-  updateDoc,
   where,
   type Firestore,
 } from 'firebase/firestore';
@@ -153,6 +153,7 @@ async function diagnoseDeniedBindingUpdate(
   enrollmentId: string,
   expectedBindingRevision: number,
   targetStudentId: string | null,
+  deniedOnCommit: boolean,
 ): Promise<FaceBridgeRepositoryError> {
   try {
     const snap = await getDocFromServer(doc(db, faceBindingPath(enrollmentId)));
@@ -177,6 +178,9 @@ async function diagnoseDeniedBindingUpdate(
         return new FaceBridgeRepositoryError('STUDENT_NOT_FOUND', '找不到所選的學生帳戶，請重新載入名單。');
       }
     }
+    if (!deniedOnCommit) {
+      return new FaceBridgeRepositoryError('UNKNOWN_RESULT', '儲存刷臉綁定變更時發生並行衝突，請重新載入確認最新狀態');
+    }
     // Binding revision matched and student exists, so commandHolder(leaseEpoch) rejected it (stale epoch / lost lease).
     return new FaceBridgeRepositoryError('LEASE_LOST', '無法儲存變更：可能有其他人已登入，或登入已失效。請重新登入後再試。');
   } catch (probeError) {
@@ -191,7 +195,13 @@ async function diagnoseDeniedBindingUpdate(
     if (probeCode.includes('unauthenticated')) {
       return new FaceBridgeRepositoryError('UNAUTHORIZED', '請重新登入 Google 操作員帳號');
     }
-    return new FaceBridgeRepositoryError('LEASE_LOST', '無法儲存變更：登入可能已失效或資料已變動，請重新載入確認。');
+    if (probeCode.includes('resource-exhausted')) {
+      return new FaceBridgeRepositoryError('QUOTA_EXCEEDED', '目前讀取次數已達服務限制，請稍後再試');
+    }
+    if (probeCode.includes('unavailable') || probeCode.includes('deadline-exceeded') || probeCode.includes('cancelled')) {
+      return new FaceBridgeRepositoryError('OFFLINE', '無法連線確認刷臉綁定資料，請檢查網路後重試');
+    }
+    return new FaceBridgeRepositoryError('UNKNOWN_RESULT', '無法從伺服器確認刷臉綁定變更結果，請重新載入確認最新狀態');
   }
 }
 
@@ -203,12 +213,18 @@ async function classifyWriteError(
   targetStudentId: string | null,
 ): Promise<FaceBridgeRepositoryError> {
   if (error instanceof FaceBridgeRepositoryError) return error;
+  if (error instanceof FaceBridgeDecodeError) {
+    return new FaceBridgeRepositoryError('UNSUPPORTED_SCHEMA', `${error.message}，請聯絡維護者`);
+  }
   const code = errorCodeOf(error);
   if (code.includes('not-found')) {
     return new FaceBridgeRepositoryError('NOT_FOUND', '找不到這筆刷臉註冊紀錄，可能已被移除。');
   }
   if (code.includes('permission-denied')) {
-    return diagnoseDeniedBindingUpdate(db, enrollmentId, expectedBindingRevision, targetStudentId);
+    return diagnoseDeniedBindingUpdate(db, enrollmentId, expectedBindingRevision, targetStudentId, true);
+  }
+  if (code.includes('aborted')) {
+    return diagnoseDeniedBindingUpdate(db, enrollmentId, expectedBindingRevision, targetStudentId, false);
   }
   if (code.includes('unauthenticated')) {
     return new FaceBridgeRepositoryError('UNAUTHORIZED', '請重新登入 Google 操作員帳號');
@@ -220,6 +236,72 @@ async function classifyWriteError(
     return new FaceBridgeRepositoryError('OFFLINE', '無法連線儲存刷臉綁定變更，請重新載入確認最新狀態');
   }
   return new FaceBridgeRepositoryError('UNKNOWN_RESULT', '儲存刷臉綁定變更時發生未預期的錯誤，請重新載入確認最新狀態');
+}
+
+/**
+ * Server-confirmed single-attempt transaction for staff binding updates.
+ * Never queues writes offline (Web SDK transactions fail immediately when offline),
+ * completes all reads before writing, verifies the exact `expectedBindingRevision`
+ * seen by the operator, and writes `expectedBindingRevision + 1` with `leaseEpoch`
+ * so Firestore Rules remain the authority and revisions are never auto-retried.
+ */
+async function commitStaffBindingUpdate(
+  db: Firestore,
+  enrollmentId: string,
+  expectedBindingRevision: number,
+  leaseEpoch: number,
+  targetStudentId: string | null,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const bindingRef = doc(db, faceBindingPath(enrollmentId));
+  const studentRef = targetStudentId !== null ? doc(db, studentPath(targetStudentId)) : null;
+
+  // Preflight server read ensures the SDK SyncEngine is online (disableNetwork / offline fails
+  // closed immediately as OFFLINE) before starting the single-attempt server transaction.
+  const preflightSnap = await getDocFromServer(bindingRef);
+  assertServerConfirmed(preflightSnap);
+  if (!preflightSnap.exists()) {
+    throw new FaceBridgeRepositoryError('NOT_FOUND', '找不到這筆刷臉註冊紀錄，可能已被移除。');
+  }
+  const preflight = decodeFaceBinding(preflightSnap.id, preflightSnap.data());
+  if (preflight.state === 'removed') {
+    throw new FaceBridgeRepositoryError('REVISION_CONFLICT', '這筆刷臉註冊已被移除，請重新確認清單內容。');
+  }
+  if (preflight.bindingRevision !== expectedBindingRevision) {
+    throw new FaceBridgeRepositoryError(
+      'REVISION_CONFLICT',
+      '這筆刷臉註冊的資料在確認期間已有變動，請重新確認最新內容後再操作。',
+    );
+  }
+
+  await runTransaction(db, async tx => {
+    const bindingSnap = await tx.get(bindingRef);
+    const studentSnap = studentRef ? await tx.get(studentRef) : null;
+
+    if (!bindingSnap.exists()) {
+      throw new FaceBridgeRepositoryError('NOT_FOUND', '找不到這筆刷臉註冊紀錄，可能已被移除。');
+    }
+    const current = decodeFaceBinding(bindingSnap.id, bindingSnap.data());
+    if (current.state === 'removed') {
+      throw new FaceBridgeRepositoryError('REVISION_CONFLICT', '這筆刷臉註冊已被移除，請重新確認清單內容。');
+    }
+    if (current.bindingRevision !== expectedBindingRevision) {
+      throw new FaceBridgeRepositoryError(
+        'REVISION_CONFLICT',
+        '這筆刷臉註冊的資料在確認期間已有變動，請重新確認最新內容後再操作。',
+      );
+    }
+    if (studentSnap && !studentSnap.exists()) {
+      throw new FaceBridgeRepositoryError('STUDENT_NOT_FOUND', '找不到所選的學生帳戶，請重新載入名單。');
+    }
+
+    tx.update(bindingRef, {
+      ...payload,
+      bindingRevision: expectedBindingRevision + 1,
+      decisionLeaseEpoch: leaseEpoch,
+      decidedAt: serverTimestamp(),
+    });
+  }, { maxAttempts: 1 });
 }
 
 /**
@@ -301,13 +383,17 @@ export async function bindEnrollment(
       throw new FaceBridgeRepositoryError('INVALID_INPUT', '學生帳戶識別格式不正確');
     }
     const nextRevision = input.expectedBindingRevision + 1;
-    await updateDoc(doc(db, faceBindingPath(input.enrollmentId)), {
-      state: 'bound',
-      studentId: input.studentId,
-      bindingRevision: nextRevision,
-      decisionLeaseEpoch: input.leaseEpoch,
-      decidedAt: serverTimestamp(),
-    });
+    await commitStaffBindingUpdate(
+      db,
+      input.enrollmentId,
+      input.expectedBindingRevision,
+      input.leaseEpoch,
+      input.studentId,
+      {
+        state: 'bound',
+        studentId: input.studentId,
+      },
+    );
     return {
       enrollmentId: input.enrollmentId,
       state: 'bound',
@@ -332,13 +418,17 @@ export async function revokeBinding(
     assertAuthenticated(options);
     assertRevisionAndEpoch(input.enrollmentId, input.expectedBindingRevision, input.leaseEpoch);
     const nextRevision = input.expectedBindingRevision + 1;
-    await updateDoc(doc(db, faceBindingPath(input.enrollmentId)), {
-      state: 'revoked',
-      studentId: null,
-      bindingRevision: nextRevision,
-      decisionLeaseEpoch: input.leaseEpoch,
-      decidedAt: serverTimestamp(),
-    });
+    await commitStaffBindingUpdate(
+      db,
+      input.enrollmentId,
+      input.expectedBindingRevision,
+      input.leaseEpoch,
+      null,
+      {
+        state: 'revoked',
+        studentId: null,
+      },
+    );
     return {
       enrollmentId: input.enrollmentId,
       state: 'revoked',
@@ -363,15 +453,19 @@ export async function removeBinding(
     assertAuthenticated(options);
     assertRevisionAndEpoch(input.enrollmentId, input.expectedBindingRevision, input.leaseEpoch);
     const nextRevision = input.expectedBindingRevision + 1;
-    await updateDoc(doc(db, faceBindingPath(input.enrollmentId)), {
-      state: 'removed',
-      label: '',
-      codeHint: '',
-      studentId: null,
-      bindingRevision: nextRevision,
-      decisionLeaseEpoch: input.leaseEpoch,
-      decidedAt: serverTimestamp(),
-    });
+    await commitStaffBindingUpdate(
+      db,
+      input.enrollmentId,
+      input.expectedBindingRevision,
+      input.leaseEpoch,
+      null,
+      {
+        state: 'removed',
+        label: '',
+        codeHint: '',
+        studentId: null,
+      },
+    );
     return {
       enrollmentId: input.enrollmentId,
       state: 'removed',
