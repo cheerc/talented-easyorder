@@ -60,21 +60,23 @@ export const KIND_MATRIX: Partial<Record<BusinessCommandKind, KindMatrixEntry>> 
   RecordBackup: { step: 'S27 RecordBackup', notApplicable: {} },
 };
 
-export type Readers = 'holder' | 'approved' | 'self' | 'none';
+export type Readers = 'holder' | 'approved' | 'self' | 'holder-or-face-device' | 'none';
 
 export interface CollectionMatrixEntry {
   /** The `match` pattern exactly as written in `firestore.rules`, below `/databases/{database}/documents`. */
   match: string;
   /**
    * A document of this match that exists when the collection matrix runs. The spec resolves the placeholders
-   * `{operator}`, `{event}`, `{today}`, `{gap}`, `{alpha}`, `{vendor}`, `{code}`, `{command}`, `{transaction}`, `{entry}`, `{settlement}` from the scenario.
+   * `{operator}`, `{event}`, `{today}`, `{gap}`, `{alpha}`, `{vendor}`, `{code}`, `{command}`, `{transaction}`, `{entry}`, `{settlement}`, `{faceDevice}`, `{faceBinding}`, `{faceEvent}` from the scenario.
    */
   doc: string;
   /** The collection that is listed to probe `list`. */
   listPath: string;
-  /** Whether the Rules let `readers` list that collection (a list under limit 5 is probed under every identity). */
+  /** Whether the Rules let `readers` (for `holder-or-face-device`, the lease holder) list that collection (a list under limit 5 is probed under every identity). */
   listable: boolean;
-  /** Who may read: the lease holder only, any approved operator, the signed-in user for their own document, or nobody. */
+  /** When set for `holder-or-face-device`, an active face device may list only with an equality filter on this field and within `listWithinLimit()`. */
+  deviceListFilterField?: 'deviceUid';
+  /** Who may read: the lease holder only, any approved operator, the signed-in user for their own document, the lease holder or active face device, or nobody. */
   readers: Readers;
   /** Writes that the lease holder must be refused when they come without a command (a bare create re-sends the document that exists). */
   bareWrites: Array<'create' | 'update' | 'delete'>;
@@ -97,6 +99,11 @@ export const COLLECTION_MATRIX: CollectionMatrixEntry[] = [
   { match: '/studentCodes/{code}', doc: 'studentCodes/{code}', listPath: 'studentCodes', listable: true, readers: 'holder', bareWrites: ALL_BARE },
   { match: '/transactions/{transactionId}', doc: 'transactions/{transaction}', listPath: 'transactions', listable: true, readers: 'holder', bareWrites: ALL_BARE },
   { match: '/vendors/{vendorId}', doc: 'vendors/{vendor}', listPath: 'vendors', listable: true, readers: 'holder', bareWrites: ALL_BARE },
+  // FaceOrder bridge collections (non-ledger; device is Email/Password + faceDevices allowlist, staff is lease holder).
+  { match: '/faceDevices/{deviceUid}', doc: 'faceDevices/{faceDevice}', listPath: 'faceDevices', listable: false, readers: 'holder-or-face-device', bareWrites: ALL_BARE },
+  { match: '/faceStation/current', doc: 'faceStation/current', listPath: 'faceStation', listable: false, readers: 'holder-or-face-device', bareWrites: ALL_BARE },
+  { match: '/faceBindings/{enrollmentId}', doc: 'faceBindings/{faceBinding}', listPath: 'faceBindings', listable: true, deviceListFilterField: 'deviceUid', readers: 'holder-or-face-device', bareWrites: ALL_BARE },
+  { match: '/faceOrderEvents/{eventId}', doc: 'faceOrderEvents/{faceEvent}', listPath: 'faceOrderEvents', listable: true, readers: 'holder-or-face-device', bareWrites: ALL_BARE },
   // The old cash-adjustment style collections and everything the Rules do not name are closed to everyone.
   { match: '/daily_settlements/{document=**}', doc: 'daily_settlements/legacy', listPath: 'daily_settlements', listable: false, readers: 'none', bareWrites: ALL_BARE },
   { match: '/{document=**}', doc: 'p16b-unnamed/doc', listPath: 'p16b-unnamed', listable: false, readers: 'none', bareWrites: ALL_BARE },
