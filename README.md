@@ -1,6 +1,6 @@
 # Talented EasyOrder
 
-PC 晚餐櫃台雲端正式版：前端使用 React、Vite 與 Zustand，後端為 Firebase（Firestore、Auth、Hosting）；正式後端依獨立計畫逐步開發，尚未開放正式帳務操作。原 PC POS prototype 已移除（#709），僅以 git tag `pc-pos-prototype-final` 保存歷史。Android 整合另案。產品現況與接手 gate 以交接及狀態文件為準，本文不複製易過期的 phase 進度或驗證數字。
+PC 晚餐櫃台雲端正式版：前端使用 React、Vite 與 Zustand，後端為 Firebase（Firestore、Auth、Hosting）；正式後端依獨立計畫逐步開發，尚未開放正式帳務操作。原 PC POS prototype 已移除（#709），僅以 git tag `pc-pos-prototype-final` 保存歷史。Android 僅限 [FaceOrder 刷臉訂餐串接](docs/superpowers/specs/faceorder-handoff-spec.md) 的自用研究。產品現況與接手 gate 以交接及狀態文件為準，本文不複製易過期的 phase 進度或驗證數字。
 
 Project team 請先讀[開發交接入口](docs/DEVELOPMENT-HANDOFF.md)，再按其中連結閱讀 spec、phase plan 與 ops evidence；改前端另讀 [frontend/CLAUDE.md](frontend/CLAUDE.md) 與[前端 UI 規範](docs/FRONTEND-UI-STYLE.md)；不得以此 README 的歷史內容推定接手點或授權。
 

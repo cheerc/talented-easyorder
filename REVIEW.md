@@ -18,7 +18,7 @@ review 結果先寫一行結論（有無 🔴 Important），再逐條列 findin
 
 1. **帳務口徑錯誤**：金額、delta、餘額、日結現金、退款、更正的計算偏離 spec §7（例如重複扣退款、餐費當現金支出、出現直接指定餘額的入口、voided 交易仍有貢獻）。
 2. **Rules／授權邊界放寬**：`firestore.rules` 新增未明列的可寫路徑、允許一般 client 刪除財務／command／結帳文件（spec 明文例外除外）、略過 allowlist／lease／maintenance／schema／counterpart 檢查、`allow list` 未要求 `limit` 或上限超過 spec 規定，或以前端登入 UI 取代 Rules。
-3. **Cloud 寫入繞過 typed command／repository**：UI 直接寫 Firestore、恢復裸寫入、legacy sync、離線排隊、persistent local cache，或把正式帳務／完整個資存進 localStorage／IndexedDB／service worker cache。
+3. **Cloud 寫入繞過 typed command／repository**：UI 直接寫 Firestore、恢復裸寫入、legacy sync、離線排隊、persistent local cache，或把正式帳務／完整個資存進 localStorage／IndexedDB／service worker cache。依[刷臉訂餐契約](docs/superpowers/specs/faceorder-handoff-spec.md)，四個橋接集合不帶帳務；EasyOrder 端只允許由預定的 `frontend/src/firebase/faceBridgeRepository.ts` 寫入這四個集合，帳務效果仍只能經既有 `CreateOrder`。
 4. **命令冪等與復原錯誤**：結果未知時換新 commandId 重送、可能重複收款、不先查 receipt／server state 就當失敗、無上限自動重試、`runTransaction` 在完成全部讀取前就開始寫入。
 5. **租約與模式隔離**：以本機倒數判定 lease 有效；cloud 缺 Firebase 設定時沒有 fail closed，或新增／恢復本機業務資料模式、local POS、離線帳務。
 6. **備份相容**：新增或改變 command kind、command payload 或投影欄位，卻沒有同步 `frontend/src/firebase/cloudBackup.ts` 的 decoder／replay 與 `frontend/src/firebase/__tests__/cloudBackup.spec.ts` 等相容測試；不相容資料沒有 fail closed。
@@ -27,7 +27,7 @@ review 結果先寫一行結論（有無 🔴 Important），再逐條列 findin
 9. **CI gate 被削弱**：`.github/workflows/**` 或 `scripts/**` 中跳過、刪除、`continue-on-error`、放寬 docs-only 分類、讓 e2e 彙總在分組缺少／取消／失敗時仍通過，或讓 Emulator-required suite 在未設定時以 skip 代替失敗。不得以 skip／disable／quarantine 測試換取綠燈。
 10. **測試沒有驗到真正入口**：帳務、command、Rules、lease、備份／復原的行為變更，沒有驅動實際 production 入口（repository／command 或 UI flow）的測試，只對內部 helper 餵合成資料；或 Rules／command 證明只在一般 Vitest 下會 skip、沒有加進 CI 的 Emulator 步驟。
 11. **虛假驗證宣稱**：diff 內的文件（handoff、plan receipt、ops evidence、CHANGELOG）或 PR 描述把 pending／skipped／未執行寫成通過、宣稱已部署或已經使用者實機驗收、docs-only PR 宣稱跑過 app tests，或宣稱的 commit SHA／測試檔與 diff 不符。PR 描述的問題列在結論後的 finding 中，不需行號。
-12. **違反 `CLAUDE.md` 的安全與操作邊界**：碰 payroll、billing／Blaze、Android，或自行推進 handoff 未授權的下一 phase（diff 實作了 plan 中後續 phase 的範圍且 PR 未說明授權來源）。
+12. **違反 `CLAUDE.md` 的安全與操作邊界**：碰 payroll、billing／Blaze、契約範圍外的 Android 工作，或自行推進 handoff 未授權的下一 phase（diff 實作了 plan 中後續 phase 的範圍且 PR 未說明授權來源）。
 
 ## 🟡 Nit
 
@@ -53,6 +53,7 @@ review 結果先寫一行結論（有無 🔴 Important），再逐條列 findin
 - **`firestore.rules`、`firestore.indexes.json`**：每份文件寫入與整筆 transaction 的 Rules 存取次數仍符合 spec §6.3 的預算，helper 沒有重複 `get`；預設 deny；每個 command kind 在 `frontend/src/firebase/__tests__/cloudRulesMatrix.spec.ts` 有對應 allow／deny case；新增 index 與 spec §8 的查詢策略一致。
 - **`frontend/src/firebase/**`、`frontend/src/domain/**`**：同 commandId 復原、server confirmation、有限重試、讀取新鮮度與 fail closed；新增 command kind 同步 Rules、備份 decoder／replay 及對應 `*.spec.ts`。
 - **`frontend/src/appMode.ts`、`frontend/src/providers/**`、`frontend/src/auth/**`**：Firebase 設定判定與缺設定 fail closed、登出清除訂閱與本機資料。
+- **FaceOrder 橋接（實作後適用）**：先查伺服器 receipt、不換 command ID；確認 UUIDv5／交易／原綁定帳戶的關聯與作用域；裝置不能讀帳務集合；檢查臉／綁定版本、租約 epoch、一次性 claim 與結果不明仍可對帳的邊界。
 - **`frontend/src/components/**`、`frontend/src/store/**`**：UI 不繞過 repository 寫資料；送出中防連按；結果未知時顯示確認中而非允許重新收款。
 - **`.github/workflows/**`、`scripts/**`**：Emulator 一律 `--project demo-easyorder`；改 release 或 e2e gate 時同步更新 `scripts/__tests__/release.test.mjs`、`scripts/__tests__/e2e-ci.test.mjs`；新增 Emulator-required suite 時 CI 有對應步驟並設定 `EASYORDER_REQUIRE_*`。
 - **`deploy.sh`、`firebase.json`、`vercel.json`、Hosting／CSP 設定**：不放寬 CSP；不加入 agent 或 CI 可直接執行的 `firebase-production` 部署路徑；`firebase-test` 的非互動本機入口須寫死只接受該測試 target，不能被參數或環境變數導向其他 project。`deploy-test` 的 target 只能來自 GitHub Environment `firebase-test`，前置條件不得比 `deploy.yml` 寬鬆。`deploy.yml` 與 `deploy-ci` 的變更要同步 `scripts/__tests__/release.test.mjs` 的 guard 與 workflow 測試，且不得帶 `--force`、金鑰或 `secrets.`。

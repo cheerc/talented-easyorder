@@ -1,65 +1,224 @@
-# 刷臉訂餐平板（talented-faceorder）交接規格
+# FaceOrder → EasyOrder 刷臉訂餐串接契約
 
-日期：2026-10-13。取代 [ipad-face-auth-handoff-spec](ipad-face-auth-handoff-spec.md) 的 iPad 構想；辨識端改為 Android 平板 App [talented-faceorder](https://github.com/cheerc/talented-faceorder)（其 `docs/PLAN.md` §3 是同步規劃的另一半）。
+日期：2026-12-03。**設計已定案，尚未實作、部署或實機驗收。** 適用於單一 Android 平板、自用研究、非商業、不上架；不刷臉的人仍到櫃台點餐。櫃台先開啟 EasyOrder 並持有租約，平板才能透過事件 inbox 訂一份今日餐點；既有帳務仍由櫃台端受 Rules 保護的命令寫入，不需逐筆由櫃台人員確認。辨識只用來提出候選人，不是身分驗證；註冊與帳戶綁定是不同操作。
 
-這一輪**只做 easyorder 的畫面與資料接口，連線用本機模擬，不做後端、不改 faceorder**。後端（Firestore 結構、平板帳號權限）另寫計畫文件。
+## 1. 取代的設計
 
-## 1. 產品決定（CheerC 2026-10-13）
+本契約取代 2026-10-13 的同名交接規格及其[刷臉後端計畫](../plans/2026-10-13-faceorder-backend-plan.md)。舊版的本機模擬、平板加訂／取消／退費提示、平板送帳戶編號／成員姓名／營業日、`ipad_handoff` 交易來源、平板寫入者身分、名冊／當日份數投影、獨立註冊回報與張數、F1 刷臉動態、頂部在線燈號與 F3「人臉」欄均不採用。也不採用曾規劃的 Cloud Function、離線訂餐補送或照片上雲。舊版不得作為開工或操作依據；原有正式帳務契約仍以[正式後端規格](2026-10-13-free-production-backend-spec.md)為準。
 
-| 項目 | 決定 |
-|---|---|
-| 分流 | 平板**只訂餐、不繳費**。要繳費的人到櫃台；刷臉的人本來就沒有要付錢。 |
-| 入帳 | 平板的訂餐**自動入帳**，不經櫃台確認。這是對「PC 是帳務權威」原則的明確例外，只限下面的規則。 |
-| 第二次刷臉 | 平板顯示「加訂一份」與「取消訂餐」兩個按鈕；後台接受同一帳號的第二份（兄弟姊妹共用帳號）。 |
-| 不輸入文字 | 刷臉的人不打字。取消的理由由系統填「平板取消訂餐」。 |
-| 取消與退費 | 餐費**一律留在帳戶**；要退現金到櫃台。被取消的那筆當場有付現金、或這個人當天在櫃台繳過費時，平板提醒「退餐費請到櫃台。」只用儲值餘額的不提醒。 |
-| 共用帳戶 | 沿用現行做法：一個帳戶給多人用時，帳戶名稱寫成「陳小明/陳大強」，櫃台打任一個名字都找得到，不需要別名。easyorder 不用改；只有平板端要能讓兩張不同的臉對應到同一個訂餐編號。事件可選填「成員」（平板知道是哪張臉時），明細備註顯示「刷臉訂餐（成員）」；不送時只寫「刷臉訂餐」。 |
-| 註冊同步 | 平板的註冊資料一有異動（新增、停用、重新註冊），主動回報後台；F3 帳戶清單顯示人臉註冊狀態（唯讀）。 |
-| 櫃台畫面 | 只多一個「刷臉訂餐」動態（快速看誰是刷臉的）；統計照舊算全部訂單，不另拆刷臉數字；明細備註顯示（刷臉）。頂部只有平板在線／離線。 |
+## 2. 範圍與排除
 
-## 2. 事件與規則
+包含裝置登入、兩段式註冊與綁定、最小櫃台管理區、事件與結果、持有租約的 Web consumer。櫃台「今日設定 › 刷臉平板」管理綁定，並顯示消費端啟動狀態、最近心跳及今日最近 20 筆事件（手動重讀）；不更改 F1 的帳務操作。
 
-平板送出 `FaceOrderRequest`（`frontend/src/domain/faceOrder.ts`）：`eventId`（唯一）、`deviceId`（`faceorder-01`）、`action`（`order`／`cancel`）、`studentId`（＝訂餐編號）、選填 `memberName`、`businessDate`、`recognizedAt`。
+- 不用 Cloud Functions、Cloud Run、Blaze、付費功能；不碰 payroll／billing。
+- 平板不加訂、不取消、不收款；取消走櫃台既有 F1 流程。
+- 不做離線佇列、重送佇列、歷史本機訊號補送。
+- 照片、embedding、分數、影格、診斷資料不離開平板。
+- 不規劃試營運／正式營運 gate、同意書流程、上線排程。部署只沿用 repo 既有規則（agent 只用 `demo-easyorder` Emulator 與 `firebase-test`）。
+- 不新增 command kind、不改 command payload、不改交易／學生／營業日投影欄位、不改備份格式。
+- 不改 Hosting CSP（Web 端仍只連 Firestore／Auth）。
+- 不做多台平板、不做 10/13 spec 的 `faceRoster`、`dailyOrderStatus`、註冊回報、F3「人臉」欄、頂部在線燈號。
 
-後台處理（`store/posActions/faceActions.ts` 的 `handleFaceEvent`）回傳 `FaceOrderEvent`：`status`（`accepted`／`rejected`）、`reason`、`notice`、`transactionId`、`studentName`、`handledAt`。平板依此顯示結果；**不得在後台確認前宣稱訂餐成功**。
+## 3. 串接契約
 
-| 順序 | 檢查 | 結果 |
+契約版本 `contractVersion = 1`。以下集合名稱、欄位與常數都是本契約定義的新項目，並非現有環境功能。四個集合都**不屬於 command 鏈與 P14 備份**（和 `accessEvents` 同性質）：它們不帶帳務，帳務效果只來自既有 `CreateOrder` 命令。
+
+### 3.1 角色與身分
+
+| 角色 | 身分 | 權限來源 |
 |---|---|---|
-| 1 | 缺編號、帳戶、日期或平板；`businessDate` 不是 `YYYY-MM-DD`；`deviceId` 不是 `faceorder-` 開頭 | 退回「資料不完整，請到櫃台。」，**不寫入事件、不登記平板**（所以也不會被重送檢查命中，補齊後同一 `eventId` 照常處理） |
-| 2 | 同一個 `eventId` 已處理過 | 回傳第一次的結果，不重複入帳 |
-| 3 | 找不到帳戶 | 退回「找不到這個帳戶，請到櫃台。」 |
-| 4 | 帳戶停用 | 退回「這個帳戶已停用，請到櫃台。」 |
-| 5 | 這一天已關帳 | 退回「今天已關帳，請到櫃台。」 |
-| 6a 訂餐 | 這一天沒有晚餐設定 | 退回「今天還不能訂餐，請到櫃台。」 |
-| 6a 訂餐 | 其他 | 入帳：訂餐、今日便當、應收＝當天價格、實收 0；來源 `ipad_handoff`（畫面顯示「刷臉平板」），操作人＝平板編號，備註「刷臉訂餐（成員）」 |
-| 6b 取消 | 這個人當天沒有訂餐 | 退回「今天沒有訂餐可以取消。」 |
-| 6b 取消 | 其他 | 取消當天**最後一筆**訂餐（不論刷臉或櫃台登記）；有收款的改成同金額繳費（錢留在帳戶），沒收款的直接取消；稽核記原單、理由「平板取消訂餐」、平板編號；需要時附「退餐費請到櫃台。」 |
+| 櫃台（staff） | 既有：Google 登入＋`operators/{uid}`＋有效租約 | 既有 `currentHolder()` |
+| 平板（device） | Firebase Auth **Email/Password** 帳號（一台平板一個）＋`faceDevices/{uid}.active == true` | 新 helper `faceDevice()` |
 
-時間：交易的 `createdAt`、事件的 `handledAt`、註冊回報與平板狀態的時間一律存 **UTC ISO**（`…Z`），和櫃台的 `new Date().toISOString()` 一致；平板送 `+08:00` 也會先換成 UTC。交易依 `createdAt` 字串排序，混用時區會讓「最後一筆」判斷錯誤（例如平板 10:00 訂、櫃台 10:01 訂，取消到平板那筆）。無法解析的時間用後台收到的當下時間。
+- `faceDevice()`（新增）：`request.auth != null`、`request.auth.token.firebase.sign_in_provider == 'password'`、讀 `faceDevices/{request.auth.uid}`，要求 `uid` 相符、`email == request.auth.token.email`、`active == true`。一次 Rules `get`。
+- 兩種身分互斥：staff 規則要求 `sign_in_provider == 'google.com'`（既有 `signedGoogle()`），device 規則要求 `'password'`。把平板 UID 加進 `operators` 也過不了 staff 規則；staff 帳號也過不了 device 規則。
+- 平板帳號由維護者在 Firebase console 建立（Auth 使用者＋`faceDevices/{uid}` 文件），和 `operators` 的作法相同；client 不能建立、修改、列出 `faceDevices`。停用：先把 `active` 設 `false`，必要時再停用 Auth 使用者；只停 Auth 不代表已簽發 token 或已進 inbox 的事件立即失效。
+- 平板不持有 staff 憑證、service account 或 Admin SDK。平板只保存 Firebase refresh token（以 Android Keystore 的 AES-GCM 金鑰加密，金鑰別名與生物特徵金鑰不同），不保存密碼。
+- 換平板：新平板用同一個帳號登入，UID 不變，只在本機還原了同一筆註冊及同一臉部版本、且和雲端核准資料一致時沿用綁定。未移轉即重新註冊、重新綁定；平板本機密碼保護的移轉屬後續可選功能。
 
-關帳鎖、稽核、餘額重算全部沿用櫃台的同一套程式（M2／M3）。
+### 3.2 識別碼
 
-## 3. 平板讀得到的資料（隱私邊界）
+- `eventId`、`enrollmentId`：平板產生的 UUID v4，**小寫**標準格式。Rules 以 `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$` 驗證（新 helper `validFaceId`）。
+- `enrollmentId` 是平板上一筆註冊（一個人）的穩定編號：建立註冊時產生，改名、改本機編號、重新拍照都不變；刪除後重新註冊會得到新的。臉部變動另遞增 `faceRevision`；事件帶 `enrollmentId`、`faceRevision` 與所見 `bindingRevision`，不帶帳戶身分。
+- **事件不帶 `studentId`、`studentCode`、姓名、`orderCode`**。帳戶由櫃台端依 `faceBindings/{enrollmentId}.studentId` 解析，平板無法指定任意帳戶。
+- 事件 → 命令的固定對映（只有 Web 端計算）：
+  - `commandId = UUIDv5(NS_FACE_COMMAND, eventId)`，`NS_FACE_COMMAND = b9f6ac62-94f8-4563-983c-6800d6635016`
+  - `transactionId = UUIDv5(NS_FACE_TRANSACTION, eventId)`，`NS_FACE_TRANSACTION = 8ccc0676-05ee-4387-97e9-976273878043`
+  - name 是 `eventId` 小寫字串的 UTF-8 bytes（RFC 4122 §4.3，SHA-1）。
+  - 測試向量：`eventId = 3f2b8c1e-5d47-4a9b-8e21-6c0f9d7a1b34` → `commandId = 1bcc397a-fa19-5ecb-94fa-2c6df34fdfd8`、`transactionId = 97f7d09e-9445-5974-a946-c5250e4473e2`（以 Python `uuid.uuid5` 算出，2026-12-03）。
 
-`faceDailyStatus`：帳戶名稱、是否啟用、當天已訂幾份。**不含餘額、交易明細、價格。** 已訂份數 > 0 時，平板顯示「加訂一份」「取消訂餐」。
+### 3.3 文件結構
 
-## 4. 本機模擬
+時間欄位都是 Firestore `Timestamp`，由伺服器時間寫入（Web SDK `serverTimestamp()`；REST `updateTransforms` 的 `setToServerValue: REQUEST_TIME`），Rules 要求等於 `request.time`。所有文件都以 `exactMap` 鎖定欄位，不得多欄。
 
-練習模式的 F3「模擬刷臉平板」：選帳戶與成員 → 依當天份數顯示「正確，訂餐。」或「加訂一份／取消訂餐」→ 用平板的文字顯示結果；另可回報註冊異動（狀態與張數）、切換上線／離線。事件與平板狀態存進練習資料與快照；「只清除練習交易」時一起清掉事件。
+**`faceDevices/{deviceUid}`**（維護者建立）
 
-櫃台看得到的部分（第二批）：
-- F1 右側「刷臉訂餐」動態：當天最近 10 筆刷臉事件（新的在前），時間（台北）、帳戶、成員、訂餐／加訂／取消、入帳／退回＋原因，取消有提醒時一起顯示；點一列選那個人到 F1。當天沒有事件時不顯示。
-- 頂部「刷臉平板 · 在線／離線」：沒有平板登記時不顯示；滑鼠停留看最後上線時間（台北）與 App／模型版本。不放刷臉統計數字。
-- F3 帳戶清單「人臉」欄（唯讀）：註冊狀態，平板回報過張數時加「（N 張）」。
-- 明細：F2 合併／原始與 F5 交易查詢本來就顯示備註「刷臉訂餐（成員）」；F1 個人當日狀況不顯示備註，刷臉來的交易加「刷臉」小標示。
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `uid` | string | 等於文件 ID |
+| `email` | string | 平板帳號 email |
+| `active` | bool | |
+| `label` | string 1–40 | 例如 `faceorder-01`，只供人看 |
 
-## 5. 需要 faceorder 配合的地方（不在本 repo，另寫 brief 給 local agent）
+**`faceStation/current`**（單一文件；櫃台 consumer 的心跳）
 
-- 第二次刷臉（當天已訂）顯示「加訂一份」「取消訂餐」兩個按鈕。
-- 取消後依後台回傳的 `notice` 顯示「退餐費請到櫃台。」
-- 放寬「一個訂餐編號只能一張臉」：同一編號可註冊兩張以上不同的臉（共用帳戶，例如「陳小明/陳大強」）；事件可選填 `memberName`。
-- 註冊異動時主動回報（狀態與張數）。
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `schemaVersion` | int `1` | |
+| `heartbeatAt` | timestamp | `== request.time` |
+| `leaseEpoch` | int | 當前有效租約的 epoch；見 §3.4 |
 
-## 6. 不在這一輪
+**`faceBindings/{enrollmentId}`**
 
-真正的連線與後端（Firestore `faceOrderEvents`、`dailyOrderStatus`、`faceDevices`、平板帳號權限）、照片同步（faceorder Phase 3）、平板端畫面修改。
+| 欄位 | 誰寫 | 型別／限制 |
+|---|---|---|
+| `schemaVersion` | 平板 | `1` |
+| `enrollmentId` | 平板 | 等於文件 ID，`validFaceId` |
+| `deviceUid` | 平板 | `== request.auth.uid` |
+| `label` | 平板 | string 1–20（平板上的顯示名稱） |
+| `codeHint` | 平板 | string 0–32（平板上的本機編號，只是給櫃台看的提示） |
+| `requestedAt` | 平板 | timestamp，建立或改標籤時 `== request.time` |
+| `faceRevision` | 平板 | 初始 ≥ 1，臉變動時嚴格遞增；離線多次變動可跳版，絕不回退 |
+| `bindingRevision` | 平板、櫃台 | 初始 1；任何更新恰 +1，寫入端固定使用所讀版本，不自動改用最新版 |
+| `state` | 平板、櫃台 | `pending`／`bound`／`revoked`／`removed`；`removed` 是不可重新使用的 tombstone |
+| `decisionLeaseEpoch` | 櫃台 | 櫃台決策寫入自己的 epoch；平板重設／移除時為 `null` |
+| `studentId` | 櫃台 | `bound` 時為 `validStudentId` 且該 `students` 文件存在；其他狀態為 `null` |
+| `decidedAt` | 櫃台 | 平板建立／更新時為 `null`；櫃台決策時 `== request.time` |
+
+**`faceOrderEvents/{eventId}`**
+
+| 欄位 | 誰寫 | 型別／限制 |
+|---|---|---|
+| `schemaVersion` | 平板 | `1` |
+| `eventId` | 平板 | 等於文件 ID，`validFaceId` |
+| `deviceUid` | 平板 | `== request.auth.uid` |
+| `enrollmentId` | 平板 | `validFaceId` |
+| `faceRevision` | 平板 | 正整數，提交所比對的本機臉版本 |
+| `bindingRevision` | 平板 | 正整數，提交前伺服器回報的綁定版本 |
+| `action` | 平板 | 只接受 `'order'` |
+| `createdAt` | 平板 | `== request.time` |
+| `state` | 平板建立、櫃台更新 | `pending`；`uncertain` 可再變 `accepted`；`accepted`／`rejected` 終態 |
+| `claim` | 櫃台 | 初始 `null`；寫入一次後不可改，見 §3.5 |
+| `result` | 櫃台 | 初始 `null`；其餘 `{ code, commandId, transactionId, leaseEpoch, handledAt }` |
+
+`claim` 為 `{ commandId, transactionId, studentFingerprint, bindingRevision, datasetId, leaseEpoch, claimedAt }`。`studentFingerprint` 為小寫 64 hex：SHA-256(UTF-8(`eventId + ':' + studentId`))；只用來比對當時已確認的帳戶，即使後來改綁也不會拿新帳戶判歷史 receipt。事件與結果不寫 `studentId`，不用指紋查名冊。`claimedAt`、`result.handledAt` 等於 `request.time`。
+
+`accepted` 要求 `ORDERED`、有不可變 claim；Rules 確認 result 的 ID 等於 claim、一次 `get(commands/{commandId})` 查 receipt 的 `commandId`、`kind == 'CreateOrder'`、`targets.transactionId`、`before.head.datasetId`／`after.head.datasetId` 都與 claim 符合。**Rules 不能推導 UUIDv5 或驗證 SHA-256／原始帳戶對映**；這部分由可信 consumer 驗證（§3.5）。不能因 Rules 通過就宣稱已證明全部相關性。`rejected` 只可從無 claim 的 `pending` 寫入；`uncertain` 只可從有 claim 的 `pending` 寫入。這兩種結果的命令／交易 ID 為 `null`。
+
+### 3.4 Rules 能力表
+
+| 路徑 | 平板（`faceDevice()`） | 櫃台 | 其他人 |
+|---|---|---|---|
+| `faceDevices/{uid}` | `get` 自己那份 | `currentHolder()` 可 `get`，不可 `list` | 無；所有 client 寫入拒絕 |
+| `faceStation/current` | `get` | `currentHolder()` 可 `get`；`commandHolder(leaseEpoch)` 可寫心跳 | 無；`list`、`delete` 拒絕 |
+| `faceBindings/{id}` | `get`／`list` 限自己；建立 `pending`；改標籤、編號或升臉版本時重設為 `pending`；刪除改寫 `removed` | `currentHolder()` 可 `get`／`list`；`commandHolder(decisionLeaseEpoch)` 可依原 `bindingRevision` 確認／改綁／撤銷／移除 | 無；任何 client 不可實體刪除 |
+| `faceOrderEvents/{id}` | `create`；`get` 自己或不存在文件；不可改、刪、列 | `currentHolder()` 可 `get`／`list`；claim／結果寫入各用 `commandHolder` 核對該寫入的 epoch | 無 |
+
+- 每個允許 `list` 的 statement 單獨寫，明列 `listWithinLimit()`（≤ 500）；裝置查綁定另需 `deviceUid` filter，`faceStation` 和 `faceDevices` 不允許列舉。
+- 綁定 ID／裝置 UID 不可變；更新一律驗 `new.bindingRevision == old.bindingRevision + 1`。櫃台不得改平板欄位或 `faceRevision`；平板不得設 `bound` 或 `studentId`。`bound` 須指向存在的學生。移除是保留 ID／版本的 tombstone（`studentId`、`label`、`codeHint` 清除，後兩者用空字串）；不可復用 ID 或把它重新變成 `pending`，避免版本 ABA。UI 不列移除項；誤移除須重新註冊取得新 ID。
+- 建事件時 Rules 核對綁定屬於該裝置、`bound`、且臉版本與綁定版本吻合。Claim 只能由無 claim 的 `pending` 加一次，只改 `claim` 欄；Rules 核對當時事件 TTL、活躍裝置、綁定所屬／狀態／臉版本／綁定版本、當 epoch 的新鮮心跳，以及當前資料集。結果不改請求或 claim；結果 epoch 核對的是現在的寫入者，不是原命令 epoch。
+- 平板對 `students`、`studentCodes`、`days`、`transactions`、`commands`、`system/*`、`operators`、`accessEvents`、`vendors` 等既有集合的讀寫全部拒絕（測試逐一證明）。
+- Rules 存取（不靠快取）：平板事件建立 2 次（裝置＋綁定）；心跳 2 次；櫃台改綁最多 3 次；claim 6 次（操作員、租約、裝置、綁定、心跳、dataHead）；結果最多 3 次（操作員、租約、receipt）。各為獨立單文件寫入，不進 `CreateOrder` transaction，不占既有 19/20 預算。只新增四個 `match` 和其 helper；使用既有 `commandHolder(epoch)`，不改舊區塊。Claim transaction 的事件讀取／可能的 VerifyMutation 另計持有人檢查，以真 Emulator 驗證並記錄單筆及整批預算。
+
+### 3.5 事件生命週期與 consumer 規則
+
+| 常數（新增） | 值 | 用途 |
+|---|---|---|
+| `FACE_EVENT_TTL_MS` | 15,000 | 超時不得取得新 claim 或開始 `createOrder` |
+| `FACE_EVENT_SETTLE_MS` | 25,000 | 已 claim 且尚無相符 receipt，可轉為非終態 `uncertain`；不是沒扣款的證據 |
+| `FACE_HEARTBEAT_INTERVAL_MS` | 20,000 | consumer 持有 Web Lock 時的心跳間隔 |
+| `FACE_STATION_FRESH_MS` | 45,000 | 心跳偵測窗（容許漏一次）；不是分頁仍活著的保證 |
+| `FACE_RESULT_WAIT_MS` | 25,000 | 平板等結果的上限 |
+
+**平板送出**
+
+1. 確認掃描快照仍是同一筆本機註冊與臉版本，且同步無待辦；從伺服器讀自己的綁定，要求 `bound`、同 device、同臉版本及相同標籤／編號。用 `documents:batchGet` 的 `readTime` 檢查 `readTime − heartbeatAt ≤ 45s`；不用平板時鐘，也不把心跳當作入帳證明。臉變更、綁定不符或任一讀取失敗都不建立事件。
+2. 產生 `eventId`，以 REST `documents:commit` 帶 `currentDocument.exists = false` 建立文件，寫入臉版本與所見綁定版本。建立回應不明時，只在同一次互動且仍在原等待預算內、前置檢查仍成立時最多重試一次；使用**同一個 `eventId`**，`ALREADY_EXISTS` 接著讀原事件。無 SDK 離線佇列。
+3. 每秒讀自己的事件，遇終態、`uncertain` 或等待達上限即停止；建立結果不明與等待逾時統一顯示「尚未收到櫃台回覆，請到櫃台確認是否已訂餐」。本次互動後不再送、不再查，不補送。事件不帶營業日或本機時間。
+
+**櫃台 consumer**（只在伺服器確認持有租約且持有 `easyorder-face-consumer` Web Lock 時派送）
+
+1. 一筆一筆處理。固定推導兩個 UUIDv5，先向伺服器讀 `readCommand(commandId)`，對帳須走下列 receipt 核對；讀失敗不派送、不寫否定結果。已 claim 的事件一律只對帳，不能被任何分頁、epoch 或重啟再送。
+2. 無 claim 時，使用伺服器心跳讀回值＋自該次心跳請求**開始前**記下的 `performance.now()` 經過時間，當保守的伺服器時間上界（不得扣掉網路延遲或用較晚讀回時間當錨）（超過 45 秒未校正則 fail closed；不授予權限）。估計超過 TTL 或不是伺服器台北今日則不派送，待伺服器 Rules 確認 `request.time > createdAt + 15s` 後才可寫 `EXPIRED`；之後任何前置拒絕也只可用 **`claim == null` 的 Rules 比對**寫成 `rejected`。若另一個 consumer 已搶到 claim，拒絕寫入失敗、重讀後只對帳。
+3. 依序伺服器讀綁定、裝置、營業日、學生，檢查 §3.6 條件（臉／裝置／事件所見的綁定版本不符用 `BINDING_NOT_BOUND`；裝置停用用 `DEVICE_INACTIVE`；營業日無菜單、期初日晚於今日等用 `DAY_NOT_READY`）。**先讀學生版本再查當天交易**：用既有 index `(studentId, businessDate, createdAt, __name__)`、`limit(51)`，先確認不超過 50，若有 active bento 訂單即 `ALREADY_ORDERED`。其後若有櫃台加單，學生版本變動使既有 command 拒絕舊版本；不以查詢結果取代帳務圍欄。
+4. 啟動 guard 要求 online、作用域（db／UID／epoch／dataset）已確認、既有 recovery 沒有阻擋。準備不可變 claim（§3.3），以 `runTransaction` 讀事件確認為 `pending` 且無 claim，然後只寫該文件；以 §3.4 Rules 再驗之。**只有在本次交易取得伺服器成功回應的那次執行**可繼續；交易 callback 不得派送命令；無回應、失敗、已見 claim、事後讀回相同 claim 均不授權派送。不得新增 SDK／環境的延遲重送入口或放寬 TTL。
+5. **緊接 `createOrder` 前**，以 server-only 並行重讀裝置、綁定和 `getPendingRecoveryContext`，要求 active、同裝置、同 studentId、同 `bindingRevision`、同 `faceRevision` 且仍 `bound`，並再檢查 scope／原 epoch／停止旗標／Web Lock／TTL，最後檢查與呼叫之間不得有另一個 await。只呼叫一次既有 `createOrder`：`mealKind: 'bento'`、`mealPrice: day.menu.price`、`paidAmount: 0`、`menuRevision: day.menu.revision`、`otherItemName: null`、`note: '刷臉訂餐'`、兩個 expected revisions 用步驟 3 版本；使用 claim 的 IDs 與當時租約 epoch。**已發起的提交與稍後撤銷／改綁／停用競賽仍可能入帳**；不承諾原子撤銷。已啟動的提交也可能跨過平板等待期限；未在有效 consumer 與 TTL 內啟動的事件不能事後補送。
+6. 成功也走伺服器 receipt 核對。`REVISION_CONFLICT`、`DAY_CLOSED`、`UNKNOWN_RESULT`、其他提交錯誤或最後重讀不符：**不再派送，不寫終態否定**；只對帳。達 settle 時閾且無相符 receipt → `uncertain`／`OUTCOME_UNKNOWN`；保留 claim。任何已 claim 的事件，即使 `uncertain`，日後查到相符 receipt 可升為 `accepted`。異常／不相關 receipt 不得被當成成功，顯示待核對原因，保留事件。
+
+**Receipt 與復原**
+
+- 驗 `receipt.kind == 'CreateOrder'`、`receipt.commandId == UUIDv5(NS_FACE_COMMAND, eventId)`、`receipt.targets.transactionId == UUIDv5(NS_FACE_TRANSACTION, eventId)`、`targets.studentId` 為合法 UUID 且其 fingerprint 等於 claim 中「派送前已綁帳戶」的 fingerprint。須與 claim 的 dataset／當前已確認 scope 一致；已改綁／已停用不抹去已入帳的歷史事實。無 claim 或 scope 不符不可補成功。對帳走相同驗證，不回送原 payload，也不要求原 receipt epoch 等於現行 epoch。
+- **每事件嘗試記憶**：伺服器持久化 claim 是唯一的 one-shot 權利；行程內以 eventId 合併同時處理的 Promise，在 `finally` 移出。重啟／接手只讀 claim，不重建提交權；已 claim 且當時未送出的事件也保守顯示不確定。每個 eventId 固定 commandId，既有 Rules 另拒絕相同 ID 重複命令。
+- **Journal**：沿用實際 `CloudPendingRecoveryBoundary` 掃描／監聽，不把 query-only 的 `confirmPending` 當清除 API、不直接刪 storage、不默認放行。consumer 不另建 journal，也不在 scope 不明時新送；由既有 Boundary 負責 journal：同一 db／UID／dataset、現行 epoch、同 generation、完整快照、無本機 in-flight 的記錄經 `confirmPendingPage` 確認 matched，走既有 `journal.removeIf(record, guard)`；異常與清除失敗留原 gate。receipt 跨 UID 時只補事件，不碰原 UID 的 journal。若伺服器查無 receipt，仍顯示 `not-found` 且保留原 journal；由操作員核對後透過既有 `handleDismiss`（`dismiss`／`removeIf`，帶相同 scope、generation、線上及非 in-flight 守門）人工清除，或依既有規則 `manualContinue` 繼續，不把這兩個動作視為沒入帳的證明。錯資料集、讀取錯誤、另一筆非本事件命令、換範圍的遲到回應絕不由 consumer 自行清除。Boundary 若在重啟時鎖住外殼，matched 先由 Boundary 清掉；not-found 先走原人工流程，外殼掛載後繼續事件對帳。清 journal 不刪 claim 或停止後續補 receipt，也不更動既有 `commitCommand`。
+- 不靠心跳證明分頁存活：最後成功心跳起最多 45 秒可能仍允許平板送件；若真無活著且有效租約的 consumer，就不會開始扣款，平板最晚在本次等待截止提示確認。接手只在尚未 claim 且仍在 TTL 內可開始派送；同 UID 舊 epoch 的心跳、claim、結果與帳務寫入均被拒。落地已完成的命令仍由新 epoch 對帳。
+- **輪巡／公平性**：新 `pending` 用 `createdAt` 下界的即時查詢搭配 `where(state == pending)`、`limit(20)`；處理完每頁後向後推 cursor，翻頁仍每頁重查 TTL。另以每 60 秒最多一頁（5 筆）、兩種狀態交替輪巡過往 `pending` 和 `uncertain`（依 `createdAt` 與文件 ID 穩定排序、保留 cursor 至頁尾再重頭；最多一個 sweep 同時執行），前者安全收尾未 claim 或做 claim 對帳，後者只對帳；不能反覆取同一批前 20 而餓死後續。超出額度時停止輪巡並提示；不承諾舊事件即時對帳。查詢所需索引必須驗證，`firestore.indexes.json` 僅加必要索引（不改帳務索引）。
+
+### 3.6 結果碼與平板訊息
+
+| `result.code` | `state` | 平板顯示 |
+|---|---|---|
+| `ORDERED` | `accepted` | 「{顯示名稱} 訂餐成功」 |
+| `ALREADY_ORDERED` | `rejected` | 「今天已訂，加訂請到櫃台」 |
+| `BINDING_NOT_BOUND` | `rejected` | 「這張臉還沒綁定帳戶，請到櫃台」 |
+| `ACCOUNT_INACTIVE` | `rejected` | 「帳戶已停用，請到櫃台」 |
+| `DAY_NOT_READY` | `rejected` | 「今天還不能訂餐，請到櫃台」 |
+| `DAY_CLOSED` | `rejected` | 「今天已關帳，請到櫃台」 |
+| `EXPIRED` | `rejected` | 「逾時未處理，請到櫃台點餐」（只限無 claim） |
+| `DEVICE_INACTIVE` | `rejected` | 「平板尚未連上 EasyOrder，請到櫃台點餐」 |
+| `OUTCOME_UNKNOWN` | `uncertain` | 「尚未收到櫃台回覆，請到櫃台確認是否已訂餐」 |
+| `REJECTED_OTHER` | `rejected` | 「無法訂餐，請到櫃台」 |
+
+未知碼、非法 state/result 配對或解碼失敗一律顯示結果不明，不顯示成功或確定未扣款。
+
+平板本機狀況（沒有事件結果）：
+
+| 狀況 | 平板顯示 |
+|---|---|
+| 未設定連線、未登入、裝置未核准 | 「平板尚未連上 EasyOrder，請到櫃台點餐」 |
+| 櫃台心跳過期或讀不到 | 「櫃台未連線，請到櫃台點餐」 |
+| 送出中 | 「正在送出，請稍候」 |
+| 確定沒送出（連線建立前就失敗） | 「無法連線，沒有送出，請到櫃台點餐」 |
+| 等結果逾時 | 「尚未收到櫃台回覆，請到櫃台確認是否已訂餐」 |
+
+結果只含狀態碼、命令／交易編號、租約 epoch、時間；不含價格、餘額、交易明細、帳戶名稱。
+
+### 3.7 身分綁定流程
+
+1. 平板註冊（拍照＋輸入顯示名稱與本機編號）成功後建立 `faceBindings/{enrollmentId}`（`pending`）。離線時先留在本機，之後由同步補建（建立缺的、更新標籤不同的；**同步不自動刪除雲端多出來的綁定**）。
+2. 櫃台在「今日設定 › 刷臉平板」看到待綁定清單（平板輸入的名稱與編號提示），選一個帳戶後確認 → `bound`。可改綁（換 `studentId`）、停用（`revoked`）、移除（保留最小 tombstone，用於平板上已不存在的註冊）。
+3. 多張臉可綁同一帳戶（共用帳戶）。依 §3.5 consumer 第 3 步，同帳戶當天第二個人刷臉會得到「今天已訂，加訂請到櫃台」。
+4. 平板改名或改編號，或者重新註冊／更換照片／以新裁切取代 embedding，都重設為 `pending`。可辨識資料有變更時同一筆本機交易遞增 `faceRevision`；重新產生辨識用 embedding 也要先持久化新版本再發布。同步失敗不得讓新版臉訂餐；只接受伺服器回報目前臉版本已 `bound`，不使用舊成功快取。
+5. 平板刪除註冊 → 盡力將雲端綁定改為 `removed`；離線留下的孤兒由櫃台移除。不存在的本機註冊不能建立新事件；之前已提交的事件仍依 §3.5 的 TTL 與撤銷競賽界線。
+6. 既有平板註冊在升級後各自得到新的 `enrollmentId`，全部從 `pending` 開始，由櫃台逐一確認；不依 `orderCode` 自動對應。
+7. **櫃台清單的業務上限為 100 筆未移除綁定。** 查詢在套用 `limit(101)` 前先限 `state in ['pending', 'bound', 'revoked']`；`removed` 保留作版本防護，不可占名額，也不可先截斷再於 UI 排除。若回來 101 筆，明確顯示超限，不將前 100 筆當完整清單；如需複合索引，在綁定管理實作中一併新增。Rules 的查詢上限仍獨立適用。
+
+### 3.8 隱私邊界
+
+| 方向 | 內容 |
+|---|---|
+| 平板 → 雲端 | `enrollmentId`、顯示名稱（人員輸入的文字）、本機編號提示、訂餐事件（`enrollmentId`、`faceRevision`、`bindingRevision`＋伺服器時間） |
+| 雲端 → 平板 | 自己的裝置文件、櫃台心跳時間、自己的綁定（含狀態與已綁的 `studentId` UUID）、自己的事件結果 |
+| **永不跨通道** | 照片、embedding、相似度分數、影格、診斷 CSV；餘額、價格、交易、命令、學生名冊、其他裝置的資料 |
+
+`studentId` 是不透明 UUID，平板讀得到自己綁定上的值（Rules 無法只遮一個欄位）；它不能拿來讀任何學生資料。
+
+### 3.9 帳務語意
+
+刷臉訂單就是一筆櫃台持有人帳號建立的 `CreateOrder`：`type: 'order'`、`mealKind: 'bento'`、餐費＝當天菜單價、`paidAmount: 0`、`cashEffect` 無現金、`sourceDevice: 'pc'`、`operatorUid`＝當時持有租約的操作員、`note: '刷臉訂餐'`。學生餘額減餐費（允許負數，沿用既有規則）。取消、更正、撤回都走櫃台既有流程。可追溯：事件 `result.commandId` → `commands/{commandId}`；反向由備註與 `UUIDv5` 對映。
+
+### 3.10 容量估計（不改 P16 容量門檻）
+
+以櫃台開 8 小時、每天 100 筆訂餐估：心跳 1,440 寫＋1,440 次讀回；平板背景輪詢仍每 60 秒（480 次）＋每筆送出前的 station、binding 讀各一次。事件／claim／結果約 300 寫；正常 consumer 每筆約 10–14 文件讀＋交易查詢實際命中（≤51），不含既有帳務提交。另有 Rules 存取、listener、poll 與歷史 sweep（常態重大項之一：合計每分鐘最多 5 筆、不掃已終態；8 小時最多掃到 2,400 筆，receipt 和 scope 讀取另計）。新寫入正常約 1,740／日；24 小時心跳 4,320 寫／日。實作需量測正常與堆積日的文件讀／寫和 Rules 相依讀，將基礎量、既有用量、上限場景分列；以增量退避控制 sweep（量測任何日預估合計接近 Spark 50,000 讀／20,000 寫就縮減背景 sweep 而不放寬 TTL、租約或前景對帳）。不改 P16 gate，不承諾背景掃描的固定收斂時間。
+
+## 4. 維護者設定及復原
+
+### 4.1 建立／停用裝置帳號
+
+1. 開發及自動測試使用 `demo-easyorder` Emulator 與合成資料；整合驗證時，由維護者在 `firebase-test` 的 Firebase console 啟用 Email/Password，若可停用自助註冊就停用。以下是維護步驟，不是部署或正式環境操作的授權。
+2. 在 Auth 建立專用平板帳號，取得其 UID；不得共用櫃台 Google 帳號，也不加入 `operators`。在同一 Firebase 專案的 Firestore 建立 `faceDevices/{deviceUid}`：`uid` 等於文件 ID 與 Auth UID，`email` 精確對應 Auth 帳號，`active` 為 `true`，`label` 使用裝置標籤（1–40 字）。
+3. 設定平板連線、在平板輸入帳號與密碼。不要把憑證、真實帳號、專案設定或個資放進版本控制、文件、測試 fixture 或交接訊息。櫃台持有租約後，透過綁定頁確認待核准設備的註冊，不因登入完成就允許訂餐。
+4. 停用時先將 `faceDevices/{deviceUid}.active` 改為 `false`，必要時再停用 Auth 帳號。停用影響新事件及未進入帳務提交的事件；已開始提交的競賽邊界依 §3.5。
+
+### 4.2 備份與還原
+
+既有帳務備份仍把刷臉訂單當一般 `CreateOrder` 匯出與重播。四個橋接集合不在帳務備份內，不由 receipt 或交易回填事件及核准。從帳務備份復原到新 Firebase 專案後，維護者須重新建立裝置 Auth 帳號及 `faceDevices`，讓平板以新的 UID 登入，重新建立 pending 綁定並由櫃台確認；心跳由有效 consumer 重新建立。若在原專案切換資料集，舊 claim 不得沿用到新資料集：依 dataset 圍欄僅保留待核對，不重新派送已 claim 的事件。照片及 embedding 不靠帳務備份移轉；平板無本機移轉資料時重新註冊。
