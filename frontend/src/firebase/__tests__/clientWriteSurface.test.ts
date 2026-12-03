@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
 /**
- * P16a write-surface guard (spec §9: the client writes only through a command transaction or the lease).
+ * P16a write-surface guard (spec §9 + FaceOrder handoff spec §3: the client writes only through a command transaction, the lease,
+ * or the FaceOrder bridge repository for the four non-ledger bridge collections).
  * It reads the source text of every production module under `src/` and fails when a Firestore write API appears in a file
  * that is not on the allow-list. `src/maintenance/` is a Node CLI that writes over REST and never ships in the bundle, so
  * it is not scanned; the second test below makes sure nothing in the app imports it.
  */
 
-/** The only production modules that may write to Firestore: command + projections in one transaction, and the lease. */
-const WRITE_ALLOWLIST = ['firebase/activeAccountLease.ts', 'firebase/cloudCommandRepository.ts'];
+/** The only production modules that may write to Firestore: command + projections in one transaction, the lease, and the FaceOrder bridge repository (non-ledger collections only). */
+const WRITE_ALLOWLIST = [
+  'firebase/activeAccountLease.ts',
+  'firebase/cloudCommandRepository.ts',
+  'firebase/faceBridgeRepository.ts',
+];
 
 const sources = import.meta.glob(
   [
@@ -48,7 +53,7 @@ const filesWithWrites = () => Object.entries(sources)
   .sort();
 
 describe('P16a client write surface', () => {
-  it('scans the production sources and finds the two allowed writers, so the guard is not vacuous', () => {
+  it('scans the production sources and finds the three allowed writers, so the guard is not vacuous', () => {
     const names = Object.keys(sources).map(relativeName);
     expect(names.length).toBeGreaterThan(90);
     for (const allowed of WRITE_ALLOWLIST) expect(names, allowed).toContain(allowed);
@@ -67,7 +72,7 @@ describe('P16a client write surface', () => {
     ]) expect(usesWriteApi(code), code).toBe(false);
   });
 
-  it('only the command repository and the lease write to Firestore', () => {
+  it('only the command repository, the lease, and the face bridge repository write to Firestore', () => {
     expect(filesWithWrites()).toEqual(WRITE_ALLOWLIST);
   });
 

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "shapes": [
+    {
+      "collection": "faceBindings",
+      "where": [
+        "state in[3]"
+      ],
+      "orderBy": [],
+      "operations": [
+        "faceBridge.listBindings"
+      ]
+    }
+  ]
+}

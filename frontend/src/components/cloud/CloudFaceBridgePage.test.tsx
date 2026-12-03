@@ -1,0 +1,425 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { Firestore } from 'firebase/firestore';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { FaceBindingRecord } from '../../domain/faceBridge';
+import type { CloudStudentList, CloudStudentRecord } from '../../firebase/cloudStudentRepository';
+import { FaceBridgeRepositoryError } from '../../firebase/faceBridgeRepository';
+
+const mocks = vi.hoisted(() => {
+  const db = { name: 'face-test-db' } as unknown as Firestore;
+  return {
+    db,
+    listBindings: vi.fn(),
+    bindEnrollment: vi.fn(),
+    revokeBinding: vi.fn(),
+    removeBinding: vi.fn(),
+    listCloudStudents: vi.fn(),
+    readLedger: vi.fn(),
+    firebase: {
+      fbError: null,
+      fb: { auth: {}, db },
+      access: { ok: true as const, profile: { uid: 'uid-a', email: 'a@example.test' } },
+      lease: { isHolder: true, epoch: 7 },
+    },
+  };
+});
+
+vi.mock('../../firebase/faceBridgeRepository', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../firebase/faceBridgeRepository')>();
+  return {
+    ...actual,
+    listBindings: mocks.listBindings,
+    bindEnrollment: mocks.bindEnrollment,
+    revokeBinding: mocks.revokeBinding,
+    removeBinding: mocks.removeBinding,
+    createFaceBridgeRepository: () => ({
+      listBindings: mocks.listBindings,
+      bindEnrollment: mocks.bindEnrollment,
+      revokeBinding: mocks.revokeBinding,
+      removeBinding: mocks.removeBinding,
+    }),
+  };
+});
+
+vi.mock('../../firebase/cloudStudentRepository', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../firebase/cloudStudentRepository')>();
+  return {
+    ...actual,
+    listCloudStudents: mocks.listCloudStudents,
+  };
+});
+
+vi.mock('../../appMode', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../appMode')>()),
+  validateAppModeConfig: () => ({ ok: true as const }),
+}));
+vi.mock('../../providers/FirebaseProvider', () => ({
+  FirebaseProvider: ({ children }: { children: ReactNode }) => children,
+  useFirebaseOptional: () => mocks.firebase,
+  useDataHead: () => null,
+}));
+vi.mock('../../hooks/useFirebase', () => ({ useFirebase: () => mocks.firebase }));
+vi.mock('../../auth/AuthGate', () => ({ AuthGate: ({ children }: { children: ReactNode }) => children }));
+vi.mock('./CloudPendingRecoveryBoundary', () => ({
+  CloudPendingRecoveryBoundary: ({ children }: { children: (hasUnresolvedPendingCommands: boolean) => ReactNode }) => children(false),
+}));
+vi.mock('./CloudStudentsPage', () => ({ CloudStudentsPage: () => <section aria-label="students stub" /> }));
+vi.mock('./CloudDayVendorsPage', () => ({ CloudDayVendorsPage: () => <section aria-label="day-vendors stub" /> }));
+vi.mock('../../firebase/cloudRecoveryReader', () => ({ getCloudRecoveryReader: () => ({ assertCurrent: vi.fn() }) }));
+vi.mock('firebase/auth', () => ({ getAuth: () => ({ currentUser: { uid: 'uid-a' } }) }));
+vi.mock('../../firebase/cloudDayCloseRepository', () => ({
+  createCloudLedgerReader: () => ({ read: mocks.readLedger }),
+}));
+
+import App from '../../App';
+import { CloudFaceBridgePage } from './CloudFaceBridgePage';
+
+const STUDENT_1: CloudStudentRecord = {
+  studentId: '11111111-1111-4111-8111-111111111111',
+  studentCode: '001',
+  displayName: '合成學生甲',
+  aliases: [],
+  status: 'active',
+  openingBalance: { amount: 0, asOfDate: '2026-12-01', note: '', createdAt: '2026-12-01T00:00:00.000Z' },
+  currentBalance: 100,
+  createdAt: '2026-12-01T00:00:00.000Z',
+  revision: 1,
+  lastCommandId: '00000000-0000-4000-8000-000000000001',
+  updatedAt: '2026-12-01T00:00:00.000Z',
+};
+
+const STUDENT_2: CloudStudentRecord = {
+  ...STUDENT_1,
+  studentId: '22222222-2222-4222-8222-222222222222',
+  studentCode: '002',
+  displayName: '合成學生乙',
+};
+
+const STUDENT_INACTIVE: CloudStudentRecord = {
+  ...STUDENT_1,
+  studentId: '44444444-4444-4444-8444-444444444444',
+  studentCode: '003',
+  displayName: '合成停用學生',
+  status: 'inactive',
+};
+
+const STUDENT_LIST: CloudStudentList = {
+  students: [STUDENT_1, STUDENT_2, STUDENT_INACTIVE],
+  seq: 5,
+  datasetId: 'demo-dataset',
+  goLiveDate: '2026-12-01',
+};
+
+function makeBinding(overrides: Partial<FaceBindingRecord> = {}): FaceBindingRecord {
+  return {
+    schemaVersion: 1,
+    enrollmentId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+    deviceUid: 'demo-face-device-01',
+    label: '平板學員甲',
+    codeHint: '001',
+    requestedAtIso: '2026-12-03T01:00:00.000Z',
+    requestedAtMs: Date.parse('2026-12-03T01:00:00.000Z'),
+    faceRevision: 1,
+    bindingRevision: 1,
+    state: 'pending',
+    decisionLeaseEpoch: null,
+    studentId: null,
+    decidedAtIso: null,
+    decidedAtMs: null,
+    ...overrides,
+  };
+}
+
+describe('CloudFaceBridgePage', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.listCloudStudents.mockResolvedValue(STUDENT_LIST);
+    mocks.readLedger.mockResolvedValue({ today: '2026-12-03', goLiveDate: '2026-12-01', anomalies: [], closedDays: [], seq: 5 });
+  });
+
+  it('displays pending, bound (including inactive account badge), and revoked lists and confirms binding with arrow preview and button lock', async () => {
+    const user = userEvent.setup();
+    const pending = makeBinding({ enrollmentId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d', label: '待綁甲', codeHint: '001', state: 'pending', bindingRevision: 1 });
+    const boundInactive = makeBinding({
+      enrollmentId: 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e',
+      label: '已綁停用',
+      codeHint: '003',
+      state: 'bound',
+      studentId: STUDENT_INACTIVE.studentId,
+      bindingRevision: 2,
+      decisionLeaseEpoch: 7,
+      decidedAtIso: '2026-12-03T01:10:00.000Z',
+      decidedAtMs: Date.parse('2026-12-03T01:10:00.000Z'),
+    });
+    const revoked = makeBinding({
+      enrollmentId: 'c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f',
+      label: '已停用丙',
+      codeHint: '',
+      state: 'revoked',
+      bindingRevision: 3,
+      decisionLeaseEpoch: 7,
+      decidedAtIso: '2026-12-03T01:20:00.000Z',
+      decidedAtMs: Date.parse('2026-12-03T01:20:00.000Z'),
+    });
+
+    let resolveBind!: (value: unknown) => void;
+    mocks.listBindings
+      .mockResolvedValueOnce([pending, boundInactive, revoked])
+      .mockResolvedValueOnce([
+        { ...pending, state: 'bound', studentId: STUDENT_1.studentId, bindingRevision: 2 },
+        boundInactive,
+        revoked,
+      ]);
+    mocks.bindEnrollment.mockImplementation(() => new Promise(resolve => { resolveBind = resolve; }));
+
+    render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+
+    expect(await screen.findByRole('heading', { name: '刷臉平板' })).toBeVisible();
+    expect(screen.getByText('待綁甲')).toBeVisible();
+    expect(screen.getByText('已綁停用')).toBeVisible();
+    expect(screen.getByText('帳戶已停用')).toBeVisible();
+    expect(screen.getByText('已停用丙')).toBeVisible();
+
+    // Select student and open confirm dialog
+    const select = screen.getByRole('combobox', { name: /待綁甲/ });
+    await user.selectOptions(select, STUDENT_1.studentId);
+    const pendingRow = select.closest('li, tr') as HTMLElement;
+    await user.click(within(pendingRow).getByRole('button', { name: '綁定帳戶' }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/待綁甲 → 001 合成學生甲/)).toBeVisible();
+
+    // Confirm: button locks while submitting
+    const confirmBtn = within(dialog).getByRole('button', { name: '確認綁定' });
+    await user.click(confirmBtn);
+    expect(confirmBtn).toBeDisabled();
+    expect(mocks.bindEnrollment).toHaveBeenCalledTimes(1);
+    expect(mocks.bindEnrollment).toHaveBeenCalledWith({
+      enrollmentId: pending.enrollmentId,
+      studentId: STUDENT_1.studentId,
+      expectedBindingRevision: 1,
+      leaseEpoch: 7,
+    });
+
+    resolveBind({
+      enrollmentId: pending.enrollmentId,
+      state: 'bound',
+      studentId: STUDENT_1.studentId,
+      bindingRevision: 2,
+    });
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(mocks.listBindings).toHaveBeenCalledTimes(2));
+  });
+
+  it('allows binding to an inactive account with a visible warning in the confirmation dialog', async () => {
+    const user = userEvent.setup();
+    const pending = makeBinding({ label: '平板乙', codeHint: '003', bindingRevision: 1 });
+    mocks.listBindings
+      .mockResolvedValueOnce([pending])
+      .mockResolvedValueOnce([{ ...pending, state: 'bound', studentId: STUDENT_INACTIVE.studentId, bindingRevision: 2 }]);
+    mocks.bindEnrollment.mockResolvedValue({
+      enrollmentId: pending.enrollmentId,
+      state: 'bound',
+      studentId: STUDENT_INACTIVE.studentId,
+      bindingRevision: 2,
+    });
+
+    render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+
+    const select = await screen.findByRole('combobox', { name: /平板乙/ });
+    await user.selectOptions(select, STUDENT_INACTIVE.studentId);
+    const row = select.closest('li, tr') as HTMLElement;
+    await user.click(within(row).getByRole('button', { name: '綁定帳戶' }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/平板乙 → 003 合成停用學生/)).toBeVisible();
+    expect(within(dialog).getByText(/此帳戶目前已停用/)).toBeVisible();
+
+    await user.click(within(dialog).getByRole('button', { name: '確認綁定' }));
+    await waitFor(() => expect(mocks.bindEnrollment).toHaveBeenCalledWith({
+      enrollmentId: pending.enrollmentId,
+      studentId: STUDENT_INACTIVE.studentId,
+      expectedBindingRevision: 1,
+      leaseEpoch: 7,
+    }));
+    expect(await screen.findByText('帳戶已停用')).toBeVisible();
+  });
+
+  it('fails stale confirmation after device/staff change, never auto-retries with new revision, reloads and forces re-confirm', async () => {
+    const user = userEvent.setup();
+    const initial = makeBinding({ label: '舊平板名', codeHint: '001', bindingRevision: 1 });
+    const updatedByDevice = makeBinding({ label: '裝置改後名', codeHint: '099', faceRevision: 2, bindingRevision: 2 });
+
+    mocks.listBindings
+      .mockResolvedValueOnce([initial])
+      .mockResolvedValueOnce([updatedByDevice]);
+    mocks.bindEnrollment.mockRejectedValueOnce(
+      new FaceBridgeRepositoryError('REVISION_CONFLICT', '這筆刷臉註冊的資料在確認期間已有變動，請重新確認最新內容後再操作。'),
+    );
+
+    render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+
+    const select = await screen.findByRole('combobox', { name: /舊平板名/ });
+    await user.selectOptions(select, STUDENT_1.studentId);
+    const row = select.closest('li, tr') as HTMLElement;
+    await user.click(within(row).getByRole('button', { name: '綁定帳戶' }));
+
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: '確認綁定' }));
+
+    // Must call bindEnrollment ONLY ONCE with stale revision 1 (never auto-retry with revision 2)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(mocks.bindEnrollment).toHaveBeenCalledTimes(1);
+    expect(mocks.bindEnrollment).toHaveBeenCalledWith({
+      enrollmentId: initial.enrollmentId,
+      studentId: STUDENT_1.studentId,
+      expectedBindingRevision: 1,
+      leaseEpoch: 7,
+    });
+
+    // Shows failure reason AND reloads server state showing new label, forcing user to re-confirm
+    expect(await screen.findByRole('alert')).toHaveTextContent('確認期間已有變動');
+    expect(await screen.findByText('裝置改後名')).toBeVisible();
+    expect(screen.queryByText('舊平板名')).toBeNull();
+  });
+
+  it('supports rebind, revoke, and remove flows with confirmation dialogs', async () => {
+    const user = userEvent.setup();
+    const bound = makeBinding({
+      label: '已綁甲',
+      state: 'bound',
+      studentId: STUDENT_1.studentId,
+      bindingRevision: 2,
+      decisionLeaseEpoch: 7,
+      decidedAtIso: '2026-12-03T01:00:00.000Z',
+      decidedAtMs: Date.parse('2026-12-03T01:00:00.000Z'),
+    });
+    const rebound = { ...bound, studentId: STUDENT_2.studentId, bindingRevision: 3 };
+    const revoked = { ...rebound, state: 'revoked' as const, studentId: null, bindingRevision: 4 };
+
+    mocks.listBindings
+      .mockResolvedValueOnce([bound])
+      .mockResolvedValueOnce([rebound])
+      .mockResolvedValueOnce([revoked])
+      .mockResolvedValueOnce([]);
+    mocks.bindEnrollment.mockResolvedValue({ enrollmentId: bound.enrollmentId, state: 'bound', studentId: STUDENT_2.studentId, bindingRevision: 3 });
+    mocks.revokeBinding.mockResolvedValue({ enrollmentId: bound.enrollmentId, state: 'revoked', studentId: null, bindingRevision: 4 });
+    mocks.removeBinding.mockResolvedValue({ enrollmentId: bound.enrollmentId, state: 'removed', studentId: null, bindingRevision: 5 });
+
+    render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+
+    // Rebind 001 -> 002
+    const select = await screen.findByRole('combobox', { name: /已綁甲/ });
+    await user.selectOptions(select, STUDENT_2.studentId);
+    const row = select.closest('li, tr') as HTMLElement;
+    await user.click(within(row).getByRole('button', { name: '改綁帳戶' }));
+    expect(within(screen.getByRole('dialog')).getByText(/已綁甲 → 002 合成學生乙/)).toBeVisible();
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認改綁' }));
+    await waitFor(() => expect(mocks.bindEnrollment).toHaveBeenCalledWith({
+      enrollmentId: bound.enrollmentId,
+      studentId: STUDENT_2.studentId,
+      expectedBindingRevision: 2,
+      leaseEpoch: 7,
+    }));
+
+    // Revoke
+    const rowAfterRebind = (await screen.findByRole('combobox', { name: /已綁甲/ })).closest('li, tr') as HTMLElement;
+    await user.click(within(rowAfterRebind).getByRole('button', { name: '停用綁定' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認停用' }));
+    await waitFor(() => expect(mocks.revokeBinding).toHaveBeenCalledWith({
+      enrollmentId: bound.enrollmentId,
+      expectedBindingRevision: 3,
+      leaseEpoch: 7,
+    }));
+
+    // Remove
+    const rowAfterRevoke = (await screen.findByRole('combobox', { name: /已綁甲/ })).closest('li, tr') as HTMLElement;
+    await user.click(within(rowAfterRevoke).getByRole('button', { name: '移除綁定' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認移除' }));
+    await waitFor(() => expect(mocks.removeBinding).toHaveBeenCalledWith({
+      enrollmentId: bound.enrollmentId,
+      expectedBindingRevision: 4,
+      leaseEpoch: 7,
+    }));
+    expect(await screen.findByText('目前沒有刷臉註冊資料')).toBeVisible();
+  });
+
+  it('shows unavailable alert when business limit (100) is exceeded and does not render a partial list', async () => {
+    mocks.listBindings.mockRejectedValueOnce(
+      new FaceBridgeRepositoryError('LIMIT_EXCEEDED', '刷臉綁定數量已超過 100 筆上限，無法顯示完整清單，請先清理不需要的綁定或聯絡維護者。'),
+    );
+
+    render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('超過 100 筆上限');
+    expect(screen.queryByRole('combobox')).toBeNull();
+  });
+
+  it('handles LEASE_LOST rejection by reporting revoked navigation state, showing reason, and leaving no partial bound state', async () => {
+    const user = userEvent.setup();
+    const onNavChange = vi.fn();
+    const pending = makeBinding({ label: '失權測試', bindingRevision: 1 });
+    mocks.listBindings.mockResolvedValueOnce([pending]);
+    mocks.bindEnrollment.mockRejectedValueOnce(
+      new FaceBridgeRepositoryError('LEASE_LOST', '無法儲存變更：可能有其他人已登入，或登入已失效。請重新登入後再試。'),
+    );
+
+    render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" onNavigationStateChange={onNavChange} />);
+
+    const select = await screen.findByRole('combobox', { name: /失權測試/ });
+    await user.selectOptions(select, STUDENT_1.studentId);
+    const row = select.closest('li, tr') as HTMLElement;
+    await user.click(within(row).getByRole('button', { name: '綁定帳戶' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認綁定' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('登入已失效');
+    expect(onNavChange).toHaveBeenCalledWith('uid-a:7', 'revoked');
+    // Fail-closed: binding rows cleared, no optimistic bound display
+    expect(screen.queryByText('已綁定')).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+  });
+
+  it('unlocks dialog and navigation and shows offline reason when bindEnrollment rejects with OFFLINE', async () => {
+    const user = userEvent.setup();
+    const onNavChange = vi.fn();
+    const pending = makeBinding({ label: '離線測試', bindingRevision: 1 });
+    mocks.listBindings
+      .mockResolvedValueOnce([pending])
+      .mockRejectedValueOnce(new FaceBridgeRepositoryError('OFFLINE', '無法連線確認刷臉綁定資料，請檢查網路後重試'));
+    mocks.bindEnrollment.mockRejectedValueOnce(
+      new FaceBridgeRepositoryError('OFFLINE', '無法連線儲存刷臉綁定變更，請重新載入確認最新狀態'),
+    );
+
+    render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" onNavigationStateChange={onNavChange} />);
+
+    const select = await screen.findByRole('combobox', { name: /離線測試/ });
+    await user.selectOptions(select, STUDENT_1.studentId);
+    const row = select.closest('li, tr') as HTMLElement;
+    await user.click(within(row).getByRole('button', { name: '綁定帳戶' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認綁定' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(onNavChange).toHaveBeenCalledWith('uid-a:7', 'recovering');
+    expect(onNavChange).toHaveBeenLastCalledWith('uid-a:7', 'resolved');
+    expect(onNavChange).not.toHaveBeenCalledWith('uid-a:7', 'revoked');
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts.some(el => /無法連線儲存/.test(el.textContent ?? ''))).toBe(true);
+    expect(screen.getByRole('button', { name: '重新載入' })).toBeEnabled();
+  });
+
+  it('wires 刷臉平板 into App F3 今日設定 sub-navigation', async () => {
+    mocks.listBindings.mockResolvedValue([]);
+    render(<App />);
+    fireEvent.keyDown(window, { key: 'F3' });
+    const nav = screen.getByRole('navigation', { name: '今日設定' });
+    const faceButton = within(nav).getByRole('button', { name: '刷臉平板' });
+    fireEvent.click(faceButton);
+    expect(await screen.findByRole('heading', { name: '刷臉平板' })).toBeVisible();
+    expect(faceButton).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('main', { name: '刷臉平板' })).toBeInTheDocument();
+  });
+});

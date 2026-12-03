@@ -21,6 +21,7 @@ import { CloudAccountHistoryPage } from './components/cloud/CloudAccountHistoryP
 import { CloudPendingRecoveryBoundary } from './components/cloud/CloudPendingRecoveryBoundary';
 import { CloudDiagnosticsPage } from './components/cloud/CloudDiagnosticsPage';
 import { CloudBackupPage } from './components/cloud/CloudBackupPage';
+import { CloudFaceBridgePage } from './components/cloud/CloudFaceBridgePage';
 import type { CloudLedgerDateRange } from './domain/cloudLedgerReport';
 import { useCloudLedger } from './hooks/useCloudLedger';
 import type { OpeningMismatchAnomaly } from './domain/ledgerAnomalies';
@@ -28,7 +29,7 @@ import type { Firestore } from 'firebase/firestore';
 import { TriangleAlert } from 'lucide-react';
 import { clearCounterStart, isCounterStart, reloadToCounter } from './utils/counterReload';
 
-type CloudSection = 'orders' | 'students' | 'day-vendors' | 'vendors' | 'day-close' | 'anomalies' | 'reports' | 'account-history' | 'diagnostics' | 'backup';
+type CloudSection = 'orders' | 'students' | 'day-vendors' | 'vendors' | 'day-close' | 'anomalies' | 'reports' | 'account-history' | 'diagnostics' | 'backup' | 'face';
 
 const CLOUD_SECTION_LABELS: Record<CloudSection, string> = {
   orders: '雲端櫃台點餐',
@@ -41,6 +42,7 @@ const CLOUD_SECTION_LABELS: Record<CloudSection, string> = {
   'account-history': '雲端查帳',
   diagnostics: '雲端本機診斷',
   backup: '資料備份',
+  face: '刷臉平板',
 };
 
 // 放在 AuthGate 之內：帳務異常只在已登入並持有使用權之後才從伺服器讀取。
@@ -103,7 +105,7 @@ function CloudSections({ db, leaseEpoch, identityKey, operatorUid, hasUnresolved
     }
     dirtyRef.current = false;
     if (section === 'anomalies') reloadLedger();
-    if (section === 'students' || section === 'day-vendors' || section === 'diagnostics' || section === 'backup') setSettingsTab(section);
+    if (section === 'students' || section === 'day-vendors' || section === 'diagnostics' || section === 'backup' || section === 'face') setSettingsTab(section);
     if (section === 'day-close' || section === 'reports') setAccountTab(section);
     setDayCloseFocus(section === 'day-close' ? dayId : undefined);
     setPostCloseEntryFocus(section === 'day-close' ? postCloseEntry : undefined);
@@ -170,7 +172,7 @@ function CloudSections({ db, leaseEpoch, identityKey, operatorUid, hasUnresolved
       const element = event.target as HTMLElement;
       if (element.closest('form') && !element.closest('.cloud-day-vendors__date-form, .cloud-day-close__date-form, .cloud-report__controls, .cloud-account-history__date-form')) dirtyRef.current = true;
     }}>
-      <AppShell active={cloudSection === 'orders' ? 'pos' : cloudSection === 'day-close' || cloudSection === 'reports' ? 'report' : cloudSection === 'students' || cloudSection === 'day-vendors' || cloudSection === 'diagnostics' || cloudSection === 'backup' ? 'admin' : cloudSection === 'vendors' ? 'vendors' : cloudSection === 'account-history' ? 'history' : ''}
+      <AppShell active={cloudSection === 'orders' ? 'pos' : cloudSection === 'day-close' || cloudSection === 'reports' ? 'report' : cloudSection === 'students' || cloudSection === 'day-vendors' || cloudSection === 'diagnostics' || cloudSection === 'backup' || cloudSection === 'face' ? 'admin' : cloudSection === 'vendors' ? 'vendors' : cloudSection === 'account-history' ? 'history' : ''}
         select={selectPrimary} disabled={navigationLocked}
         brand={<button type="button" className="brand brand-button" aria-label="訂餐櫃台，回到櫃台並重新整理" disabled={navigationLocked} onClick={requestCounterReload}><span className="brand-mark" aria-hidden="true">●</span><span className="brand-name">訂餐櫃台</span></button>}
         status={<div className="status">{ledger.status === 'ready' && ledger.snapshot.anomalies.length > 0 && <button disabled={navigationLocked} onClick={openAnomalies}><TriangleAlert size={14} aria-hidden="true" /> 異常 {ledger.snapshot.anomalies.length}</button>}
@@ -181,7 +183,7 @@ function CloudSections({ db, leaseEpoch, identityKey, operatorUid, hasUnresolved
             <button type="button" disabled={navigationLocked} onClick={() => operator?.signOut()}>登出</button>
           </div></details></div>} />
       {(cloudSection === 'day-close' || cloudSection === 'reports') && <nav className="cloud-subnav" aria-label="今日帳"><button disabled={navigationLocked} aria-current={cloudSection === 'day-close' ? 'page' : undefined} onClick={() => selectSection('day-close')}>今日</button><button disabled={navigationLocked} aria-current={cloudSection === 'reports' ? 'page' : undefined} onClick={() => selectSection('reports')}>本週／本月</button></nav>}
-      {(cloudSection === 'students' || cloudSection === 'day-vendors' || cloudSection === 'diagnostics' || cloudSection === 'backup') && <nav className="cloud-subnav" aria-label="今日設定"><button disabled={navigationLocked} aria-current={cloudSection === 'students' ? 'page' : undefined} onClick={() => selectSection('students')}>學生</button><button disabled={navigationLocked} aria-current={cloudSection === 'day-vendors' ? 'page' : undefined} onClick={() => selectSection('day-vendors')}>菜單與開帳</button><button disabled={navigationLocked} aria-current={cloudSection === 'diagnostics' ? 'page' : undefined} onClick={() => selectSection('diagnostics')}>本機診斷</button><button disabled={navigationLocked} aria-current={cloudSection === 'backup' ? 'page' : undefined} onClick={() => selectSection('backup')}>資料備份</button></nav>}
+      {(cloudSection === 'students' || cloudSection === 'day-vendors' || cloudSection === 'diagnostics' || cloudSection === 'backup' || cloudSection === 'face') && <nav className="cloud-subnav" aria-label="今日設定"><button disabled={navigationLocked} aria-current={cloudSection === 'students' ? 'page' : undefined} onClick={() => selectSection('students')}>學生</button><button disabled={navigationLocked} aria-current={cloudSection === 'day-vendors' ? 'page' : undefined} onClick={() => selectSection('day-vendors')}>菜單與開帳</button><button disabled={navigationLocked} aria-current={cloudSection === 'face' ? 'page' : undefined} onClick={() => selectSection('face')}>刷臉平板</button><button disabled={navigationLocked} aria-current={cloudSection === 'diagnostics' ? 'page' : undefined} onClick={() => selectSection('diagnostics')}>本機診斷</button><button disabled={navigationLocked} aria-current={cloudSection === 'backup' ? 'page' : undefined} onClick={() => selectSection('backup')}>資料備份</button></nav>}
       <ConfirmDialog open={leaveTarget !== null} title="離開並捨棄草稿？" message="尚未送出的草稿會被捨棄。" defaultAction="cancel" confirmLabel="捨棄草稿" cancelLabel="取消離開" onCancel={() => setLeaveTarget(null)} onConfirm={() => { if (leaveTarget?.reload && !navigationLockRef.current?.locked) { reloadToCounter(); } else if (leaveTarget && !navigationLockRef.current?.locked) { setDayVendorGeneration(value => value + 1); if (leaveTarget.section === 'orders' && cloudSection === 'orders') setOrdersGeneration(value => value + 1); applySection(leaveTarget.section, leaveTarget.dayId, leaveTarget.postCloseEntry, true); } setLeaveTarget(null); }} />
       {cloudSection === 'orders' ? (
         <CloudOrdersPage key={ordersGeneration} {...common} initialBackfillDayId={ordersFocus} onOpenSettings={() => selectSection('day-vendors')} />
@@ -225,6 +227,8 @@ function CloudSections({ db, leaseEpoch, identityKey, operatorUid, hasUnresolved
         <CloudDiagnosticsPage key={`${identityKey}:${leaseEpoch}`} identityKey={identityKey} leaseEpoch={leaseEpoch} />
       ) : cloudSection === 'backup' ? (
         <CloudBackupPage key={`${identityKey}:${leaseEpoch}`} identityKey={identityKey} onNavigationStateChange={reportNavigationState} hasUnresolvedPendingCommands={hasUnresolvedPendingCommands} />
+      ) : cloudSection === 'face' ? (
+        <CloudFaceBridgePage key={`${identityKey}:${leaseEpoch}`} db={db} leaseEpoch={leaseEpoch} identityKey={identityKey} onNavigationStateChange={reportNavigationState} />
       ) : (
         <CloudLedgerAnomaliesPage
           ledger={ledger}
