@@ -1,0 +1,184 @@
+{
+  "contractVersion": 1,
+  "projectId": "demo-easyorder",
+  "namespaces": {
+    "NS_FACE_COMMAND": "b9f6ac62-94f8-4563-983c-6800d6635016",
+    "NS_FACE_TRANSACTION": "8ccc0676-05ee-4387-97e9-976273878043"
+  },
+  "uuidV5TestVector": {
+    "eventId": "3f2b8c1e-5d47-4a9b-8e21-6c0f9d7a1b34",
+    "commandId": "1bcc397a-fa19-5ecb-94fa-2c6df34fdfd8",
+    "transactionId": "97f7d09e-9445-5974-a946-c5250e4473e2",
+    "studentId": "11111111-1111-4111-8111-111111111111",
+    "studentFingerprint": "5bbe5b2a7bc13988e948ea6238f0e792cdd5775ee5caf207f55c7e83132bd1fe"
+  },
+  "constants": {
+    "FACE_EVENT_TTL_MS": 15000,
+    "FACE_EVENT_SETTLE_MS": 25000,
+    "FACE_HEARTBEAT_INTERVAL_MS": 20000,
+    "FACE_STATION_FRESH_MS": 45000,
+    "FACE_RESULT_WAIT_MS": 25000,
+    "LIST_LIMIT_MAX": 500,
+    "STAFF_BINDING_BUSINESS_LIMIT": 100
+  },
+  "resultCodes": {
+    "accepted": [
+      "ORDERED"
+    ],
+    "uncertain": [
+      "OUTCOME_UNKNOWN"
+    ],
+    "rejected": [
+      "ALREADY_ORDERED",
+      "BINDING_NOT_BOUND",
+      "ACCOUNT_INACTIVE",
+      "DAY_NOT_READY",
+      "DAY_CLOSED",
+      "EXPIRED",
+      "DEVICE_INACTIVE",
+      "REJECTED_OTHER"
+    ],
+    "statesByCode": {
+      "ORDERED": "accepted",
+      "ALREADY_ORDERED": "rejected",
+      "BINDING_NOT_BOUND": "rejected",
+      "ACCOUNT_INACTIVE": "rejected",
+      "DAY_NOT_READY": "rejected",
+      "DAY_CLOSED": "rejected",
+      "EXPIRED": "rejected",
+      "DEVICE_INACTIVE": "rejected",
+      "OUTCOME_UNKNOWN": "uncertain",
+      "REJECTED_OTHER": "rejected"
+    }
+  },
+  "samples": {
+    "faceDevice": {
+      "uid": "demo-face-device-01",
+      "email": "face-device-01@example.test",
+      "active": true,
+      "label": "faceorder-01"
+    },
+    "faceStation": {
+      "schemaVersion": 1,
+      "heartbeatAt": "__SERVER_TIMESTAMP__",
+      "leaseEpoch": 1
+    },
+    "faceBinding": {
+      "pending": {
+        "schemaVersion": 1,
+        "enrollmentId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+        "deviceUid": "demo-face-device-01",
+        "label": "合成學員甲",
+        "codeHint": "001",
+        "requestedAt": "__SERVER_TIMESTAMP__",
+        "faceRevision": 1,
+        "bindingRevision": 1,
+        "state": "pending",
+        "decisionLeaseEpoch": null,
+        "studentId": null,
+        "decidedAt": null
+      },
+      "bound": {
+        "schemaVersion": 1,
+        "enrollmentId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+        "deviceUid": "demo-face-device-01",
+        "label": "合成學員甲",
+        "codeHint": "001",
+        "requestedAt": "__PRESERVED_TIMESTAMP__",
+        "faceRevision": 1,
+        "bindingRevision": 2,
+        "state": "bound",
+        "decisionLeaseEpoch": 1,
+        "studentId": "11111111-1111-4111-8111-111111111111",
+        "decidedAt": "__SERVER_TIMESTAMP__"
+      },
+      "revoked": {
+        "schemaVersion": 1,
+        "enrollmentId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+        "deviceUid": "demo-face-device-01",
+        "label": "合成學員甲",
+        "codeHint": "001",
+        "requestedAt": "__PRESERVED_TIMESTAMP__",
+        "faceRevision": 1,
+        "bindingRevision": 3,
+        "state": "revoked",
+        "decisionLeaseEpoch": 1,
+        "studentId": null,
+        "decidedAt": "__SERVER_TIMESTAMP__"
+      },
+      "removedByStaff": {
+        "schemaVersion": 1,
+        "enrollmentId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+        "deviceUid": "demo-face-device-01",
+        "label": "",
+        "codeHint": "",
+        "requestedAt": "__PRESERVED_TIMESTAMP__",
+        "faceRevision": 1,
+        "bindingRevision": 4,
+        "state": "removed",
+        "decisionLeaseEpoch": 1,
+        "studentId": null,
+        "decidedAt": "__SERVER_TIMESTAMP__"
+      },
+      "removedByDevice": {
+        "schemaVersion": 1,
+        "enrollmentId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+        "deviceUid": "demo-face-device-01",
+        "label": "",
+        "codeHint": "",
+        "requestedAt": "__PRESERVED_TIMESTAMP__",
+        "faceRevision": 1,
+        "bindingRevision": 2,
+        "state": "removed",
+        "decisionLeaseEpoch": null,
+        "studentId": null,
+        "decidedAt": null
+      }
+    },
+    "faceOrderEvent": {
+      "pending": {
+        "schemaVersion": 1,
+        "eventId": "3f2b8c1e-5d47-4a9b-8e21-6c0f9d7a1b34",
+        "deviceUid": "demo-face-device-01",
+        "enrollmentId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+        "faceRevision": 1,
+        "bindingRevision": 2,
+        "action": "order",
+        "createdAt": "__SERVER_TIMESTAMP__",
+        "state": "pending",
+        "claim": null,
+        "result": null
+      },
+      "claim": {
+        "commandId": "1bcc397a-fa19-5ecb-94fa-2c6df34fdfd8",
+        "transactionId": "97f7d09e-9445-5974-a946-c5250e4473e2",
+        "studentFingerprint": "5bbe5b2a7bc13988e948ea6238f0e792cdd5775ee5caf207f55c7e83132bd1fe",
+        "bindingRevision": 2,
+        "datasetId": "demo-face-dataset-v1",
+        "leaseEpoch": 1,
+        "claimedAt": "__SERVER_TIMESTAMP__"
+      },
+      "resultAccepted": {
+        "code": "ORDERED",
+        "commandId": "1bcc397a-fa19-5ecb-94fa-2c6df34fdfd8",
+        "transactionId": "97f7d09e-9445-5974-a946-c5250e4473e2",
+        "leaseEpoch": 1,
+        "handledAt": "__SERVER_TIMESTAMP__"
+      },
+      "resultUncertain": {
+        "code": "OUTCOME_UNKNOWN",
+        "commandId": null,
+        "transactionId": null,
+        "leaseEpoch": 1,
+        "handledAt": "__SERVER_TIMESTAMP__"
+      },
+      "resultRejected": {
+        "code": "ALREADY_ORDERED",
+        "commandId": null,
+        "transactionId": null,
+        "leaseEpoch": 1,
+        "handledAt": "__SERVER_TIMESTAMP__"
+      }
+    }
+  }
+}

@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import {
-  Timestamp, collection, deleteDoc, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, updateDoc, writeBatch,
+  Timestamp, collection, deleteDoc, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, updateDoc, where, writeBatch,
   type DocumentData, type Firestore,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -48,6 +48,10 @@ const EPOCH = R02_LEASE_EPOCH;
 const OTHER = { uid: 'p16b-other-operator', email: 'p16b-other@example.test', active: true };
 const INACTIVE = { uid: 'p16b-inactive-operator', email: 'p16b-inactive@example.test', active: false };
 const STRANGER = { uid: 'p16b-stranger', email: 'p16b-stranger@example.test' };
+const FACE_DEVICE = { uid: 'p16b-face-device-01', email: 'p16b-face-device-01@example.test', active: true, label: 'p16b-faceorder-01' };
+const OTHER_FACE_DEVICE = { uid: 'p16b-face-device-02', email: 'p16b-face-device-02@example.test', active: true, label: 'p16b-faceorder-02' };
+const FACE_BINDING_ID = 'b16b0001-0001-4001-8001-000000000001';
+const FACE_EVENT_ID = 'e16b0001-0001-4001-8001-000000000001';
 
 let env: RulesTestEnvironment;
 let nextId = 5000;
@@ -497,7 +501,12 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
 
   describe('collections', () => {
     const resolve = async (template: string): Promise<string> => {
-      const names: Record<string, string> = { ...ctx };
+      const names: Record<string, string> = {
+        ...ctx,
+        faceDevice: FACE_DEVICE.uid,
+        faceBinding: FACE_BINDING_ID,
+        faceEvent: FACE_EVENT_ID,
+      };
       if (template.includes('{command}')) names.command = (await adminList('commands'))[0]!;
       if (template.includes('{transaction}')) names.transaction = (await adminList('transactions'))[0]!;
       if (template.includes('{entry}')) names.entry = (await adminList('postCloseEntries'))[0]!;
@@ -511,11 +520,26 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
     };
 
     const seedCollectionState = async () => {
+      const past = Timestamp.fromMillis(Date.now() - 10_000);
       await admin(async admin => {
         await setDoc(doc(admin, `operators/${OTHER.uid}`), { ...OTHER });
         await setDoc(doc(admin, `operators/${INACTIVE.uid}`), { ...INACTIVE });
         await setDoc(doc(admin, `accessEvents/${EPOCH}`), {
           kind: 'acquire', holderUid: OP.uid, previousHolderUid: null, actorUid: OP.uid, actorEmail: OP.email, at: Timestamp.now(),
+        });
+        await setDoc(doc(admin, `faceDevices/${FACE_DEVICE.uid}`), { ...FACE_DEVICE });
+        await setDoc(doc(admin, `faceDevices/${OTHER_FACE_DEVICE.uid}`), { ...OTHER_FACE_DEVICE });
+        await setDoc(doc(admin, 'faceStation/current'), {
+          schemaVersion: 1, heartbeatAt: past, leaseEpoch: EPOCH,
+        });
+        await setDoc(doc(admin, `faceBindings/${FACE_BINDING_ID}`), {
+          schemaVersion: 1, enrollmentId: FACE_BINDING_ID, deviceUid: FACE_DEVICE.uid,
+          label: 'P16b Face', codeHint: '001', requestedAt: past, faceRevision: 1, bindingRevision: 2,
+          state: 'bound', decisionLeaseEpoch: EPOCH, studentId: alpha, decidedAt: past,
+        });
+        await setDoc(doc(admin, `faceOrderEvents/${FACE_EVENT_ID}`), {
+          schemaVersion: 1, eventId: FACE_EVENT_ID, deviceUid: FACE_DEVICE.uid, enrollmentId: FACE_BINDING_ID,
+          faceRevision: 1, bindingRevision: 2, action: 'order', createdAt: past, state: 'pending', claim: null, result: null,
         });
         await setDoc(doc(admin, 'daily_settlements/legacy'), { note: 'old collection, closed to everyone' });
         await setDoc(doc(admin, 'p16b-unnamed/doc'), { note: 'not named by any rule' });
@@ -523,17 +547,28 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
       await restoreBase();
     };
 
-    const identities: Array<{ name: string; holderLike: boolean; approved: boolean; db: () => Firestore }> = [
-      { name: 'unauthenticated', holderLike: false, approved: false, db: anonymousDb },
-      { name: 'not on the allowlist', holderLike: false, approved: false, db: () => dbFor(STRANGER) },
-      { name: 'inactive operator', holderLike: false, approved: false, db: () => dbFor(INACTIVE) },
-      { name: 'approved, not the holder', holderLike: false, approved: true, db: () => dbFor(OTHER) },
-      { name: 'lease holder', holderLike: true, approved: true, db: () => dbFor(OP) },
+    const faceDeviceDb = () => dbFor(FACE_DEVICE, { provider: 'password', emailVerified: false });
+    const otherFaceDeviceDb = () => dbFor(OTHER_FACE_DEVICE, { provider: 'password', emailVerified: false });
+
+    const identities: Array<{ name: string; holderLike: boolean; approved: boolean; faceDevice: boolean; db: () => Firestore }> = [
+      { name: 'unauthenticated', holderLike: false, approved: false, faceDevice: false, db: anonymousDb },
+      { name: 'not on the allowlist', holderLike: false, approved: false, faceDevice: false, db: () => dbFor(STRANGER) },
+      { name: 'inactive operator', holderLike: false, approved: false, faceDevice: false, db: () => dbFor(INACTIVE) },
+      { name: 'approved, not the holder', holderLike: false, approved: true, faceDevice: false, db: () => dbFor(OTHER) },
+      { name: 'active face device', holderLike: false, approved: false, faceDevice: true, db: faceDeviceDb },
+      { name: 'lease holder', holderLike: true, approved: true, faceDevice: false, db: () => dbFor(OP) },
     ];
-    const mayRead = (readers: Readers, who: { holderLike: boolean; approved: boolean }): boolean => {
+    const mayGet = (readers: Readers, who: { holderLike: boolean; approved: boolean; faceDevice: boolean }): boolean => {
       if (readers === 'holder') return who.holderLike;
       if (readers === 'approved') return who.approved;
       if (readers === 'self') return who.holderLike; // the sample document is the holder's own operators document
+      if (readers === 'holder-or-face-device') return who.holderLike || who.faceDevice;
+      return false;
+    };
+    const mayUnfilteredList = (entry: CollectionMatrixEntry, who: { holderLike: boolean; approved: boolean; faceDevice: boolean }): boolean => {
+      if (!entry.listable) return false;
+      if (entry.readers === 'holder' || entry.readers === 'holder-or-face-device') return who.holderLike;
+      if (entry.readers === 'approved') return who.approved;
       return false;
     };
 
@@ -544,12 +579,12 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
       await restoreBase();
       for (const who of identities) {
         const getAttempt = getDoc(doc(who.db(), docPath));
-        if (mayRead(entry.readers, who)) await assertSucceeds(getAttempt); else await assertDenied(getAttempt, `${entry.match} get as ${who.name}`);
+        if (mayGet(entry.readers, who)) await assertSucceeds(getAttempt); else await assertDenied(getAttempt, `${entry.match} get as ${who.name}`);
         tally.reads += 1;
         const listAttempt = getDocs(query(collection(who.db(), listPath), limit(5)));
-        if (entry.listable && mayRead(entry.readers, who)) await assertSucceeds(listAttempt); else await assertDenied(listAttempt, `${entry.match} list as ${who.name}`);
+        if (mayUnfilteredList(entry, who)) await assertSucceeds(listAttempt); else await assertDenied(listAttempt, `${entry.match} list as ${who.name}`);
         tally.lists += 1;
-        if (entry.listable && mayRead(entry.readers, who)) {
+        if (mayUnfilteredList(entry, who)) {
           // P16c (R7): the identity that may list must still bring a limit of at most 500.
           await assertDenied(getDocs(collection(who.db(), listPath)), `${entry.match} list without a limit as ${who.name}`);
           await assertDenied(getDocs(query(collection(who.db(), listPath), limit(501))), `${entry.match} list with limit 501 as ${who.name}`);
@@ -557,7 +592,22 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
           tally.limitChecks += 3;
         }
       }
-      if (entry.readers === 'holder') {
+      if (entry.readers === 'holder-or-face-device') {
+        const otherGet = getDoc(doc(otherFaceDeviceDb(), docPath));
+        if (entry.match === '/faceStation/current') await assertSucceeds(otherGet);
+        else await assertDenied(otherGet, `${entry.match} get as another face device`);
+        tally.reads += 1;
+        if (entry.deviceListFilterField) {
+          await assertSucceeds(getDocs(query(collection(faceDeviceDb(), listPath), where(entry.deviceListFilterField, '==', FACE_DEVICE.uid), limit(5))));
+          await assertSucceeds(getDocs(query(collection(faceDeviceDb(), listPath), where(entry.deviceListFilterField, '==', FACE_DEVICE.uid), limit(500))));
+          await assertDenied(getDocs(query(collection(faceDeviceDb(), listPath), where(entry.deviceListFilterField, '==', FACE_DEVICE.uid))), `${entry.match} device filtered list without a limit`);
+          await assertDenied(getDocs(query(collection(faceDeviceDb(), listPath), where(entry.deviceListFilterField, '==', FACE_DEVICE.uid), limit(501))), `${entry.match} device filtered list with limit 501`);
+          await assertDenied(getDocs(query(collection(faceDeviceDb(), listPath), where(entry.deviceListFilterField, '==', OTHER_FACE_DEVICE.uid), limit(5))), `${entry.match} device filtered list for another device`);
+          tally.lists += 2;
+          tally.limitChecks += 3;
+        }
+      }
+      if (entry.readers === 'holder' || entry.readers === 'holder-or-face-device') {
         // The holder's own reads stop when the lease is not renewed.
         await setLease({ updatedAt: Timestamp.fromMillis(Date.now() - 10 * 60_000) });
         await assertDenied(getDoc(doc(dbFor(OP), docPath)), `${entry.match} get with an expired lease`);

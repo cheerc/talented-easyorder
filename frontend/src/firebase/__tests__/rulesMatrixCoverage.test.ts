@@ -44,7 +44,7 @@ describe('P16b Rules matrix coverage (R6)', () => {
   it('gives every collection entry a sample document and a reader class', () => {
     for (const entry of COLLECTION_MATRIX) {
       expect(entry.doc.length, entry.match).toBeGreaterThan(0);
-      expect(['holder', 'approved', 'self', 'none'], entry.match).toContain(entry.readers);
+      expect(['holder', 'approved', 'self', 'holder-or-face-device', 'none'], entry.match).toContain(entry.readers);
     }
   });
 
