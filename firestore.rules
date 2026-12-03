@@ -2201,6 +2201,311 @@ service cloud.firestore {
             && after.diff(before).affectedKeys().hasOnly(['deleted', 'revision', 'lastCommandId', 'updatedAt']));
     }
 
+    // FaceOrder bridge helpers (non-ledger; docs/superpowers/specs/faceorder-handoff-spec.md).
+    function exactFaceMap(value, keys) {
+      return value is map && value.size() == keys.size() && value.keys().hasOnly(keys);
+    }
+
+    function validFaceId(value) {
+      return value is string
+        && value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
+    }
+
+    function validSha256Hex(value) {
+      return value is string && value.matches('^[0-9a-f]{64}$');
+    }
+
+    function faceDevice() {
+      let device = get(/databases/$(database)/documents/faceDevices/$(request.auth.uid)).data;
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 0
+        && device is map
+        && device.uid == request.auth.uid
+        && device.email == request.auth.token.email
+        && device.active == true;
+    }
+
+    function activeFaceDeviceDoc(deviceUid) {
+      let device = get(/databases/$(database)/documents/faceDevices/$(deviceUid)).data;
+      return device is map
+        && device.uid == deviceUid
+        && device.email is string
+        && device.email.size() > 0
+        && device.active == true;
+    }
+
+    function validFaceStation(data) {
+      return exactFaceMap(data, ['schemaVersion', 'heartbeatAt', 'leaseEpoch'])
+        && data.schemaVersion is int
+        && data.schemaVersion == 1
+        && data.heartbeatAt == request.time
+        && data.leaseEpoch is int
+        && data.leaseEpoch >= 0
+        && commandHolder(data.leaseEpoch);
+    }
+
+    function validFaceBindingBase(enrollmentId, data) {
+      return exactFaceMap(data, [
+          'schemaVersion', 'enrollmentId', 'deviceUid', 'label', 'codeHint',
+          'requestedAt', 'faceRevision', 'bindingRevision', 'state',
+          'decisionLeaseEpoch', 'studentId', 'decidedAt'
+        ])
+        && data.schemaVersion is int
+        && data.schemaVersion == 1
+        && validFaceId(enrollmentId)
+        && data.enrollmentId == enrollmentId
+        && data.deviceUid is string
+        && data.deviceUid.size() > 0
+        && data.requestedAt is timestamp
+        && data.faceRevision is int
+        && data.faceRevision >= 1
+        && data.bindingRevision is int
+        && data.bindingRevision >= 1;
+    }
+
+    function validFaceBindingCreate(enrollmentId, after) {
+      return faceDevice()
+        && validFaceBindingBase(enrollmentId, after)
+        && after.deviceUid == request.auth.uid
+        && after.label is string
+        && after.label.size() >= 1
+        && after.label.size() <= 20
+        && after.codeHint is string
+        && after.codeHint.size() <= 32
+        && after.requestedAt == request.time
+        && after.bindingRevision == 1
+        && after.state == 'pending'
+        && after.decisionLeaseEpoch == null
+        && after.studentId == null
+        && after.decidedAt == null;
+    }
+
+    function validFaceBindingDeviceUpdate(enrollmentId, before, after) {
+      return faceDevice()
+        && before.state != 'removed'
+        && before.enrollmentId == enrollmentId
+        && before.deviceUid == request.auth.uid
+        && before.bindingRevision is int
+        && before.bindingRevision >= 1
+        && before.faceRevision is int
+        && before.faceRevision >= 1
+        && validFaceBindingBase(enrollmentId, after)
+        && after.deviceUid == before.deviceUid
+        && after.bindingRevision == before.bindingRevision + 1
+        && after.decisionLeaseEpoch == null
+        && after.studentId == null
+        && after.decidedAt == null
+        && (
+          (after.state == 'pending'
+            && after.label is string
+            && after.label.size() >= 1
+            && after.label.size() <= 20
+            && after.codeHint is string
+            && after.codeHint.size() <= 32
+            && after.faceRevision >= before.faceRevision
+            && after.requestedAt == request.time)
+          || (after.state == 'removed'
+            && after.label == ''
+            && after.codeHint == ''
+            && after.faceRevision == before.faceRevision
+            && after.requestedAt == before.requestedAt)
+        );
+    }
+
+    function validFaceBindingStaffUpdate(enrollmentId, before, after) {
+      return after.decisionLeaseEpoch is int
+        && after.decisionLeaseEpoch >= 0
+        && commandHolder(after.decisionLeaseEpoch)
+        && before.state != 'removed'
+        && before.enrollmentId == enrollmentId
+        && before.bindingRevision is int
+        && before.bindingRevision >= 1
+        && before.faceRevision is int
+        && before.faceRevision >= 1
+        && validFaceBindingBase(enrollmentId, after)
+        && after.deviceUid == before.deviceUid
+        && after.faceRevision == before.faceRevision
+        && after.requestedAt == before.requestedAt
+        && after.bindingRevision == before.bindingRevision + 1
+        && after.decidedAt == request.time
+        && (
+          (after.state == 'bound'
+            && after.label == before.label
+            && after.codeHint == before.codeHint
+            && validStudentId(after.studentId)
+            && exists(/databases/$(database)/documents/students/$(after.studentId)))
+          || (after.state == 'revoked'
+            && after.label == before.label
+            && after.codeHint == before.codeHint
+            && after.studentId == null)
+          || (after.state == 'removed'
+            && after.label == ''
+            && after.codeHint == ''
+            && after.studentId == null)
+        );
+    }
+
+    function validFaceEventCreate(eventId, after) {
+      let binding = get(/databases/$(database)/documents/faceBindings/$(after.enrollmentId)).data;
+      return faceDevice()
+        && exactFaceMap(after, [
+          'schemaVersion', 'eventId', 'deviceUid', 'enrollmentId', 'faceRevision',
+          'bindingRevision', 'action', 'createdAt', 'state', 'claim', 'result'
+        ])
+        && after.schemaVersion is int
+        && after.schemaVersion == 1
+        && validFaceId(eventId)
+        && after.eventId == eventId
+        && after.deviceUid == request.auth.uid
+        && validFaceId(after.enrollmentId)
+        && after.faceRevision is int
+        && after.faceRevision >= 1
+        && after.bindingRevision is int
+        && after.bindingRevision >= 1
+        && after.action == 'order'
+        && after.createdAt == request.time
+        && after.state == 'pending'
+        && after.claim == null
+        && after.result == null
+        && binding is map
+        && binding.enrollmentId == after.enrollmentId
+        && binding.deviceUid == request.auth.uid
+        && binding.state == 'bound'
+        && binding.faceRevision == after.faceRevision
+        && binding.bindingRevision == after.bindingRevision
+        && validStudentId(binding.studentId);
+    }
+
+    function sameFaceEventRequest(eventId, before, after) {
+      return exactFaceMap(after, [
+          'schemaVersion', 'eventId', 'deviceUid', 'enrollmentId', 'faceRevision',
+          'bindingRevision', 'action', 'createdAt', 'state', 'claim', 'result'
+        ])
+        && before.schemaVersion == 1
+        && after.schemaVersion is int
+        && after.schemaVersion == 1
+        && validFaceId(eventId)
+        && before.eventId == eventId
+        && after.eventId == eventId
+        && after.deviceUid == before.deviceUid
+        && after.enrollmentId == before.enrollmentId
+        && after.faceRevision == before.faceRevision
+        && after.bindingRevision == before.bindingRevision
+        && before.action == 'order'
+        && after.action == 'order'
+        && after.createdAt == before.createdAt;
+    }
+
+    function validFaceEventClaim(eventId, before, after) {
+      let claim = after.claim;
+      return before.state == 'pending'
+        && before.claim == null
+        && before.result == null
+        && after.state == 'pending'
+        && after.result == null
+        && sameFaceEventRequest(eventId, before, after)
+        && after.diff(before).affectedKeys().hasOnly(['claim'])
+        && exactFaceMap(claim, [
+          'commandId', 'transactionId', 'studentFingerprint',
+          'bindingRevision', 'datasetId', 'leaseEpoch', 'claimedAt'
+        ])
+        && validCommandId(claim.commandId)
+        && validCommandId(claim.transactionId)
+        && validSha256Hex(claim.studentFingerprint)
+        && claim.bindingRevision == before.bindingRevision
+        && claim.datasetId is string
+        && claim.datasetId.size() > 0
+        && claim.leaseEpoch is int
+        && claim.leaseEpoch >= 0
+        && claim.claimedAt == request.time
+        && before.createdAt is timestamp
+        && request.time <= before.createdAt + duration.value(15, 's')
+        && commandHolder(claim.leaseEpoch)
+        && validFaceEventClaimContext(before, claim);
+    }
+
+    function validFaceEventClaimContext(before, claim) {
+      let binding = get(/databases/$(database)/documents/faceBindings/$(before.enrollmentId)).data;
+      let station = get(/databases/$(database)/documents/faceStation/current).data;
+      let head = get(/databases/$(database)/documents/system/dataHead).data;
+      return activeFaceDeviceDoc(before.deviceUid)
+        && binding is map
+        && binding.enrollmentId == before.enrollmentId
+        && binding.deviceUid == before.deviceUid
+        && binding.state == 'bound'
+        && binding.faceRevision == before.faceRevision
+        && binding.bindingRevision == before.bindingRevision
+        && validStudentId(binding.studentId)
+        && station is map
+        && station.schemaVersion == 1
+        && station.leaseEpoch == claim.leaseEpoch
+        && station.heartbeatAt is timestamp
+        && station.heartbeatAt + duration.value(45, 's') >= request.time
+        && head is map
+        && head.maintenance == false
+        && head.datasetId is string
+        && head.datasetId.size() > 0
+        && claim.datasetId == head.datasetId;
+    }
+
+    function validFaceEventAcceptedReceipt(claim) {
+      let receipt = get(/databases/$(database)/documents/commands/$(claim.commandId)).data;
+      return receipt is map
+        && receipt.commandId == claim.commandId
+        && receipt.kind == 'CreateOrder'
+        && receipt.targets is map
+        && receipt.targets.transactionId == claim.transactionId
+        && receipt.before is map
+        && receipt.before.head is map
+        && receipt.before.head.datasetId == claim.datasetId
+        && receipt.after is map
+        && receipt.after.head is map
+        && receipt.after.head.datasetId == claim.datasetId;
+    }
+
+    function validFaceEventResult(eventId, before, after) {
+      let res = after.result;
+      return res is map
+        && sameFaceEventRequest(eventId, before, after)
+        && after.claim == before.claim
+        && after.diff(before).affectedKeys().hasOnly(['state', 'result'])
+        && exactFaceMap(res, ['code', 'commandId', 'transactionId', 'leaseEpoch', 'handledAt'])
+        && res.leaseEpoch is int
+        && res.leaseEpoch >= 0
+        && res.handledAt == request.time
+        && commandHolder(res.leaseEpoch)
+        && (
+          (after.state == 'rejected'
+            && before.state == 'pending'
+            && before.claim == null
+            && before.result == null
+            && res.code in [
+              'ALREADY_ORDERED', 'BINDING_NOT_BOUND', 'ACCOUNT_INACTIVE', 'DAY_NOT_READY',
+              'DAY_CLOSED', 'EXPIRED', 'DEVICE_INACTIVE', 'REJECTED_OTHER'
+            ]
+            && (res.code != 'EXPIRED'
+              || (before.createdAt is timestamp && request.time > before.createdAt + duration.value(15, 's')))
+            && res.commandId == null
+            && res.transactionId == null)
+          || (after.state == 'uncertain'
+            && before.state == 'pending'
+            && before.claim is map
+            && before.result == null
+            && res.code == 'OUTCOME_UNKNOWN'
+            && res.commandId == null
+            && res.transactionId == null)
+          || (after.state == 'accepted'
+            && before.state in ['pending', 'uncertain']
+            && before.claim is map
+            && res.code == 'ORDERED'
+            && res.commandId == before.claim.commandId
+            && res.transactionId == before.claim.transactionId
+            && validFaceEventAcceptedReceipt(before.claim))
+        );
+    }
+
     // Operators are provisioned by the maintainer. Clients cannot mutate this allowlist.
     match /operators/{uid} {
       allow get: if signedGoogle() && request.auth.uid == uid;
@@ -2373,6 +2678,44 @@ service cloud.firestore {
         && request.resource.data.revision == resource.data.revision + 1
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // FaceOrder bridge (non-ledger; docs/superpowers/specs/faceorder-handoff-spec.md).
+    match /faceDevices/{deviceUid} {
+      allow get: if (request.auth != null && request.auth.uid == deviceUid && faceDevice())
+        || currentHolder();
+      allow list, create, update, delete: if false;
+    }
+
+    match /faceStation/current {
+      allow get: if faceDevice() || currentHolder();
+      allow create, update: if validFaceStation(request.resource.data);
+      allow list, delete: if false;
+    }
+
+    match /faceBindings/{enrollmentId} {
+      allow get: if (faceDevice() && (resource == null || resource.data.deviceUid == request.auth.uid))
+        || currentHolder();
+      allow list: if listWithinLimit()
+        && ((faceDevice() && resource.data.deviceUid == request.auth.uid) || currentHolder());
+      allow create: if validFaceBindingCreate(enrollmentId, request.resource.data);
+      allow update: if request.resource.data.decisionLeaseEpoch == null
+        && validFaceBindingDeviceUpdate(enrollmentId, resource.data, request.resource.data);
+      allow update: if request.resource.data.decisionLeaseEpoch is int
+        && validFaceBindingStaffUpdate(enrollmentId, resource.data, request.resource.data);
+      allow delete: if false;
+    }
+
+    match /faceOrderEvents/{eventId} {
+      allow get: if (faceDevice() && (resource == null || resource.data.deviceUid == request.auth.uid))
+        || currentHolder();
+      allow list: if listWithinLimit() && currentHolder();
+      allow create: if validFaceEventCreate(eventId, request.resource.data);
+      allow update: if request.resource.data.result == null
+        && validFaceEventClaim(eventId, resource.data, request.resource.data);
+      allow update: if request.resource.data.result is map
+        && validFaceEventResult(eventId, resource.data, request.resource.data);
       allow delete: if false;
     }
     match /daily_settlements/{document=**} { allow read, write: if false; }

@@ -11,3 +11,7 @@ export const settlementPath = (dayId: string, revision: number) => `days/${dayId
 export const backfillDayPath = (dayId: string) => `backfillDays/${dayId}`;
 export const postCloseEntryPath = (entryId: string) => `postCloseEntries/${entryId}`;
 export const postCloseEntriesCollectionPath = () => 'postCloseEntries';
+export const faceDevicePath = (deviceUid: string) => `faceDevices/${deviceUid}`;
+export const faceStationPath = () => 'faceStation/current';
+export const faceBindingPath = (enrollmentId: string) => `faceBindings/${enrollmentId}`;
+export const faceOrderEventPath = (eventId: string) => `faceOrderEvents/${eventId}`;
