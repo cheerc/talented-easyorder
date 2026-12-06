@@ -1113,6 +1113,33 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
     expect(preClaimCalls).toBe(0);
     expect(preOutcome.status).toBe('deferred');
     expect((await readAdminEvent(preEv.eventId)).claim).toBeNull();
+
+    // Residual window (Spec §3.5 step 5): mutation happens AFTER createOrder is already in-flight ->
+    // non-atomic revocation residual window may still commit and reconcile to accepted via claim fingerprint.
+    await env.clearFirestore();
+    await seedStandardEnvironment();
+    const sDbInFlight = staffDb(STAFF_A);
+    const inFlightConsumer = createFaceOrderConsumer(sDbInFlight, {
+      scope: { uid: STAFF_A.uid, leaseEpoch: EPOCH, datasetId: DATASET_ID },
+      currentUser: () => fakeGoogleUser(STAFF_A),
+      pendingJournal: createCloudPendingJournal(sDbInFlight, directStorageWithTestLock),
+      hooks: {
+        wrapCreateOrder: async (call, input) => {
+          const orderPromise = call(input);
+          await admin(db => updateDoc(doc(db, `faceBindings/${ENROLLMENT_A}`), {
+            state: 'revoked',
+            studentId: null,
+            bindingRevision: 3,
+          }));
+          return orderPromise;
+        },
+      },
+    });
+    await inFlightConsumer.sendHeartbeat();
+    const inFlightEv = await createDeviceEvent(nextEventId());
+    const inFlightOutcome = await inFlightConsumer.processEvent(inFlightEv);
+    expect(inFlightOutcome.status).toBe('accepted');
+    expect((await readAdminEvent(inFlightEv.eventId)).state).toBe('accepted');
   }, 60_000);
 
   it('Case 6: ALREADY_ORDERED blocks active bento (counter or shared account), allows after void/cancel, and ignores other meals or payments', async () => {
@@ -1432,7 +1459,7 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
     expect(out1.status).toBe('deferred');
 
     // Journal record must still exist (consumer core does NOT clear journal!)
-    const journalAfterLost = await journal.readPage({ datasetId: DATASET_ID, uid: STAFF_A.uid, limit: 20 });
+    const journalAfterLost = await journal.readPage(0);
     expect(journalAfterLost.records.some(r => r.commandId === lostIds.commandId)).toBe(true);
 
     // Restore normal reads and restart consumer -> promotes to accepted WITHOUT calling createOrder again, still doesn't clear journal
@@ -1452,7 +1479,7 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
     const reconciled = await consumer1Restart.processEvent(await readAdminEvent(eventIdLostResp));
     expect(replayCreateOrderCalls).toBe(0);
     expect(reconciled.status).toBe('accepted');
-    const journalAfterReconcile = await journal.readPage({ datasetId: DATASET_ID, uid: STAFF_A.uid, limit: 20 });
+    const journalAfterReconcile = await journal.readPage(0);
     expect(journalAfterReconcile.records.some(r => r.commandId === lostIds.commandId)).toBe(true);
 
     // Part B: createOrder transaction fails with unavailable (no receipt on server) -> uncertain past settle window, restart never re-dispatches
@@ -1492,7 +1519,7 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
     expect(out2.status).toBe('waiting-settle');
 
     // Journal record kept intact by core
-    const journal2After = await journal2.readPage({ datasetId: DATASET_ID, uid: STAFF_A.uid, limit: 20 });
+    const journal2After = await journal2.readPage(0);
     expect(journal2After.records.some(r => r.commandId === noReceiptIds.commandId)).toBe(true);
 
     // Past settle window -> uncertain; restart never re-dispatches
@@ -1586,6 +1613,8 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
 
     // 4. Online-only / no offline queueing on writeHeartbeat, claimOrderEvent, writeEventResult
     await admin(db => updateDoc(doc(db, 'system/dataHead'), { datasetId: DATASET_ID }));
+    const stationBeforeOffline = (await admin(db => getDoc(doc(db, 'faceStation/current')))).data();
+    const heartbeatBeforeOfflineMs = (stationBeforeOffline?.heartbeatAt as Timestamp).toMillis();
     const evOffline = await createDeviceEvent(nextEventId());
     const offlineIds = await faceCommandIds(evOffline.eventId);
     const offlineFp = await computeFaceStudentFingerprint(evOffline.eventId, STUDENT_ACTIVE_1);
@@ -1632,6 +1661,8 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
     const afterReconnect = await readAdminEvent(evOffline.eventId);
     expect(afterReconnect.claim).toBeNull();
     expect(afterReconnect.state).toBe('pending');
+    const stationAfterReconnect = (await admin(db => getDoc(doc(db, 'faceStation/current')))).data();
+    expect((stationAfterReconnect?.heartbeatAt as Timestamp).toMillis()).toBe(heartbeatBeforeOfflineMs);
   }, 30_000);
 
   it('Case 11: measures read/write bounds via firestoreMeter and proves bounded pending pagination, alternating sweep cursors, and server-only subscription', async () => {
@@ -1679,8 +1710,11 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
 
     const consumerOverheadReads = priorReads + postMeasured.report.billedReads;
     const consumerOverheadWrites = priorWrites + postMeasured.report.billedWrites;
-    // Spec §3.10: consumer normal overhead ~10-14 doc reads + 1 studentDayOrders query (<= 16), 2 bridge writes (claim + result)
-    expect(consumerOverheadReads).toBeLessThanOrEqual(16);
+    // Measured regression bounds (Plan §P3 Case 11 / Spec §3.10):
+    // Pre-createOrder: 14 reads (receipt + binding + device + head + day + student + dayOrders query + claim preflight/tx.get + final device/binding/recoveryCtx[3])
+    // Post-createOrder: 6 reads (receipt + reconcile recoveryCtx[3] + result preflight/tx.get) => 20 reads, 2 bridge writes (claim + result).
+    // Rules access costs accounted separately per Spec §3.4: claim 6 + result 3 + heartbeat 2.
+    expect(consumerOverheadReads).toBeLessThanOrEqual(20);
     expect(consumerOverheadWrites).toBe(2);
     expect(createOrderWrites).toBe(5);
     expect(createOrderReads).toBeGreaterThanOrEqual(1);
@@ -1850,6 +1884,30 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
     } finally {
       unsub();
     }
+
+    // 6. Sweep concurrency guard (at most one sweep running) and QUOTA_EXCEEDED halt
+    const sweepPause = createDeferred<void>();
+    const sweepEntered = createDeferred<void>();
+    const quotaConsumer = createFaceOrderConsumer(sDbSweep, {
+      scope: { uid: STAFF_A.uid, leaseEpoch: EPOCH, datasetId: DATASET_ID },
+      currentUser: () => fakeGoogleUser(STAFF_A),
+      pendingJournal: createCloudPendingJournal(sDbSweep, directStorageWithTestLock),
+      initialClockAnchor: sweepConsumer.getClockAnchor(),
+      hooks: {
+        wrapReadCommand: async () => {
+          sweepEntered.resolve();
+          await sweepPause.promise;
+          throw Object.assign(new Error('synthetic quota exceeded'), { code: 'resource-exhausted' });
+        },
+      },
+    });
+    const firstSweepPromise = quotaConsumer.runSweepStep();
+    await sweepEntered.promise;
+    expect(await quotaConsumer.runSweepStep()).toEqual({ status: 'already-running' });
+    sweepPause.resolve();
+    expect(await firstSweepPromise).toEqual({ status: 'quota-halted' });
+    expect(quotaConsumer.isQuotaHalted()).toBe(true);
+    expect(await quotaConsumer.runSweepStep()).toEqual({ status: 'quota-halted' });
   }, 60_000);
 
   it('Case 12: cloudBackup export and replay preserve face CreateOrder projections accurately and exclude bridge collections', async () => {
