@@ -745,6 +745,21 @@ export function createFaceOrderConsumer(
 
     const studentFingerprint = await computeFaceStudentFingerprint(initialEvent.eventId, decision.studentId);
 
+    // ---- SYNCHRONOUS GUARDS IMMEDIATELY AFTER ASYNC FINGERPRINT & BEFORE claimOrderEvent (ZERO await!) ----
+    const postFingerprintGuard = checkActiveGuard();
+    if (postFingerprintGuard) {
+      return { status: 'skipped-guard', eventId: initialEvent.eventId, reason: postFingerprintGuard };
+    }
+    if (hasBlockingRecovery()) {
+      return { status: 'skipped-guard', eventId: initialEvent.eventId, reason: 'BLOCKING_RECOVERY' };
+    }
+    const postFingerprintTime = getServerTimeEstimate();
+    if (!postFingerprintTime
+      || postFingerprintTime.taipeiDate !== decision.dayId
+      || (postFingerprintTime.estimatedServerNowMs - initialEvent.createdAtMs) > FACE_EVENT_TTL_MS) {
+      return { status: 'deferred', eventId: initialEvent.eventId, reason: 'TTL_EXPIRED_BEFORE_CLAIM' };
+    }
+
     let claimResult;
     try {
       claimResult = await bridgeRepo.claimOrderEvent({
@@ -802,7 +817,7 @@ export function createFaceOrderConsumer(
     }
 
     // Only THIS server-confirmed fresh claim transaction grants one-shot dispatch authority.
-    const claimedAtEstimateMs = getServerTimeEstimate()?.estimatedServerNowMs ?? preClaimTime.estimatedServerNowMs;
+    const claimedAtEstimateMs = getServerTimeEstimate()?.estimatedServerNowMs ?? postFingerprintTime.estimatedServerNowMs;
     const localClaim: FaceOrderEventClaim = {
       commandId,
       transactionId,
@@ -1176,8 +1191,10 @@ export function createFaceOrderConsumerRunner(
   let sweepRequested = false;
   let consecutiveEmptySweeps = 0;
   let currentSweepIntervalMs = baseSweepIntervalMs;
+  let nextSweepAllowedAtMs = 0;
   let liveCreatedAfterMs = 0;
   let pendingLivePage: FaceEventPage | null = null;
+  let retainedBlockedLivePage: FaceEventPage | null = null;
   let activeConsumer: FaceOrderConsumer | null = null;
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let sweepTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1226,7 +1243,9 @@ export function createFaceOrderConsumerRunner(
     }
     subscriptionsStarted = false;
     pendingLivePage = null;
+    retainedBlockedLivePage = null;
     sweepRequested = false;
+    nextSweepAllowedAtMs = 0;
     lockHeld = false;
     if (releaseLock) {
       const release = releaseLock;
@@ -1280,12 +1299,13 @@ export function createFaceOrderConsumerRunner(
     if (sweepTimer !== null) {
       clearTimeout(sweepTimer);
     }
+    const delayMs = Math.max(0, nextSweepAllowedAtMs - monotonicNow());
     sweepTimer = setTimeout(() => {
       sweepTimer = null;
       if (!isActiveGen(gen) || quotaHalted) return;
       sweepRequested = true;
       void drainWorkQueue(gen);
-    }, currentSweepIntervalMs);
+    }, delayMs);
   }
 
   function checkOutcomeForFatalError(gen: number, outcome: ProcessFaceEventOutcome): boolean {
@@ -1314,6 +1334,7 @@ export function createFaceOrderConsumerRunner(
           pendingLivePage = null;
 
           let halted = false;
+          const blockedEvents: FaceOrderEventRecord[] = [];
           for (const event of page.events) {
             if (!isActiveGen(gen) || quotaHalted) {
               halted = true;
@@ -1324,6 +1345,9 @@ export function createFaceOrderConsumerRunner(
               halted = true;
               break;
             }
+            if (outcome.status === 'skipped-guard' && outcome.reason === 'BLOCKING_RECOVERY') {
+              blockedEvents.push(event);
+            }
             if (checkOutcomeForFatalError(gen, outcome) || consumer.isQuotaHalted()) {
               if (!quotaHalted) haltRunner(gen, '雲端讀寫額度已達上限，已暫停刷臉訂餐處理。', true);
               halted = true;
@@ -1331,6 +1355,20 @@ export function createFaceOrderConsumerRunner(
             }
           }
           if (halted) break;
+
+          if (blockedEvents.length > 0 && pendingLivePage === null) {
+            const retained: FaceEventPage = {
+              events: blockedEvents,
+              nextCursor: page.hasMore ? page.nextCursor : null,
+              hasMore: page.hasMore,
+            };
+            if (!options.hasBlockingRecovery()) {
+              pendingLivePage = retained;
+              continue;
+            }
+            retainedBlockedLivePage = retained;
+            continue;
+          }
 
           // Non-starvation pagination (Spec §3.5): if the first 20-event page was full,
           // advance cursor through subsequent pages so later pending events are never starved.
@@ -1375,6 +1413,10 @@ export function createFaceOrderConsumerRunner(
 
         if (sweepRequested) {
           sweepRequested = false;
+          if (monotonicNow() < nextSweepAllowedAtMs) {
+            scheduleSweep(gen);
+            continue;
+          }
           const sweepOutcome = await consumer.runSweepStep();
           if (!isActiveGen(gen)) break;
 
@@ -1388,6 +1430,7 @@ export function createFaceOrderConsumerRunner(
               break;
             }
             currentSweepIntervalMs = Math.min(maxSweepIntervalMs, currentSweepIntervalMs * 2);
+            nextSweepAllowedAtMs = monotonicNow() + currentSweepIntervalMs;
             scheduleSweep(gen);
             continue;
           }
@@ -1410,6 +1453,7 @@ export function createFaceOrderConsumerRunner(
               sweepIntervalMs: currentSweepIntervalMs,
             });
           }
+          nextSweepAllowedAtMs = monotonicNow() + currentSweepIntervalMs;
           scheduleSweep(gen);
           continue;
         }
@@ -1456,6 +1500,7 @@ export function createFaceOrderConsumerRunner(
         page => {
           if (!isActiveGen(gen) || quotaHalted) return;
           pendingLivePage = page;
+          retainedBlockedLivePage = null;
           if (page.events.length > 0) {
             consecutiveEmptySweeps = 0;
             currentSweepIntervalMs = baseSweepIntervalMs;
@@ -1478,6 +1523,7 @@ export function createFaceOrderConsumerRunner(
           });
         },
       );
+      nextSweepAllowedAtMs = monotonicNow() + currentSweepIntervalMs;
       scheduleSweep(gen);
     };
 
@@ -1656,8 +1702,11 @@ export function createFaceOrderConsumerRunner(
       reason: computeActiveReason(activeConsumer),
     });
     if (!options.hasBlockingRecovery() && subscriptionsStarted && !quotaHalted) {
-      sweepRequested = true;
-      void drainWorkQueue(gen);
+      if (retainedBlockedLivePage !== null && pendingLivePage === null) {
+        pendingLivePage = retainedBlockedLivePage;
+        retainedBlockedLivePage = null;
+        void drainWorkQueue(gen);
+      }
     }
   }
 

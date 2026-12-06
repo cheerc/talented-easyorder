@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Firestore } from 'firebase/firestore';
 import {
   FACE_RECENT_EVENTS_LIMIT,
+  FACE_STATION_FRESH_MS,
   formatTaipeiDate,
   type FaceBindingRecord,
   type FaceOrderEventRecord,
@@ -124,6 +125,20 @@ function errorMessageOf(error: unknown, fallback: string): string {
   return fallback;
 }
 
+function resolveTodayEventsDate(
+  stationHeartbeatAtMs: number | null,
+  consumerHeartbeatAtMs: number | null,
+  nowMs: number = Date.now(),
+): string {
+  const latestHeartbeatMs = stationHeartbeatAtMs !== null && consumerHeartbeatAtMs !== null
+    ? Math.max(stationHeartbeatAtMs, consumerHeartbeatAtMs)
+    : (stationHeartbeatAtMs ?? consumerHeartbeatAtMs);
+  if (latestHeartbeatMs !== null && Math.abs(nowMs - latestHeartbeatMs) <= FACE_STATION_FRESH_MS) {
+    return formatTaipeiDate(latestHeartbeatMs);
+  }
+  return getTaiwanDate();
+}
+
 function formatStudentOption(student: CloudStudentRecord): string {
   return student.status === 'inactive'
     ? `${student.studentCode} ${student.displayName}（已停用）`
@@ -193,8 +208,7 @@ export function CloudFaceBridgePage({
       if (station) {
         setStationHeartbeatIso(station.heartbeatAtIso);
       }
-      const anchorMs = station?.heartbeatAtMs ?? consumerHeartbeatAtMs;
-      const taipeiDate = anchorMs !== null ? formatTaipeiDate(anchorMs) : getTaiwanDate();
+      const taipeiDate = resolveTodayEventsDate(station?.heartbeatAtMs ?? null, consumerHeartbeatAtMs);
       const events = await repo.listTodayRecentEvents(taipeiDate, FACE_RECENT_EVENTS_LIMIT);
       if (activeIdentityRef.current !== scope || eventsLoadSeqRef.current !== seq) return;
       setRecentEvents(events);

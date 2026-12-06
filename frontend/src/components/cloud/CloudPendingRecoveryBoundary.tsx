@@ -469,12 +469,18 @@ export function CloudPendingRecoveryBoundary({ db, uid, leaseEpoch, children }: 
       if (!isCurrentGeneration(generation)) return;
       if (result.status === 'matched') {
         if (record.uid !== uid) {
-          setState(previous => ({
-            ...previous,
-            rows: previous.rows.map(row => row.record.commandId === record.commandId
-              ? { record, status: 'confirmed', seq: result.receipt.seq, cleanupPending: true }
-              : row),
-          }));
+          setState(previous => {
+            const nextRows = previous.rows.map(row => row.record.commandId === record.commandId
+              ? { record, status: 'confirmed' as const, seq: result.receipt.seq, cleanupPending: true }
+              : row);
+            const stillUnresolved = nextRows.some(blocksIndependentWork);
+            return {
+              ...previous,
+              rows: nextRows,
+              gateRequired: stillUnresolved ? previous.gateRequired : false,
+              continued: stillUnresolved ? previous.continued : false,
+            };
+          });
           return;
         }
         try {
@@ -537,20 +543,42 @@ export function CloudPendingRecoveryBoundary({ db, uid, leaseEpoch, children }: 
 
   const handleDismiss = async (record: PendingCommandIdentity) => {
     const generation = generationRef.current;
+    const confirmedScope = confirmedScopeRef.current;
     if (!scopeConfirmed || state.busy || !onlineRef.current || !isCurrentGeneration(generation)) return;
-    if (record.uid !== uid || record.datasetId !== state.scope?.datasetId) return;
+    if (!confirmedScope
+      || confirmedScope.db !== db
+      || confirmedScope.uid !== uid
+      || confirmedScope.leaseEpoch !== leaseEpoch
+      || confirmedScope.datasetId === null
+      || confirmedScope.datasetId !== state.scope?.datasetId) return;
+    const visibleRow = visibleRows.find(row => (
+      row.status === 'not-found'
+        && row.record.commandId === record.commandId
+        && row.record.datasetId === record.datasetId
+        && row.record.uid === record.uid
+    ));
+    if (!visibleRow) return;
+    if (record.datasetId !== confirmedScope.datasetId) return;
     if (journal.isInFlight(record, leaseEpoch)) return;
     try {
       const removeRecord = journal.dismiss ?? journal.removeIf;
-      const removed = await removeRecord(record, () => (
-        isCurrentGeneration(generation)
-          && record.uid === uid
-          && record.datasetId === state.scope?.datasetId
-          && !journal.isInFlight(record, leaseEpoch)
-      ));
+      const removed = await removeRecord(record, () => {
+        const liveScope = confirmedScopeRef.current;
+        return isCurrentGeneration(generation)
+          && liveScope !== null
+          && liveScope.db === db
+          && liveScope.uid === uid
+          && liveScope.leaseEpoch === leaseEpoch
+          && liveScope.datasetId === record.datasetId
+          && !journal.isInFlight(record, leaseEpoch);
+      });
       if (!isCurrentGeneration(generation) || !removed) return;
       setState(previous => {
-        const nextRows = previous.rows.filter(row => row.record.commandId !== record.commandId);
+        const nextRows = previous.rows.filter(row => !(
+          row.record.commandId === record.commandId
+            && row.record.datasetId === record.datasetId
+            && row.record.uid === record.uid
+        ));
         const nextTotal = Math.max(0, previous.total - 1);
         const maxPageIndex = Math.max(0, Math.ceil(nextRows.length / CLOUD_PENDING_JOURNAL_PAGE_SIZE) - 1);
         const stillUnresolved = nextRows.some(blocksIndependentWork);
@@ -618,7 +646,7 @@ export function CloudPendingRecoveryBoundary({ db, uid, leaseEpoch, children }: 
                         <button
                           type="button"
                           onClick={() => void handleDismiss(row.record)}
-                          disabled={state.busy || !state.online || !scopeConfirmed || row.record.uid !== uid || journal.isInFlight(row.record, leaseEpoch)}
+                          disabled={state.busy || !state.online || !scopeConfirmed || row.record.datasetId !== state.scope?.datasetId || journal.isInFlight(row.record, leaseEpoch)}
                         >
                           清除此紀錄
                         </button>
