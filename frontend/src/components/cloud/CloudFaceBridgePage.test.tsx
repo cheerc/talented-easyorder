@@ -498,93 +498,144 @@ describe('CloudFaceBridgePage', () => {
   });
 
   it('loads today recent events ONLY on manual refresh button click (no live listener) and shows time, tablet label, and localized result', async () => {
-    const user = userEvent.setup();
-    const bindingA = makeBinding({
-      enrollmentId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
-      label: '合成平板甲',
-      state: 'bound',
-      studentId: STUDENT_1.studentId,
-      bindingRevision: 2,
-      decisionLeaseEpoch: 7,
-      decidedAtIso: '2026-12-06T01:00:00.000Z',
-      decidedAtMs: Date.parse('2026-12-06T01:00:00.000Z'),
-    });
-    mocks.listBindings.mockResolvedValue([bindingA]);
-
-    const acceptedEvent: FaceOrderEventRecord = {
-      schemaVersion: 1,
-      eventId: '3f2b8c1e-5d47-4a9b-8e21-6c0f9d7a1b34',
-      deviceUid: 'demo-face-device-01',
-      enrollmentId: bindingA.enrollmentId,
-      faceRevision: 1,
-      bindingRevision: 2,
-      action: 'order',
-      createdAtIso: '2026-12-06T03:45:12.000Z',
-      createdAtMs: Date.parse('2026-12-06T03:45:12.000Z'),
-      state: 'accepted',
-      claim: {
-        commandId: '1bcc397a-fa19-5ecb-94fa-2c6df34fdfd8',
-        transactionId: '97f7d09e-9445-5974-a946-c5250e4473e2',
-        studentFingerprint: '5bbe5b2a7bc13988e948ea6238f0e792cdd5775ee5caf207f55c7e83132bd1fe',
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-06T04:00:10.000Z'));
+    try {
+      const user = userEvent.setup();
+      const bindingA = makeBinding({
+        enrollmentId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+        label: '合成平板甲',
+        state: 'bound',
+        studentId: STUDENT_1.studentId,
         bindingRevision: 2,
-        datasetId: 'demo-dataset',
+        decisionLeaseEpoch: 7,
+        decidedAtIso: '2026-12-06T01:00:00.000Z',
+        decidedAtMs: Date.parse('2026-12-06T01:00:00.000Z'),
+      });
+      mocks.listBindings.mockResolvedValue([bindingA]);
+
+      const acceptedEvent: FaceOrderEventRecord = {
+        schemaVersion: 1,
+        eventId: '3f2b8c1e-5d47-4a9b-8e21-6c0f9d7a1b34',
+        deviceUid: 'demo-face-device-01',
+        enrollmentId: bindingA.enrollmentId,
+        faceRevision: 1,
+        bindingRevision: 2,
+        action: 'order',
+        createdAtIso: '2026-12-06T03:45:12.000Z',
+        createdAtMs: Date.parse('2026-12-06T03:45:12.000Z'),
+        state: 'accepted',
+        claim: {
+          commandId: '1bcc397a-fa19-5ecb-94fa-2c6df34fdfd8',
+          transactionId: '97f7d09e-9445-5974-a946-c5250e4473e2',
+          studentFingerprint: '5bbe5b2a7bc13988e948ea6238f0e792cdd5775ee5caf207f55c7e83132bd1fe',
+          bindingRevision: 2,
+          datasetId: 'demo-dataset',
+          leaseEpoch: 7,
+          claimedAtIso: '2026-12-06T03:45:13.000Z',
+          claimedAtMs: Date.parse('2026-12-06T03:45:13.000Z'),
+        },
+        result: {
+          code: 'ORDERED',
+          commandId: '1bcc397a-fa19-5ecb-94fa-2c6df34fdfd8',
+          transactionId: '97f7d09e-9445-5974-a946-c5250e4473e2',
+          leaseEpoch: 7,
+          handledAtIso: '2026-12-06T03:45:14.000Z',
+          handledAtMs: Date.parse('2026-12-06T03:45:14.000Z'),
+        },
+      };
+      const rejectedEvent: FaceOrderEventRecord = {
+        ...acceptedEvent,
+        eventId: '4f2b8c1e-5d47-4a9b-8e21-6c0f9d7a1b35',
+        enrollmentId: '99999999-9999-4999-8999-999999999999',
+        createdAtIso: '2026-12-06T03:40:05.000Z',
+        createdAtMs: Date.parse('2026-12-06T03:40:05.000Z'),
+        state: 'rejected',
+        claim: null,
+        result: {
+          code: 'ALREADY_ORDERED',
+          commandId: null,
+          transactionId: null,
+          leaseEpoch: 7,
+          handledAtIso: '2026-12-06T03:40:06.000Z',
+          handledAtMs: Date.parse('2026-12-06T03:40:06.000Z'),
+        },
+      };
+      mocks.readStation.mockResolvedValue({
+        schemaVersion: 1,
+        heartbeatAtIso: '2026-12-06T04:00:00.000Z',
+        heartbeatAtMs: Date.parse('2026-12-06T04:00:00.000Z'),
         leaseEpoch: 7,
-        claimedAtIso: '2026-12-06T03:45:13.000Z',
-        claimedAtMs: Date.parse('2026-12-06T03:45:13.000Z'),
-      },
-      result: {
-        code: 'ORDERED',
-        commandId: '1bcc397a-fa19-5ecb-94fa-2c6df34fdfd8',
-        transactionId: '97f7d09e-9445-5974-a946-c5250e4473e2',
-        leaseEpoch: 7,
-        handledAtIso: '2026-12-06T03:45:14.000Z',
-        handledAtMs: Date.parse('2026-12-06T03:45:14.000Z'),
-      },
-    };
-    const rejectedEvent: FaceOrderEventRecord = {
-      ...acceptedEvent,
-      eventId: '4f2b8c1e-5d47-4a9b-8e21-6c0f9d7a1b35',
-      enrollmentId: '99999999-9999-4999-8999-999999999999',
-      createdAtIso: '2026-12-06T03:40:05.000Z',
-      createdAtMs: Date.parse('2026-12-06T03:40:05.000Z'),
-      state: 'rejected',
-      claim: null,
-      result: {
-        code: 'ALREADY_ORDERED',
-        commandId: null,
-        transactionId: null,
-        leaseEpoch: 7,
-        handledAtIso: '2026-12-06T03:40:06.000Z',
-        handledAtMs: Date.parse('2026-12-06T03:40:06.000Z'),
-      },
-    };
-    mocks.readStation.mockResolvedValue({
-      schemaVersion: 1,
-      heartbeatAtIso: '2026-12-06T04:00:00.000Z',
-      heartbeatAtMs: Date.parse('2026-12-06T04:00:00.000Z'),
-      leaseEpoch: 7,
-    });
-    mocks.listTodayRecentEvents.mockResolvedValue([acceptedEvent, rejectedEvent]);
+      });
+      mocks.listTodayRecentEvents.mockResolvedValue([acceptedEvent, rejectedEvent]);
 
-    render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
-    await screen.findByText('合成平板甲');
+      render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+      await screen.findByText('合成平板甲');
 
-    // Manual refresh only: ZERO calls to listTodayRecentEvents on initial mount!
-    expect(mocks.listTodayRecentEvents).not.toHaveBeenCalled();
+      // Manual refresh only: ZERO calls to listTodayRecentEvents on initial mount!
+      expect(mocks.listTodayRecentEvents).not.toHaveBeenCalled();
 
-    const eventsSection = screen.getByRole('region', { name: '今天的刷臉事件' });
-    const refreshBtn = within(eventsSection).getByRole('button', { name: '重新載入今日事件' });
-    await user.click(refreshBtn);
+      const eventsSection = screen.getByRole('region', { name: '今天的刷臉事件' });
+      const refreshBtn = within(eventsSection).getByRole('button', { name: '重新載入今日事件' });
+      await user.click(refreshBtn);
 
-    await waitFor(() => expect(mocks.listTodayRecentEvents).toHaveBeenCalledTimes(1));
-    expect(mocks.listTodayRecentEvents).toHaveBeenCalledWith('2026-12-06', 20);
-    expect(await within(eventsSection).findByText('11:45:12')).toBeVisible();
-    expect(within(eventsSection).getByText('合成平板甲')).toBeVisible();
-    expect(within(eventsSection).getByText('訂餐成功')).toBeVisible();
-    expect(within(eventsSection).getByText('11:40:05')).toBeVisible();
-    expect(within(eventsSection).getByText('今天已訂')).toBeVisible();
-    // Never expose raw studentId or eventId in the event list UI
-    expect(eventsSection.textContent).not.toContain(STUDENT_1.studentId);
-    expect(eventsSection.textContent).not.toContain(acceptedEvent.eventId);
+      await waitFor(() => expect(mocks.listTodayRecentEvents).toHaveBeenCalledTimes(1));
+      expect(mocks.listTodayRecentEvents).toHaveBeenCalledWith('2026-12-06', 20);
+      expect(await within(eventsSection).findByText('11:45:12')).toBeVisible();
+      expect(within(eventsSection).getByText('合成平板甲')).toBeVisible();
+      expect(within(eventsSection).getByText('訂餐成功')).toBeVisible();
+      expect(within(eventsSection).getByText('11:40:05')).toBeVisible();
+      expect(within(eventsSection).getByText('今天已訂')).toBeVisible();
+      // Never expose raw studentId or eventId in the event list UI
+      expect(eventsSection.textContent).not.toContain(STUDENT_1.studentId);
+      expect(eventsSection.textContent).not.toContain(acceptedEvent.eventId);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not anchor manual today query to a previous-day stale station heartbeat, while still displaying the last heartbeat', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-07T02:00:00.000Z')); // Taipei 2026-12-07 10:00:00
+    try {
+      const user = userEvent.setup();
+      mocks.listBindings.mockResolvedValue([]);
+      mocks.readStation.mockResolvedValue({
+        schemaVersion: 1,
+        heartbeatAtIso: '2026-12-06T04:00:00.000Z', // Previous day Taipei 2026-12-06 12:00:00
+        heartbeatAtMs: Date.parse('2026-12-06T04:00:00.000Z'),
+        leaseEpoch: 6,
+      });
+      mocks.listTodayRecentEvents.mockResolvedValue([]);
+
+      render(
+        <CloudFaceBridgePage
+          db={mocks.db}
+          leaseEpoch={7}
+          identityKey="uid-a:7"
+          consumerStatus={{
+            mode: 'other-tab',
+            reason: '目前由另一個已開啟的櫃台分頁處理刷臉訂餐。',
+            lastHeartbeatAtIso: null,
+            lastHeartbeatAtMs: null,
+            quotaHalted: false,
+            sweepIntervalMs: 60_000,
+            scopeKey: 'uid-a:7:demo-dataset',
+          }}
+        />,
+      );
+      await screen.findByRole('region', { name: '今天的刷臉事件' });
+
+      const eventsSection = screen.getByRole('region', { name: '今天的刷臉事件' });
+      await user.click(within(eventsSection).getByRole('button', { name: '重新載入今日事件' }));
+
+      await waitFor(() => expect(mocks.listTodayRecentEvents).toHaveBeenCalledTimes(1));
+      // Must query today (2026-12-07), NOT the stale previous-day station date (2026-12-06).
+      expect(mocks.listTodayRecentEvents).toHaveBeenCalledWith('2026-12-07', 20);
+      // Stale station heartbeat is still preserved for display in the status panel.
+      expect(screen.getByRole('region', { name: '刷臉訂餐處理狀態' })).toHaveTextContent('2026-12-06 12:00:00');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

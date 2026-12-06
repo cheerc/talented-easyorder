@@ -1021,4 +1021,283 @@ describe('P4 faceOrderConsumer production App mount, Web Lock, timers, paginatio
     expect(mocks.createOrder).toHaveBeenCalledTimes(2);
     expect(screen.getAllByTestId('cloud-topbar-bento')[0]).toHaveTextContent('1');
   });
+
+  it('enforces one monotonic 60s historical sweep budget across repeated recovery transitions and revisits blocked live events without extra historical sweeps', async () => {
+    const recoveryRecord = {
+      commandId: 'f6666666-6666-4666-8666-666666666666',
+      datasetId: DATASET_ID,
+      uid: 'uid-a',
+    };
+    mocks.pendingRecords = [{ ...recoveryRecord }];
+    mocks.confirmPendingPage.mockImplementation(async (records: unknown[]) => records.map(() => ({ status: 'not-found' })));
+
+    render(<App />);
+    await act(async () => { await flushMicrotasks(20); });
+    expect(mocks.pendingSubscribers).toHaveLength(1);
+    mocks.listSweepEventsPage.mockClear();
+
+    // Live event arrives while recovery is blocking -> must NOT claim/dispatch yet.
+    const liveEvent = makePendingEvent(makeEventId(41), mocks.serverNowMs);
+    const liveIds = await faceCommandIds(liveEvent.eventId);
+    mocks.readCommand.mockImplementation(async (id: string): Promise<CommandReceipt | null> => (
+      id === liveIds.commandId && mocks.createOrder.mock.calls.length > 0
+        ? {
+          commandId: liveIds.commandId,
+          kind: 'CreateOrder',
+          seq: 1,
+          committedAt: new Date(mocks.serverNowMs).toISOString(),
+          targets: { transactionId: liveIds.transactionId, studentId: STUDENT_ID },
+          result: { head: { datasetId: DATASET_ID } },
+        }
+        : null
+    ));
+    await act(async () => {
+      mocks.pendingSubscribers[0]!.onPage({
+        events: [liveEvent],
+        nextCursor: null,
+        hasMore: false,
+      });
+      await flushMicrotasks(20);
+    });
+    expect(mocks.claimOrderEvent).not.toHaveBeenCalled();
+    expect(mocks.createOrder).not.toHaveBeenCalled();
+
+    // Trigger 10 recovery block/unblock transitions inside 30s (< 60s sweep interval):
+    // First unblock must revisit the retained live event immediately, and ZERO historical sweeps may run before 60s.
+    for (let i = 0; i < 10; i += 1) {
+      // Unblock (records empty)
+      mocks.pendingRecords = [];
+      mocks.serverNowMs += 1_500;
+      await act(async () => {
+        vi.advanceTimersByTime(1_500);
+        mocks.journalListeners[0]?.('same-tab');
+        await flushMicrotasks(20);
+      });
+      // Re-block (records non-empty)
+      mocks.pendingRecords = [{ ...recoveryRecord }];
+      mocks.serverNowMs += 1_500;
+      await act(async () => {
+        vi.advanceTimersByTime(1_500);
+        mocks.journalListeners[0]?.('same-tab');
+        await flushMicrotasks(20);
+      });
+    }
+    // Clear recovery at t = 30s
+    mocks.pendingRecords = [];
+    await act(async () => {
+      mocks.journalListeners[0]?.('same-tab');
+      await flushMicrotasks(20);
+    });
+
+    // Inside the first 60s monotonic window: ZERO historical sweeps allowed,
+    // AND the retained blocked live event MUST have been revisited and accepted on unblock!
+    expect(mocks.listSweepEventsPage).toHaveBeenCalledTimes(0);
+    expect(mocks.createOrder).toHaveBeenCalledTimes(1);
+    expect(mocks.writeEventResult).toHaveBeenCalledWith(expect.objectContaining({
+      eventId: liveEvent.eventId,
+      state: 'accepted',
+    }));
+
+    // Advance remaining 30s to reach t = 60s -> exactly 1 sweep allowed.
+    mocks.serverNowMs += 30_000;
+    await act(async () => {
+      vi.advanceTimersByTime(30_000);
+      await flushMicrotasks(20);
+    });
+    expect(mocks.listSweepEventsPage).toHaveBeenCalledTimes(1);
+    expect(mocks.listSweepEventsPage).toHaveBeenLastCalledWith({ state: 'pending', cursor: null });
+
+    // Recovery transition at t = 90s must NOT trigger an early second sweep.
+    mocks.serverNowMs += 30_000;
+    await act(async () => {
+      vi.advanceTimersByTime(30_000);
+      mocks.pendingRecords = [{ ...recoveryRecord }];
+      mocks.journalListeners[0]?.('same-tab');
+      await flushMicrotasks(20);
+      mocks.pendingRecords = [];
+      mocks.journalListeners[0]?.('same-tab');
+      await flushMicrotasks(20);
+    });
+    expect(mocks.listSweepEventsPage).toHaveBeenCalledTimes(1);
+
+    // Reach t = 120s -> second empty sweep runs (alternating uncertain), backoff doubles to 120s.
+    mocks.serverNowMs += 30_000;
+    await act(async () => {
+      vi.advanceTimersByTime(30_000);
+      await flushMicrotasks(20);
+    });
+    expect(mocks.listSweepEventsPage).toHaveBeenCalledTimes(2);
+    expect(mocks.listSweepEventsPage).toHaveBeenLastCalledWith({ state: 'uncertain', cursor: null });
+
+    // Recovery unblock at t = 150s and advancing to t = 180s must preserve 120s idle backoff (still 2 sweeps).
+    mocks.serverNowMs += 30_000;
+    await act(async () => {
+      vi.advanceTimersByTime(30_000);
+      mocks.pendingRecords = [{ ...recoveryRecord }];
+      mocks.journalListeners[0]?.('same-tab');
+      await flushMicrotasks(20);
+      mocks.pendingRecords = [];
+      mocks.journalListeners[0]?.('same-tab');
+      await flushMicrotasks(20);
+    });
+    mocks.serverNowMs += 30_000;
+    await act(async () => {
+      vi.advanceTimersByTime(30_000);
+      await flushMicrotasks(20);
+    });
+    expect(mocks.listSweepEventsPage).toHaveBeenCalledTimes(2);
+
+    // Reach t = 240s -> 3rd sweep runs on schedule.
+    mocks.serverNowMs += 60_000;
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+      await flushMicrotasks(20);
+    });
+    expect(mocks.listSweepEventsPage).toHaveBeenCalledTimes(3);
+  });
+
+  it('blocks FaceOrder dispatch on previous-UID not-found record until active operator explicitly dismisses it', async () => {
+    mocks.firebase.access = { ok: true, profile: { uid: 'uid-b', email: 'b@talented.com.tw' } };
+    mocks.firebase.lease = { holderUid: 'uid-b', isKnown: true, isHolder: true, epoch: 2, updatedAt: new Date(), isExpired: false };
+    mocks.pendingRecords = [{
+      commandId: 'a7777777-7777-4777-8777-777777777777',
+      datasetId: DATASET_ID,
+      uid: 'uid-a',
+    }];
+    mocks.confirmPendingPage.mockResolvedValue([{ status: 'not-found' }]);
+
+    render(<App />);
+    await act(async () => { await flushMicrotasks(20); });
+    expect(mocks.pendingSubscribers).toHaveLength(1);
+    mocks.listSweepEventsPage.mockClear();
+
+    const liveEvent = makePendingEvent(makeEventId(51), mocks.serverNowMs);
+    const liveIds = await faceCommandIds(liveEvent.eventId);
+    mocks.readCommand.mockImplementation(async (id: string): Promise<CommandReceipt | null> => (
+      id === liveIds.commandId && mocks.createOrder.mock.calls.length > 0
+        ? {
+          commandId: liveIds.commandId,
+          kind: 'CreateOrder',
+          seq: 1,
+          committedAt: new Date(mocks.serverNowMs).toISOString(),
+          targets: { transactionId: liveIds.transactionId, studentId: STUDENT_ID },
+          result: { head: { datasetId: DATASET_ID } },
+        }
+        : null
+    ));
+
+    await act(async () => {
+      mocks.pendingSubscribers[0]!.onPage({
+        events: [liveEvent],
+        nextCursor: null,
+        hasMore: false,
+      });
+      await flushMicrotasks(20);
+    });
+    // Blocked by operator-a's unresolved not-found record
+    expect(mocks.claimOrderEvent).not.toHaveBeenCalled();
+    expect(mocks.createOrder).not.toHaveBeenCalled();
+
+    // Operator B explicitly clicks 清除此紀錄 after manual verification -> unblocks consumer!
+    const dismissButton = screen.getByRole('button', { name: '清除此紀錄' });
+    expect(dismissButton).toBeEnabled();
+    fireEvent.click(dismissButton);
+
+    await waitUntil(() => {
+      expect(mocks.pendingRecords).toEqual([]);
+      expect(mocks.createOrder).toHaveBeenCalledTimes(1);
+      expect(mocks.writeEventResult).toHaveBeenCalledWith(expect.objectContaining({
+        eventId: liveEvent.eventId,
+        state: 'accepted',
+      }));
+    });
+    // Unblocking must NOT burn historical sweep budget either.
+    expect(mocks.listSweepEventsPage).not.toHaveBeenCalled();
+  });
+
+  it('does not write a durable claim or dispatch if stopped or scope changes while async student fingerprint is in flight', async () => {
+    const originalDigest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle);
+    let releaseFingerprint: (() => void) | null = null;
+    let fingerprintPaused = false;
+    const digestSpy = vi.spyOn(globalThis.crypto.subtle, 'digest').mockImplementation(
+      (algorithm: AlgorithmIdentifier, data: BufferSource) => {
+        const algoName = typeof algorithm === 'string' ? algorithm : algorithm.name;
+        if (algoName.toUpperCase() === 'SHA-256') {
+          fingerprintPaused = true;
+          return new Promise<ArrayBuffer>((resolve, reject) => {
+            releaseFingerprint = () => {
+              originalDigest(algorithm, data).then(resolve, reject);
+            };
+          });
+        }
+        return originalDigest(algorithm, data);
+      },
+    );
+
+    try {
+      const view = render(<App />);
+      await act(async () => { await flushMicrotasks(20); });
+      expect(mocks.pendingSubscribers).toHaveLength(1);
+
+      const liveEvent = makePendingEvent(makeEventId(61), mocks.serverNowMs);
+      await act(async () => {
+        mocks.pendingSubscribers[0]!.onPage({
+          events: [liveEvent],
+          nextCursor: null,
+          hasMore: false,
+        });
+      });
+
+      await waitUntil(() => {
+        expect(fingerprintPaused).toBe(true);
+      });
+      expect(mocks.claimOrderEvent).not.toHaveBeenCalled();
+
+      // Unmount / stop runner and release Web Lock while computeFaceStudentFingerprint is still awaiting!
+      view.unmount();
+      await act(async () => { await flushMicrotasks(20); });
+      expect(fakeLocks.isHeld('easyorder-face-consumer')).toBe(false);
+
+      // Now resume the deferred SHA-256 fingerprint -> MUST NOT write claim or dispatch createOrder!
+      await act(async () => {
+        releaseFingerprint?.();
+        await flushMicrotasks(30);
+      });
+      expect(mocks.claimOrderEvent).not.toHaveBeenCalled();
+      expect(mocks.createOrder).not.toHaveBeenCalled();
+
+      // Also verify lease-epoch scope change while SHA-256 fingerprint is in flight prevents stale claim!
+      fingerprintPaused = false;
+      releaseFingerprint = null;
+      const view2 = render(<App />);
+      await act(async () => { await flushMicrotasks(20); });
+      const activeSub = mocks.pendingSubscribers.at(-1)!;
+      const liveEvent2 = makePendingEvent(makeEventId(62), mocks.serverNowMs);
+      await act(async () => {
+        activeSub.onPage({
+          events: [liveEvent2],
+          nextCursor: null,
+          hasMore: false,
+        });
+      });
+      await waitUntil(() => {
+        expect(fingerprintPaused).toBe(true);
+      });
+
+      // Change lease epoch 1 -> 2 while fingerprint is paused
+      mocks.firebase.lease = { ...mocks.firebase.lease, epoch: 2 };
+      view2.rerender(<App />);
+      await act(async () => { await flushMicrotasks(20); });
+
+      await act(async () => {
+        releaseFingerprint?.();
+        await flushMicrotasks(30);
+      });
+      expect(mocks.claimOrderEvent).not.toHaveBeenCalled();
+      expect(mocks.createOrder).not.toHaveBeenCalled();
+      view2.unmount();
+    } finally {
+      digestSpy.mockRestore();
+    }
+  });
 });
