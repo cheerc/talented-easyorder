@@ -380,6 +380,7 @@ function makeOrderSnapshot(seq: number, transactions: CloudOrderSnapshot['transa
         itemName: '招牌便當',
         price: 100,
         revision: 1,
+        inheritedFromDate: null,
         updatedAt: '2026-12-06T00:00:00.000Z',
       },
       totals: {
@@ -415,8 +416,9 @@ function makeOrderSnapshot(seq: number, transactions: CloudOrderSnapshot['transa
 }
 
 async function flushMicrotasks(turns = 6): Promise<void> {
+  const scheduleImmediate = (globalThis as unknown as { setImmediate: (cb: () => void) => void }).setImmediate;
   for (let i = 0; i < turns; i += 1) {
-    await new Promise<void>(resolve => setImmediate(resolve));
+    await new Promise<void>(resolve => scheduleImmediate(resolve));
   }
 }
 
