@@ -592,8 +592,12 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
 
     let observedUnclaimedTxGets = 0;
     const bothTxReadsDone = createDeferred<void>();
-    firestoreHooks.runTransaction.mockImplementation((dbArg, updateFn, txOptions) => {
-      const wrappedUpdate: typeof updateFn = async tx => {
+    firestoreHooks.runTransaction.mockImplementation((
+      dbArg: Parameters<RunTx>[0],
+      updateFn: Parameters<RunTx>[1],
+      txOptions: Parameters<RunTx>[2],
+    ) => {
+      const wrappedUpdate: Parameters<RunTx>[1] = async tx => {
         const origGet = tx.get.bind(tx);
         const proxyTx = new Proxy(tx, {
           get(target, prop, receiver) {
