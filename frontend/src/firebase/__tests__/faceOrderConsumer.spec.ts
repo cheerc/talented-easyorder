@@ -1847,10 +1847,11 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
       pendingJournal: createCloudPendingJournal(sDb, directStorageWithTestLock),
     });
 
-    // 1. Measure sendHeartbeat (exact read/write bounds calibrated in dedicated test-only commit after GREEN)
+    // 1. Measure sendHeartbeat: 2 billed reads (online-only getDocFromServer preflight + post-write server read-back),
+    // 1 billed write (single-attempt tx.set); dependent Rules reads accounted separately (2 reads: commandHolder).
     const hbMeasured = await meter.measure(() => consumer.sendHeartbeat(), sDb);
     expect(hbMeasured.report.billedWrites).toBe(1);
-    expect(hbMeasured.report.billedReads).toBeGreaterThan(0);
+    expect(hbMeasured.report.billedReads).toBe(2);
 
     // 2. Measure happy-path processEvent (total & consumer-only reads/writes)
     const happyEvent = await createDeviceEvent(nextEventId());
@@ -1883,11 +1884,25 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
 
     const consumerOverheadReads = priorReads + postMeasured.report.billedReads;
     const consumerOverheadWrites = priorWrites + postMeasured.report.billedWrites;
-    // Exact read upper bounds are calibrated from real measurement in a separate test-only commit after GREEN.
-    expect(consumerOverheadReads).toBeGreaterThan(0);
+    // Calibrated regression bounds from firestoreMeter on 0 matching student daily orders (Plan §P3 Case 11 / Spec §3.10):
+    // - Consumer overhead (excluding createOrder):
+    //   * Pre-createOrder = 14 billed reads (readCommand[1] + binding[1] + device[1] + dataHead[1] + day[1] + student[1]
+    //     + readStudentDayOrders query[max(1, matchedDocs), cap 51; 1 at 0 prior orders] + claimOrderEvent preflight+tx.get[2]
+    //     + final parallel device[1]+binding[1]+getPendingRecoveryContext[3]) and 1 bridge write (claim).
+    //   * Post-createOrder = 6 billed reads (readCommand[1] + reconcile getPendingRecoveryContext[3]
+    //     + writeEventResult preflight+tx.get[2]) and 1 bridge write (accepted result).
+    //   * Total consumer overhead at 0 prior orders = 20 reads, 2 bridge writes (with +0..+50 additional query reads
+    //     if student already has non-bento/voided daily transactions up to probe cap 51).
+    // - Ledger createOrder (existing commitCommand path, measured separately): 17 billed reads
+    //   (preflight recoveryCtx[3] + tx.get[7] + post-commit confirmPendingBatch[7]), 5 billed writes.
+    // - Dependent Rules reads (accounted separately per Spec §3.4, not metered by client SDK):
+    //   heartbeat 2 + claim 6 + result 3 (+ existing CreateOrder 19/20 budget untouched).
+    expect(priorReads).toBe(14);
+    expect(postMeasured.report.billedReads).toBe(6);
+    expect(consumerOverheadReads).toBe(20);
     expect(consumerOverheadWrites).toBe(2);
     expect(createOrderWrites).toBe(5);
-    expect(createOrderReads).toBeGreaterThanOrEqual(1);
+    expect(createOrderReads).toBe(17);
 
     // 3. Bounded pending pagination (>20 events -> page 1 of 20, page 2 of 5, no starvation!)
     await env.clearFirestore();
@@ -2013,7 +2028,8 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
       expect(step2.result.fetched).toBe(FACE_SWEEP_PAGE_LIMIT);
       expect(step2.result.hasMore).toBe(true);
     }
-    expect(step2.report.billedReads).toBeGreaterThan(0);
+    // Uncertain sweep page of 5 events: 1 query returning 5 docs (5 reads) + 5 readCommand reads = 10 billed reads, 0 writes.
+    expect(step2.report.billedReads).toBe(10);
     expect(step2.report.billedWrites).toBe(0);
 
     const step3 = await sweepConsumer.runSweepStep();
