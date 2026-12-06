@@ -373,6 +373,8 @@ function makeOrderSnapshot(seq: number, transactions: CloudOrderSnapshot['transa
       status: 'open',
       revision: 1 + seq,
       openingCash: 1000,
+      openedBy: 'uid-a',
+      openedAt: '2026-12-06T00:00:00.000Z',
       menu: {
         businessDate: TODAY,
         vendorId: 'v1',
@@ -394,6 +396,7 @@ function makeOrderSnapshot(seq: number, transactions: CloudOrderSnapshot['transa
         accountRefunds: 0,
       },
       lastSettlementRevision: 0,
+      lastCommandId: '00000000-0000-4000-8000-000000000001',
       updatedAt: '2026-12-06T00:00:00.000Z',
     },
     students: [{
