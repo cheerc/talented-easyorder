@@ -104,6 +104,7 @@ describe('P16e index coverage', () => {
       'faceBridge.subscribePendingEvents',
       'faceBridge.listPendingEventsPage',
       'faceBridge.listSweepEventsPage',
+      'faceBridge.listTodayRecentEvents',
       'faceBridge.readStudentDayOrders',
     ]) {
       expect(operations.has(name), name).toBe(true);

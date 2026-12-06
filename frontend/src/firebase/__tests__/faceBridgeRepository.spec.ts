@@ -31,6 +31,7 @@ import {
   bindEnrollment,
   createFaceBridgeRepository,
   listBindings,
+  listTodayRecentEvents,
   readBinding,
   removeBinding,
   revokeBinding,
@@ -667,4 +668,63 @@ describeWithEmulator('P2 faceBridgeRepository (demo-easyorder Firestore Emulator
       decisionLeaseEpoch: null,
     });
   }, 20_000);
+
+  it('listTodayRecentEvents returns at most 20 Taipei-today events newest first and excludes other days under real Rules', async () => {
+    const taipeiDate = '2026-12-06';
+    const dayStartMs = Date.parse(`${taipeiDate}T00:00:00+08:00`);
+    const makeEventId = (n: number) => `3f2b8c1e-5d47-4a9b-8e21-${String(n).padStart(12, '0')}`;
+
+    await admin(async db => {
+      await setDoc(doc(db, `faceOrderEvents/${makeEventId(0)}`), {
+        schemaVersion: 1,
+        eventId: makeEventId(0),
+        deviceUid: DEVICE_A.uid,
+        enrollmentId: ENROLLMENT_A,
+        faceRevision: 1,
+        bindingRevision: 2,
+        action: 'order',
+        createdAt: Timestamp.fromMillis(dayStartMs - 1_000),
+        state: 'pending',
+        claim: null,
+        result: null,
+      });
+      for (let i = 1; i <= 22; i += 1) {
+        const id = makeEventId(i);
+        await setDoc(doc(db, `faceOrderEvents/${id}`), {
+          schemaVersion: 1,
+          eventId: id,
+          deviceUid: DEVICE_A.uid,
+          enrollmentId: ENROLLMENT_A,
+          faceRevision: 1,
+          bindingRevision: 2,
+          action: 'order',
+          createdAt: Timestamp.fromMillis(dayStartMs + i * 60_000),
+          state: 'pending',
+          claim: null,
+          result: null,
+        });
+      }
+      await setDoc(doc(db, `faceOrderEvents/${makeEventId(99)}`), {
+        schemaVersion: 1,
+        eventId: makeEventId(99),
+        deviceUid: DEVICE_A.uid,
+        enrollmentId: ENROLLMENT_A,
+        faceRevision: 1,
+        bindingRevision: 2,
+        action: 'order',
+        createdAt: Timestamp.fromMillis(dayStartMs + 24 * 60 * 60 * 1000),
+        state: 'pending',
+        claim: null,
+        result: null,
+      });
+    });
+
+    const events = await listTodayRecentEvents(staffDb(STAFF_A), taipeiDate, 20, {
+      currentUser: () => fakeGoogleUser(STAFF_A),
+    });
+    expect(events).toHaveLength(20);
+    expect(events[0]?.eventId).toBe(makeEventId(22));
+    expect(events[19]?.eventId).toBe(makeEventId(3));
+    expect(events.some(ev => ev.eventId === makeEventId(0) || ev.eventId === makeEventId(99))).toBe(false);
+  });
 });

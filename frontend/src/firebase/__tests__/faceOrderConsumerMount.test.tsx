@@ -414,9 +414,9 @@ function makeOrderSnapshot(seq: number, transactions: CloudOrderSnapshot['transa
   };
 }
 
-async function flushMicrotasks(turns = 12): Promise<void> {
+async function flushMicrotasks(turns = 6): Promise<void> {
   for (let i = 0; i < turns; i += 1) {
-    await Promise.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
   }
 }
 
@@ -425,7 +425,7 @@ describe('P4 faceOrderConsumer production App mount, Web Lock, timers, paginatio
   let fakeLocks: ReturnType<typeof createFakeLockManager>;
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
     vi.setSystemTime(new Date('2026-12-06T04:00:00.000Z'));
     vi.clearAllMocks();
 

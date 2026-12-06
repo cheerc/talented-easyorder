@@ -10,6 +10,8 @@ import {
 import { enterSystem } from './helpers/session';
 
 const FIRESTORE_EMULATOR = 'http://127.0.0.1:8080';
+const AUTH_EMULATOR = 'http://127.0.0.1:9099';
+const API_KEY = 'dummy-api-key';
 const DATASET_ID = 'e2e-empty-p06-dataset';
 const DEVICE_EMAIL = 'e2e-face-device-01@example.test';
 const DEVICE_PASSWORD = 'synthetic-e2e-device-password-01';
@@ -147,6 +149,21 @@ async function createDeviceOrderEvent(
   }
 }
 
+async function ensureDevicePasswordUser(email: string, password: string): Promise<{ localId: string; idToken: string }> {
+  const signInRes = await fetch(
+    `${AUTH_EMULATOR}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${API_KEY}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, returnSecureToken: true }),
+    },
+  );
+  if (signInRes.ok) {
+    return (await signInRes.json()) as { localId: string; idToken: string };
+  }
+  return createPasswordEmulatorUserForRulesDenial(email, password);
+}
+
 async function seedFaceBridgeFixture(deviceUid: string, today: string): Promise<void> {
   const seedCmdId = '00000000-0000-4000-8000-0000000000f1';
   await upsertDocument('system', 'dataHead', {
@@ -161,16 +178,21 @@ async function seedFaceBridgeFixture(deviceUid: string, today: string): Promise<
   await upsertDocument('vendors', VENDOR_ID, {
     vendorId: VENDOR_ID,
     name: '合成刷臉便當店',
-    active: true,
+    phone: '',
+    note: '',
+    status: 'active',
+    deleted: false,
     revision: 1,
+    lastCommandId: seedCmdId,
     createdAt: new Date(),
     updatedAt: new Date(),
   });
   await upsertDocument('days', today, {
-    dayId: today,
     status: 'open',
     revision: 1,
     openingCash: 1000,
+    openedBy: 'e2e-seed-operator',
+    openedAt: new Date(),
     menu: {
       businessDate: today,
       vendorId: VENDOR_ID,
@@ -178,6 +200,7 @@ async function seedFaceBridgeFixture(deviceUid: string, today: string): Promise<
       itemName: '刷臉測試便當',
       price: 100,
       revision: 1,
+      inheritedFromDate: null,
       updatedAt: new Date(),
     },
     totals: {
@@ -191,6 +214,7 @@ async function seedFaceBridgeFixture(deviceUid: string, today: string): Promise<
       accountRefunds: 0,
     },
     lastSettlementRevision: 0,
+    lastCommandId: seedCmdId,
     updatedAt: new Date(),
   });
   await upsertDocument('students', STUDENT_ID, {
@@ -267,7 +291,7 @@ test.describe('P4 FaceOrder counter integration E2E (demo-easyorder)', () => {
   let deviceUser: { localId: string; idToken: string };
 
   test.beforeAll(async () => {
-    deviceUser = await createPasswordEmulatorUserForRulesDenial(DEVICE_EMAIL, DEVICE_PASSWORD);
+    deviceUser = await ensureDevicePasswordUser(DEVICE_EMAIL, DEVICE_PASSWORD);
   });
 
   test.beforeEach(async () => {
@@ -322,7 +346,14 @@ test.describe('P4 FaceOrder counter integration E2E (demo-easyorder)', () => {
       // 5. Idle F1 counter auto-refreshes (#587) and visibly shows the face order!
       await expect(page.getByTestId('cloud-topbar-bento').first()).toContainText('1', { timeout: 15_000 });
       await expect(page.getByTestId('cloud-orders-page')).toContainText(STUDENT_NAME);
-      await expect(page.getByTestId('cloud-orders-page')).toContainText('刷臉訂餐');
+      await expect(page.getByTestId('cloud-orders-page')).toContainText('今日餐點 1');
+      const txDoc = await readAdminDoc('transactions', expectedTxId);
+      expect(txDoc).toMatchObject({
+        note: '刷臉訂餐',
+        paidAmount: 0,
+        mealPrice: 100,
+        studentId: STUDENT_ID,
+      });
 
       // 6. Navigate to F3 > 刷臉平板: verify status bar & manual refresh of today's recent events
       await page.getByRole('navigation', { name: '主要導覽' }).getByRole('button', { name: '今日設定', exact: true }).click();
@@ -415,6 +446,33 @@ test.describe('P4 FaceOrder counter integration E2E (demo-easyorder)', () => {
       expect(txIds[0]).toBe(uuidV5(NS_FACE_TRANSACTION, eventId));
     } finally {
       await session.close();
+    }
+  });
+
+  test('losing the lease stops the previous holder consumer and prevents stale epoch heartbeat writes', async ({ browser }) => {
+    const operatorA = await openGoogleSession(browser, E2E_IDENTITIES.operatorA.email);
+    const operatorB = await openGoogleSession(browser, E2E_IDENTITIES.operatorB.email);
+    try {
+      await enterSystem(operatorA.page);
+      await expect.poll(async () => (await readAdminDoc('faceStation', 'current'))?.leaseEpoch, { timeout: 15_000 }).toBe(1);
+
+      // Operator B confirms takeover -> epoch advances to 2, Operator A is kicked
+      await operatorB.page.getByRole('button', { name: '登入並讓對方登出' }).click();
+      await operatorB.page.getByRole('button', { name: '是，讓對方登出並繼續' }).click();
+      await expect(operatorB.page.locator('.operator-strip')).toHaveAttribute('data-lease-epoch', '2', { timeout: 15_000 });
+      await expect(operatorA.page.locator('.operator-strip')).toHaveCount(0, { timeout: 15_000 });
+
+      // Operator B's consumer takes over heartbeats at epoch 2; Operator A can never revert faceStation/current to epoch 1
+      await expect.poll(async () => (await readAdminDoc('faceStation', 'current'))?.leaseEpoch, { timeout: 15_000 }).toBe(2);
+      await operatorB.close();
+      const stationAfterBClosed = await readAdminDoc('faceStation', 'current');
+      expect(stationAfterBClosed?.leaseEpoch).toBe(2);
+      // Keep Operator A's kicked tab open briefly and verify it does NOT write to faceStation/current
+      await new Promise(resolve => setTimeout(resolve, 3_000));
+      expect(await readAdminDoc('faceStation', 'current')).toEqual(stationAfterBClosed);
+    } finally {
+      await operatorA.close();
+      await operatorB.close().catch(() => undefined);
     }
   });
 });
