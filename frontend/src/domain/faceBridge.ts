@@ -1,4 +1,5 @@
 import { Timestamp } from 'firebase/firestore';
+import type { CommandReceipt } from './cloudCommands';
 
 export const FACE_CONTRACT_VERSION = 1 as const;
 export const FACE_SCHEMA_VERSION = 1 as const;
@@ -12,6 +13,12 @@ export const FACE_RESULT_WAIT_MS = 25_000 as const;
 export const FACE_LIST_LIMIT_MAX = 500 as const;
 export const FACE_STAFF_BINDING_BUSINESS_LIMIT = 100 as const;
 export const FACE_STAFF_BINDING_PROBE_LIMIT = 101 as const;
+export const FACE_ORDER_NOTE = '刷臉訂餐' as const;
+export const FACE_LIVE_PENDING_LIMIT = 20 as const;
+export const FACE_SWEEP_PAGE_LIMIT = 5 as const;
+export const FACE_SWEEP_INTERVAL_MS = 60_000 as const;
+export const FACE_STUDENT_DAY_ORDERS_LIMIT = 50 as const;
+export const FACE_STUDENT_DAY_ORDERS_PROBE_LIMIT = 51 as const;
 
 export const FACE_ACTIVE_BINDING_STATES = ['pending', 'bound', 'revoked'] as const;
 export const FACE_BINDING_STATES = ['pending', 'bound', 'revoked', 'removed'] as const;
@@ -467,4 +474,164 @@ export function decodeFaceOrderEvent(id: string, value: unknown): FaceOrderEvent
     claim,
     result,
   };
+}
+
+export interface FaceCommandIds {
+  commandId: string;
+  transactionId: string;
+}
+
+export interface FaceServerClockAnchor {
+  serverHeartbeatAtMs: number;
+  monotonicBeforeRequestMs: number;
+  leaseEpoch: number;
+}
+
+export interface FaceServerTimeEstimate {
+  estimatedServerNowMs: number;
+  elapsedSinceAnchorMs: number;
+  taipeiDate: string;
+}
+
+export type FaceReceiptVerificationReason =
+  | 'MISSING_CLAIM'
+  | 'CLAIM_ID_MISMATCH'
+  | 'DATASET_MISMATCH'
+  | 'RECEIPT_KIND_MISMATCH'
+  | 'RECEIPT_COMMAND_ID_MISMATCH'
+  | 'RECEIPT_TRANSACTION_ID_MISMATCH'
+  | 'RECEIPT_STUDENT_INVALID'
+  | 'RECEIPT_STUDENT_FINGERPRINT_MISMATCH'
+  | 'RECEIPT_DATASET_MISMATCH';
+
+export type FaceReceiptVerificationResult =
+  | {
+      ok: true;
+      commandId: string;
+      transactionId: string;
+      studentId: string;
+      datasetId: string;
+    }
+  | {
+      ok: false;
+      reason: FaceReceiptVerificationReason;
+    };
+
+export interface VerifyFaceOrderReceiptInput {
+  event: FaceOrderEventRecord;
+  claim: FaceOrderEventClaim | null;
+  receipt: CommandReceipt;
+  expectedCommandId: string;
+  expectedTransactionId: string;
+  currentDatasetId: string;
+}
+
+export interface FaceOrderDayCandidate {
+  status: 'open' | 'closed' | 'reopened';
+  revision: number;
+  menu: {
+    businessDate: string;
+    price: number;
+    revision: number;
+  } | null;
+}
+
+export interface FaceOrderStudentCandidate {
+  studentId: string;
+  status: 'active' | 'inactive';
+  revision: number;
+  openingBalance: {
+    asOfDate: string;
+  };
+}
+
+export interface FaceOrderTransactionCandidate {
+  status: 'active' | 'voided';
+  type: 'order' | 'payment' | 'expense' | 'refund';
+  mealKind: 'bento' | 'other' | null;
+}
+
+export interface DecideFaceOrderInput {
+  event: FaceOrderEventRecord;
+  device: FaceDeviceRecord | null;
+  binding: FaceBindingRecord | null;
+  day: FaceOrderDayCandidate | null;
+  student: FaceOrderStudentCandidate | null;
+  studentDayTransactions: readonly FaceOrderTransactionCandidate[] | null;
+  studentDayTransactionsOverflow?: boolean;
+  serverTime: FaceServerTimeEstimate | null;
+  goLiveDate?: string | null;
+}
+
+export type FaceOrderDecision =
+  | {
+      kind: 'dispatch';
+      dayId: string;
+      studentId: string;
+      expectedStudentRevision: number;
+      expectedDayRevision: number;
+      mealKind: 'bento';
+      mealPrice: number;
+      paidAmount: 0;
+      menuRevision: number;
+      otherItemName: null;
+      note: typeof FACE_ORDER_NOTE;
+    }
+  | {
+      kind: 'reject';
+      code: Exclude<FaceResultCode, 'ORDERED' | 'OUTCOME_UNKNOWN'>;
+    }
+  | {
+      kind: 'wait';
+      reason:
+        | 'ALREADY_FINAL'
+        | 'ALREADY_CLAIMED'
+        | 'SERVER_TIME_UNAVAILABLE'
+        | 'EVENT_TOO_OLD_PENDING_SERVER_EXPIRY'
+        | 'TRANSACTIONS_NOT_LOADED';
+    };
+
+export async function uuidV5(namespaceUuid: string, name: string): Promise<string> {
+  void namespaceUuid;
+  void name;
+  throw new Error('Not implemented: P3 uuidV5');
+}
+
+export async function faceCommandIds(eventId: string): Promise<FaceCommandIds> {
+  void eventId;
+  throw new Error('Not implemented: P3 faceCommandIds');
+}
+
+export async function computeFaceStudentFingerprint(eventId: string, studentId: string): Promise<string> {
+  void eventId;
+  void studentId;
+  throw new Error('Not implemented: P3 computeFaceStudentFingerprint');
+}
+
+export function formatTaipeiDate(epochMs: number): string {
+  void epochMs;
+  throw new Error('Not implemented: P3 formatTaipeiDate');
+}
+
+export function estimateServerTime(
+  anchor: FaceServerClockAnchor | null,
+  monotonicNowMs: number,
+  expectedLeaseEpoch?: number,
+): FaceServerTimeEstimate | null {
+  void anchor;
+  void monotonicNowMs;
+  void expectedLeaseEpoch;
+  throw new Error('Not implemented: P3 estimateServerTime');
+}
+
+export async function verifyFaceOrderReceipt(
+  input: VerifyFaceOrderReceiptInput,
+): Promise<FaceReceiptVerificationResult> {
+  void input;
+  throw new Error('Not implemented: P3 verifyFaceOrderReceipt');
+}
+
+export function decideFaceOrder(input: DecideFaceOrderInput): FaceOrderDecision {
+  void input;
+  throw new Error('Not implemented: P3 decideFaceOrder');
 }
