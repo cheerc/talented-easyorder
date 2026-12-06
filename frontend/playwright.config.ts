@@ -7,6 +7,7 @@ export default defineConfig({
     '**/auth.spec.ts',
     '**/cloud-production.spec.ts',
     '**/cloud-day-vendors.spec.ts',
+    '**/cloud-face-bridge.spec.ts',
     '**/smoke.spec.ts',
     '**/ui-closeout.spec.ts',
     '**/scenarios.spec.ts',

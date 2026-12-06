@@ -649,6 +649,13 @@ jobs:
           node ../scripts/p17-auth-domain-csp-smoke.mjs /tmp/easyorder-p17-custom-auth-release
 
 
+      - name: Verify FaceOrder E2E spec discovery in main Playwright shard
+        if: matrix.config == 'playwright.config.ts'
+        run: |
+          set -o pipefail
+          list_output=$(npx playwright test --config playwright.config.ts e2e/cloud-face-bridge.spec.ts --list)
+          printf '%s\n' "$list_output"
+          node -e 'const out = process.argv[1]; const hasFile = /cloud-face-bridge\.spec\.ts/.test(out); const match = out.match(/Total:\s*(\d+)\s+tests?/i); const total = match ? Number(match[1]) : 0; if (!hasFile || !Number.isInteger(total) || total < 1) { console.error(`FaceOrder E2E discovery guard failed: hasFile=${hasFile}, total=${total}`); process.exit(1); }' "$list_output"
       - name: Run isolated browser suite
         if: matrix.config != 'hosting'
         env:

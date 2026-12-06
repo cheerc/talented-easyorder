@@ -18,12 +18,13 @@ import { CloudDayClosePage } from './components/cloud/CloudDayClosePage';
 import { CloudLedgerAnomaliesPage } from './components/cloud/CloudLedgerAnomaliesPage';
 import { CloudReportPage } from './components/cloud/CloudReportPage';
 import { CloudAccountHistoryPage } from './components/cloud/CloudAccountHistoryPage';
-import { CloudPendingRecoveryBoundary } from './components/cloud/CloudPendingRecoveryBoundary';
+import { CloudPendingRecoveryBoundary, type CloudPendingRecoveryScopeInfo } from './components/cloud/CloudPendingRecoveryBoundary';
 import { CloudDiagnosticsPage } from './components/cloud/CloudDiagnosticsPage';
 import { CloudBackupPage } from './components/cloud/CloudBackupPage';
 import { CloudFaceBridgePage } from './components/cloud/CloudFaceBridgePage';
 import type { CloudLedgerDateRange } from './domain/cloudLedgerReport';
 import { useCloudLedger } from './hooks/useCloudLedger';
+import { useFaceOrderConsumer } from './hooks/useFaceOrderConsumer';
 import type { OpeningMismatchAnomaly } from './domain/ledgerAnomalies';
 import type { Firestore } from 'firebase/firestore';
 import { TriangleAlert } from 'lucide-react';
@@ -46,13 +47,14 @@ const CLOUD_SECTION_LABELS: Record<CloudSection, string> = {
 };
 
 // 放在 AuthGate 之內：帳務異常只在已登入並持有使用權之後才從伺服器讀取。
-function CloudSections({ db, leaseEpoch, identityKey, operatorUid, hasUnresolvedPendingCommands }: {
+function CloudSections({ db, leaseEpoch, identityKey, operatorUid, hasUnresolvedPendingCommands, recoveryScope }: {
   db: Firestore;
   leaseEpoch: number;
   identityKey: string;
   /** 目前操作員的 UID；只用來在頁面上辨識「是不是自己」，不顯示。 */
   operatorUid: string;
   hasUnresolvedPendingCommands: boolean;
+  recoveryScope?: CloudPendingRecoveryScopeInfo;
 }) {
   const [cloudSection, setCloudSection] = useState<CloudSection>(() => isCounterStart() ? 'orders' : 'students');
   const pageGenerationRef = useRef(0);
@@ -76,6 +78,14 @@ function CloudSections({ db, leaseEpoch, identityKey, operatorUid, hasUnresolved
   // #691 P9: the fixed eight hours end in the operator menu's normal sign-out, and wait while a command is unresolved.
   useAutoSignOut({ due: autoSignOutDue, locked: navigationLocked, signOut: operator?.signOut, onSigningOut: noteAutoSignOut });
   const { ledger, reload: reloadLedger } = useCloudLedger(db, `${identityKey}:${leaseEpoch}`);
+  const faceConsumerStatus = useFaceOrderConsumer({
+    db,
+    uid: operatorUid,
+    leaseEpoch,
+    datasetId: recoveryScope?.datasetId ?? null,
+    scopeConfirmed: Boolean(recoveryScope?.scopeConfirmed && recoveryScope.datasetId !== null),
+    hasBlockingRecovery: hasUnresolvedPendingCommands || Boolean(recoveryScope?.gateLocked),
+  });
 
   const reportNavigationState = useCallback((reportedKey: string, state: 'recovering' | 'revoked' | 'resolved') => {
     if (reportedKey !== identityKey || pageGenerationRef.current !== pageGeneration) return;
@@ -228,7 +238,14 @@ function CloudSections({ db, leaseEpoch, identityKey, operatorUid, hasUnresolved
       ) : cloudSection === 'backup' ? (
         <CloudBackupPage key={`${identityKey}:${leaseEpoch}`} identityKey={identityKey} onNavigationStateChange={reportNavigationState} hasUnresolvedPendingCommands={hasUnresolvedPendingCommands} />
       ) : cloudSection === 'face' ? (
-        <CloudFaceBridgePage key={`${identityKey}:${leaseEpoch}`} db={db} leaseEpoch={leaseEpoch} identityKey={identityKey} onNavigationStateChange={reportNavigationState} />
+        <CloudFaceBridgePage
+          key={`${identityKey}:${leaseEpoch}`}
+          db={db}
+          leaseEpoch={leaseEpoch}
+          identityKey={identityKey}
+          onNavigationStateChange={reportNavigationState}
+          consumerStatus={faceConsumerStatus}
+        />
       ) : (
         <CloudLedgerAnomaliesPage
           ledger={ledger}
@@ -274,7 +291,7 @@ function CloudAppContent() {
             uid={access.profile.uid}
             leaseEpoch={lease.epoch}
           >
-            {hasUnresolvedPendingCommands => (
+            {(hasUnresolvedPendingCommands, recoveryScope) => (
               <CloudSections
                 key={`${access.profile.uid}:${lease.epoch}`}
                 db={fb.db}
@@ -282,6 +299,7 @@ function CloudAppContent() {
                 identityKey={`${access.profile.uid}:${lease.epoch}`}
                 operatorUid={access.profile.uid}
                 hasUnresolvedPendingCommands={hasUnresolvedPendingCommands}
+                recoveryScope={recoveryScope}
               />
             )}
           </CloudPendingRecoveryBoundary>

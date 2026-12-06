@@ -263,3 +263,224 @@ describe('CloudPendingRecoveryBoundary #676 Phase 2 頂部警告 Banner、移除
   });
 });
 
+describe('CloudPendingRecoveryBoundary P4 FaceOrder scoped recovery and cross-UID/restart protection', () => {
+  const faceCommandRecord = {
+    commandId: '1bcc397a-fa19-5ecb-94fa-2c6df34fdfd8',
+    datasetId: 'dataset-a',
+    uid: 'operator-a',
+  };
+  const unrelatedRecord = {
+    commandId: 'b2222222-2222-4222-8222-222222222222',
+    datasetId: 'dataset-a',
+    uid: 'operator-a',
+  };
+
+  it('exposes server-confirmed recovery scope to children and synchronously clears it on scope change', async () => {
+    const observedScopes: Array<{ label: string; hasUnresolved: boolean; scope: unknown }> = [];
+    const renderWithProbe = (db: Firestore, uid: string, leaseEpoch: number, label: string) => (
+      <CloudPendingRecoveryBoundary db={db} uid={uid} leaseEpoch={leaseEpoch}>
+        {(hasUnresolved: boolean, recoveryScope?: unknown) => {
+          observedScopes.push({ label, hasUnresolved, scope: recoveryScope });
+          return <div data-testid="business-shell">{label}</div>;
+        }}
+      </CloudPendingRecoveryBoundary>
+    );
+
+    fixture.records = [];
+    const view = render(renderWithProbe(dbA, 'operator-a', 1, 'epoch-1'));
+    await screen.findByTestId('business-shell');
+
+    const latestEpoch1 = observedScopes.filter(item => item.label === 'epoch-1').at(-1);
+    expect(latestEpoch1?.hasUnresolved).toBe(false);
+    expect(latestEpoch1?.scope).toEqual({
+      scopeConfirmed: true,
+      datasetId: 'dataset-a',
+      gateLocked: false,
+      online: true,
+    });
+
+    fixture.repository.getPendingRecoveryContext.mockImplementation(() => new Promise(() => {}));
+    await act(async () => {
+      view.rerender(renderWithProbe(dbA, 'operator-a', 2, 'epoch-2'));
+      await Promise.resolve();
+    });
+
+    const firstEpoch2 = observedScopes.find(item => item.label === 'epoch-2');
+    expect(firstEpoch2?.scope).toEqual({
+      scopeConfirmed: false,
+      datasetId: null,
+      gateLocked: true,
+      online: true,
+    });
+  });
+
+  it('removes only the exact matched entry via journal.removeIf without touching unrelated sibling commands', async () => {
+    fixture.records = [{ ...faceCommandRecord }, { ...unrelatedRecord }];
+    fixture.repository.confirmPendingPage.mockImplementation(async (records: Array<{ commandId: string }>) => (
+      records.map(item => (
+        item.commandId === faceCommandRecord.commandId
+          ? { status: 'matched', receipt: { seq: 11 } }
+          : { status: 'not-found' }
+      ))
+    ));
+
+    render(boundary(dbA, 'operator-a', 1, 'epoch-1', []));
+
+    await waitFor(() => expect(fixture.journal.removeIf).toHaveBeenCalledTimes(1));
+    expect(fixture.journal.removeIf).toHaveBeenCalledWith(faceCommandRecord, expect.any(Function));
+    expect(fixture.records).toEqual([unrelatedRecord]);
+    expect(await screen.findByText(unrelatedRecord.commandId)).toBeInTheDocument();
+  });
+
+  it('keeps cross-UID matched receipts nonblocking without auto-removing foreign journal entries', async () => {
+    fixture.contextUid = 'operator-b';
+    fixture.records = [{ ...faceCommandRecord }];
+    fixture.repository.confirmPendingPage.mockResolvedValueOnce([
+      { status: 'matched', receipt: { seq: 12 } },
+    ]);
+
+    let observedUnresolved: boolean | null = null;
+    render(
+      <CloudPendingRecoveryBoundary db={dbA} uid="operator-b" leaseEpoch={2}>
+        {hasUnresolved => {
+          observedUnresolved = hasUnresolved;
+          return <div data-testid="business-shell">operator-b-matched</div>;
+        }}
+      </CloudPendingRecoveryBoundary>,
+    );
+    await screen.findByTestId('business-shell');
+
+    // Cross-UID matched receipt must NEVER auto-remove operator-a's journal entry,
+    // yet must NOT block independent work (hasUnresolved === false).
+    expect(fixture.journal.removeIf).not.toHaveBeenCalled();
+    expect(fixture.records).toEqual([faceCommandRecord]);
+    expect(observedUnresolved).toBe(false);
+    expect(await screen.findByText(/本機追蹤編號尚未清除/)).toBeVisible();
+  });
+
+  it('allows confirmed online operator-b to explicitly dismiss operator-a visible not-found row and unblock gates, while blocking stale scope, in-flight, different-dataset, and read-error', async () => {
+    fixture.contextUid = 'operator-b';
+    fixture.records = [{ ...faceCommandRecord }];
+    fixture.repository.confirmPendingPage.mockResolvedValueOnce([{ status: 'not-found' }]);
+
+    let observedUnresolved: boolean | null = null;
+    const view = render(
+      <CloudPendingRecoveryBoundary db={dbA} uid="operator-b" leaseEpoch={2}>
+        {hasUnresolved => {
+          observedUnresolved = hasUnresolved;
+          return <div data-testid="business-shell">operator-b-not-found</div>;
+        }}
+      </CloudPendingRecoveryBoundary>,
+    );
+    await screen.findByText(faceCommandRecord.commandId);
+
+    // Previous UID's unresolved not-found blocks independent work until manually verified & cleared.
+    expect(observedUnresolved).toBe(true);
+    const dismissButton = screen.getByRole('button', { name: '清除此紀錄' });
+    expect(dismissButton).toBeEnabled();
+
+    fireEvent.click(dismissButton);
+    await waitFor(() => expect(fixture.journal.dismiss).toHaveBeenCalledWith(faceCommandRecord, expect.any(Function)));
+    await waitFor(() => expect(screen.queryByRole('region', { name: '待核對命令' })).not.toBeInTheDocument());
+    expect(fixture.records).toEqual([]);
+    expect(observedUnresolved).toBe(false);
+    view.unmount();
+
+    // Stale async / changed scope during dismiss must fail the synchronous guard and keep the record.
+    fixture.records = [{ ...faceCommandRecord }];
+    fixture.repository.confirmPendingPage.mockResolvedValueOnce([{ status: 'not-found' }]);
+    const deferred: {
+      guard: (() => boolean) | null;
+      resolve: ((removed: boolean) => void) | null;
+    } = { guard: null, resolve: null };
+    fixture.journal.dismiss.mockImplementationOnce(async (_item, guard?: () => boolean) => new Promise<boolean>(resolve => {
+      deferred.guard = guard ?? (() => true);
+      deferred.resolve = resolve;
+    }));
+
+    const staleView = render(boundary(dbA, 'operator-b', 2, 'before-scope-change', []));
+    await screen.findByText(faceCommandRecord.commandId);
+    fireEvent.click(screen.getByRole('button', { name: '清除此紀錄' }));
+    await waitFor(() => expect(deferred.guard).not.toBeNull());
+
+    // Scope changes to epoch 3 before the deferred dismiss guard executes.
+    fixture.repository.getPendingRecoveryContext.mockImplementation(() => new Promise(() => {}));
+    await act(async () => {
+      staleView.rerender(boundary(dbA, 'operator-b', 3, 'after-scope-change', []));
+      await Promise.resolve();
+    });
+    expect(deferred.guard?.()).toBe(false);
+    await act(async () => {
+      deferred.resolve?.(false);
+      await Promise.resolve();
+    });
+    expect(fixture.records).toEqual([faceCommandRecord]);
+    staleView.unmount();
+
+    // In-flight, different-dataset, and read-error rows must NEVER expose manual dismissal.
+    fixture.repository.getPendingRecoveryContext.mockImplementation(async (leaseEpoch: number) => ({
+      uid: fixture.contextUid,
+      datasetId: fixture.contextDataset,
+      leaseEpoch,
+    }));
+    const otherDatasetRecord = {
+      commandId: 'c3333333-3333-4333-8333-333333333333',
+      datasetId: 'dataset-legacy',
+      uid: 'operator-a',
+    };
+    const inFlightRecord = {
+      commandId: 'd4444444-4444-4444-8444-444444444444',
+      datasetId: 'dataset-a',
+      uid: 'operator-a',
+    };
+    const readErrorRecord = {
+      commandId: 'e5555555-5555-4555-8555-555555555555',
+      datasetId: 'dataset-a',
+      uid: 'operator-a',
+    };
+    fixture.records = [otherDatasetRecord, inFlightRecord, readErrorRecord];
+    fixture.journal.isInFlight.mockImplementation((item: { commandId: string }) => item.commandId === inFlightRecord.commandId);
+    fixture.repository.confirmPendingPage.mockRejectedValueOnce(new Error('network read error'));
+
+    render(boundary(dbA, 'operator-b', 2, 'non-dismissable', []));
+    await screen.findByText(readErrorRecord.commandId);
+    expect(screen.queryByRole('button', { name: '清除此紀錄' })).toBeNull();
+  });
+
+  it('clears delayed receipt after restart on startup recover and never removes different-dataset or in-flight rows', async () => {
+    const otherDatasetRecord = {
+      commandId: 'c3333333-3333-4333-8333-333333333333',
+      datasetId: 'dataset-legacy',
+      uid: 'operator-a',
+    };
+    const inFlightRecord = {
+      commandId: 'd4444444-4444-4444-8444-444444444444',
+      datasetId: 'dataset-a',
+      uid: 'operator-a',
+    };
+
+    // Session 1: delayed receipt is not-found yet; in-flight and different-dataset entries coexist.
+    fixture.records = [{ ...faceCommandRecord }, { ...otherDatasetRecord }, { ...inFlightRecord }];
+    fixture.journal.isInFlight.mockImplementation((item: { commandId: string }) => item.commandId === inFlightRecord.commandId);
+    fixture.repository.confirmPendingPage.mockResolvedValueOnce([{ status: 'not-found' }]);
+
+    const firstMount = render(boundary(dbA, 'operator-a', 1, 'before-restart', []));
+    await screen.findByText(faceCommandRecord.commandId);
+    expect(fixture.journal.removeIf).not.toHaveBeenCalled();
+    expect(fixture.records).toHaveLength(3);
+    firstMount.unmount();
+
+    // Session 2 (restart): delayed receipt has now landed on server; in-flight cleared after restart.
+    fixture.journal.isInFlight.mockImplementation((item: { commandId: string }) => item.commandId === inFlightRecord.commandId);
+    fixture.repository.confirmPendingPage.mockResolvedValueOnce([
+      { status: 'matched', receipt: { seq: 15 } },
+    ]);
+
+    render(boundary(dbA, 'operator-a', 2, 'after-restart', []));
+    await waitFor(() => expect(fixture.journal.removeIf).toHaveBeenCalledTimes(1));
+    expect(fixture.journal.removeIf).toHaveBeenCalledWith(faceCommandRecord, expect.any(Function));
+    // Exact matched face record cleared; different-dataset and in-flight entries remain preserved!
+    expect(fixture.records).toEqual([otherDatasetRecord, inFlightRecord]);
+  });
+});
+

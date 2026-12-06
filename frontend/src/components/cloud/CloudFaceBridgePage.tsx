@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Firestore } from 'firebase/firestore';
-import type { FaceBindingRecord } from '../../domain/faceBridge';
+import {
+  FACE_RECENT_EVENTS_LIMIT,
+  FACE_STATION_FRESH_MS,
+  formatTaipeiDate,
+  type FaceBindingRecord,
+  type FaceOrderEventRecord,
+} from '../../domain/faceBridge';
 import {
   CloudStudentRepositoryError,
   listCloudStudents,
@@ -10,6 +16,8 @@ import {
   FaceBridgeRepositoryError,
   createFaceBridgeRepository,
 } from '../../firebase/faceBridgeRepository';
+import type { FaceOrderConsumerStatus } from '../../firebase/faceOrderConsumer';
+import { formatTaipeiDateTime, formatTaipeiTime, getTaiwanDate } from '../../utils/dateTime';
 import { Button } from '../ui/Button';
 import { Callout } from '../ui/Callout';
 import { CommandProgress } from '../ui/CommandProgress';
@@ -25,6 +33,77 @@ export interface CloudFaceBridgePageProps {
   leaseEpoch: number;
   identityKey: string;
   onNavigationStateChange?: (identityKey: string, state: 'recovering' | 'revoked' | 'resolved') => void;
+  consumerStatus?: FaceOrderConsumerStatus;
+}
+
+type EventResultDisplay = {
+  label: string;
+  variant: 'ok' | 'warn' | 'neutral';
+};
+
+function describeEventResult(event: FaceOrderEventRecord): EventResultDisplay {
+  if (event.state === 'pending') {
+    return { label: '處理中', variant: 'neutral' };
+  }
+  if (event.state === 'accepted') {
+    return { label: '訂餐成功', variant: 'ok' };
+  }
+  if (event.state === 'uncertain') {
+    return { label: '結果未明，請核對', variant: 'warn' };
+  }
+  switch (event.result?.code) {
+    case 'ALREADY_ORDERED':
+      return { label: '今天已訂', variant: 'neutral' };
+    case 'BINDING_NOT_BOUND':
+      return { label: '尚未綁定或版本不符', variant: 'warn' };
+    case 'ACCOUNT_INACTIVE':
+      return { label: '帳戶已停用', variant: 'warn' };
+    case 'DAY_NOT_READY':
+      return { label: '今日尚未開帳或無菜單', variant: 'warn' };
+    case 'DAY_CLOSED':
+      return { label: '今日已關帳', variant: 'neutral' };
+    case 'EXPIRED':
+      return { label: '逾時未處理', variant: 'warn' };
+    case 'DEVICE_INACTIVE':
+      return { label: '裝置已停用', variant: 'warn' };
+    case 'REJECTED_OTHER':
+      return { label: '無法訂餐', variant: 'warn' };
+    default:
+      return { label: '結果未明，請核對', variant: 'warn' };
+  }
+}
+
+function describeConsumerMode(status: FaceOrderConsumerStatus | undefined): {
+  label: string;
+  variant: 'ok' | 'warn' | 'neutral';
+  reason: string | null;
+} {
+  if (!status) {
+    return {
+      label: '未啟動',
+      variant: 'warn',
+      reason: '尚未確認資料集與處理權，刷臉訂餐自動處理未啟動。',
+    };
+  }
+  if (status.mode === 'active') {
+    return {
+      label: '本分頁處理中',
+      variant: 'ok',
+      reason: status.reason,
+    };
+  }
+  if (status.mode === 'other-tab') {
+    return {
+      label: '由其他分頁處理',
+      variant: 'neutral',
+      reason: status.reason ?? '目前由另一個已開啟的櫃台分頁處理刷臉訂餐。',
+    };
+  }
+  return {
+    label: '未啟動',
+    variant: 'warn',
+    reason: status.reason ?? '刷臉訂餐自動處理尚未啟動。',
+  };
 }
 
 type PendingAction =
@@ -46,6 +125,20 @@ function errorMessageOf(error: unknown, fallback: string): string {
   return fallback;
 }
 
+function resolveTodayEventsDate(
+  stationHeartbeatAtMs: number | null,
+  consumerHeartbeatAtMs: number | null,
+  nowMs: number = Date.now(),
+): string {
+  const latestHeartbeatMs = stationHeartbeatAtMs !== null && consumerHeartbeatAtMs !== null
+    ? Math.max(stationHeartbeatAtMs, consumerHeartbeatAtMs)
+    : (stationHeartbeatAtMs ?? consumerHeartbeatAtMs);
+  if (latestHeartbeatMs !== null && Math.abs(nowMs - latestHeartbeatMs) <= FACE_STATION_FRESH_MS) {
+    return formatTaipeiDate(latestHeartbeatMs);
+  }
+  return getTaiwanDate();
+}
+
 function formatStudentOption(student: CloudStudentRecord): string {
   return student.status === 'inactive'
     ? `${student.studentCode} ${student.displayName}（已停用）`
@@ -57,6 +150,7 @@ export function CloudFaceBridgePage({
   leaseEpoch,
   identityKey,
   onNavigationStateChange,
+  consumerStatus,
 }: CloudFaceBridgePageProps) {
   const repo = useMemo(() => createFaceBridgeRepository(db), [db]);
 
@@ -71,9 +165,15 @@ export function CloudFaceBridgePage({
   const [actionError, setActionError] = useState('');
   const [toast, setToast] = useState('');
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+  const [recentEvents, setRecentEvents] = useState<FaceOrderEventRecord[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [eventsLoadedOnce, setEventsLoadedOnce] = useState(false);
+  const [eventsError, setEventsError] = useState('');
+  const [stationHeartbeatIso, setStationHeartbeatIso] = useState<string | null>(null);
 
   const activeIdentityRef = useRef(identityKey);
   const loadSeqRef = useRef(0);
+  const eventsLoadSeqRef = useRef(0);
   const submittingRef = useRef(false);
 
   useEffect(() => {
@@ -89,6 +189,50 @@ export function CloudFaceBridgePage({
     () => new Map(students.map(student => [student.studentId, student])),
     [students],
   );
+
+  const bindingLabelById = useMemo(
+    () => new Map(bindings.map(binding => [binding.enrollmentId, binding.label])),
+    [bindings],
+  );
+
+  const consumerHeartbeatAtMs = consumerStatus?.lastHeartbeatAtMs ?? null;
+
+  const loadTodayEvents = useCallback(async () => {
+    const scope = identityKey;
+    const seq = ++eventsLoadSeqRef.current;
+    setEventsLoading(true);
+    setEventsError('');
+    try {
+      const station = await repo.readStation();
+      if (activeIdentityRef.current !== scope || eventsLoadSeqRef.current !== seq) return;
+      if (station) {
+        setStationHeartbeatIso(station.heartbeatAtIso);
+      }
+      const taipeiDate = resolveTodayEventsDate(station?.heartbeatAtMs ?? null, consumerHeartbeatAtMs);
+      const events = await repo.listTodayRecentEvents(taipeiDate, FACE_RECENT_EVENTS_LIMIT);
+      if (activeIdentityRef.current !== scope || eventsLoadSeqRef.current !== seq) return;
+      setRecentEvents(events);
+      setEventsLoadedOnce(true);
+      setEventsLoading(false);
+    } catch (error) {
+      if (activeIdentityRef.current !== scope || eventsLoadSeqRef.current !== seq) return;
+      const message = errorMessageOf(error, '無法從伺服器讀取今日刷臉事件，請稍後再試。');
+      setRecentEvents([]);
+      setEventsLoading(false);
+      if (isAuthOrLeaseError(error)) {
+        setAuthorizationRevoked(true);
+        setBindings([]);
+        setStudents([]);
+        setSelections({});
+        setLoadedOnce(false);
+        setEventsLoadedOnce(false);
+        setEventsError(message);
+        onNavigationStateChange?.(scope, 'revoked');
+      } else {
+        setEventsError(message);
+      }
+    }
+  }, [consumerHeartbeatAtMs, identityKey, onNavigationStateChange, repo]);
 
   const fetchData = useCallback(async (scope: string, seq: number) => {
     try {
@@ -140,6 +284,7 @@ export function CloudFaceBridgePage({
     void fetchData(identityKey, seq);
     return () => {
       loadSeqRef.current += 1;
+      eventsLoadSeqRef.current += 1;
     };
   }, [fetchData, identityKey]);
 
@@ -364,6 +509,10 @@ export function CloudFaceBridgePage({
           : '確認移除'
     : '';
 
+  const consumerSummary = describeConsumerMode(consumerStatus);
+  const effectiveHeartbeatIso = consumerStatus?.lastHeartbeatAtIso ?? stationHeartbeatIso;
+  const formattedHeartbeat = formatTaipeiDateTime(effectiveHeartbeatIso);
+
   return (
     <section className="cloud-face-bridge" aria-label="刷臉平板" aria-busy={loading || submitting}>
       <CommandProgress active={submitting} />
@@ -392,6 +541,30 @@ export function CloudFaceBridgePage({
           </Button>
         </div>
       </header>
+
+      <section className="cloud-face-bridge__status" aria-label="刷臉訂餐處理狀態">
+        <div className="cloud-face-bridge__status-row">
+          <div className="cloud-face-bridge__status-main">
+            <span className="cloud-face-bridge__status-title">訂餐接收狀態</span>
+            <StatusBadge variant={consumerSummary.variant}>{consumerSummary.label}</StatusBadge>
+          </div>
+          <p className="cloud-face-bridge__heartbeat">
+            最後心跳時間：
+            <span className="cloud-face-bridge__heartbeat-time">
+              {formattedHeartbeat || '尚無紀錄'}
+            </span>
+          </p>
+        </div>
+        {consumerSummary.reason && (
+          consumerSummary.variant === 'neutral' ? (
+            <p className="cloud-face-bridge__status-note">{consumerSummary.reason}</p>
+          ) : (
+            <Callout variant="warn" className="cloud-face-bridge__callout">
+              {consumerSummary.reason}
+            </Callout>
+          )
+        )}
+      </section>
 
       {actionError && (
         <Callout variant="warn" role="alert" className="cloud-face-bridge__callout">
@@ -422,6 +595,79 @@ export function CloudFaceBridgePage({
           {renderSection('已綁定', boundBindings, 'bound')}
           {renderSection('已停用', revokedBindings, 'revoked')}
         </div>
+      )}
+
+      {!authorizationRevoked && (
+        <section className="cloud-face-bridge__section cloud-face-bridge__events" aria-label="今天的刷臉事件">
+          <div className="cloud-face-bridge__events-head">
+            <div className="cloud-face-bridge__section-head">
+              <h2>
+                今天的刷臉事件{' '}
+                <HelpTip label="今日刷臉事件說明">
+                  {'僅於按下「重新載入今日事件」時向伺服器讀取台北時間今日最近 20 筆刷臉訂餐紀錄，不常駐監聽。'}
+                </HelpTip>
+              </h2>
+              {eventsLoadedOnce && !eventsError && (
+                <span className="cloud-face-bridge__section-count">
+                  顯示 {recentEvents.length} 筆（上限 {FACE_RECENT_EVENTS_LIMIT} 筆）
+                </span>
+              )}
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={eventsLoading || submitting || authorizationRevoked}
+              onClick={() => void loadTodayEvents()}
+            >
+              {eventsLoading ? '讀取中…' : '重新載入今日事件'}
+            </Button>
+          </div>
+
+          {eventsError && (
+            <Callout variant="warn" role="alert" className="cloud-face-bridge__callout">
+              {eventsError}
+            </Callout>
+          )}
+
+          {!eventsError && !eventsLoadedOnce && !eventsLoading && (
+            <p className="cloud-face-bridge__events-hint">
+              尚未載入今日刷臉事件；按「重新載入今日事件」查看最近 {FACE_RECENT_EVENTS_LIMIT} 筆。
+            </p>
+          )}
+
+          {!eventsError && eventsLoadedOnce && recentEvents.length === 0 && (
+            <p className="cloud-face-bridge__events-hint">今天尚無刷臉訂餐事件。</p>
+          )}
+
+          {!eventsError && eventsLoadedOnce && recentEvents.length > 0 && (
+            <div className="cloud-face-bridge__events-table-wrap">
+              <table className="dt cloud-face-bridge__events-table">
+                <thead>
+                  <tr>
+                    <th scope="col">時間</th>
+                    <th scope="col">平板名稱</th>
+                    <th scope="col">結果</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentEvents.map(event => {
+                    const result = describeEventResult(event);
+                    const tabletLabel = bindingLabelById.get(event.enrollmentId) || '未知名稱';
+                    return (
+                      <tr key={event.eventId}>
+                        <td className="cloud-face-bridge__event-time">{formatTaipeiTime(event.createdAtIso) || '—'}</td>
+                        <td>{tabletLabel}</td>
+                        <td>
+                          <StatusBadge variant={result.variant}>{result.label}</StatusBadge>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       )}
 
       <Modal open={pendingAction !== null} title={modalTitle} onClose={closeDialog}>

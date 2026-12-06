@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Firestore } from 'firebase/firestore';
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FaceBindingRecord } from '../../domain/faceBridge';
+import type { FaceBindingRecord, FaceOrderEventRecord } from '../../domain/faceBridge';
 import type { CloudStudentList, CloudStudentRecord } from '../../firebase/cloudStudentRepository';
 import { FaceBridgeRepositoryError } from '../../firebase/faceBridgeRepository';
 
@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => {
     bindEnrollment: vi.fn(),
     revokeBinding: vi.fn(),
     removeBinding: vi.fn(),
+    readStation: vi.fn(),
+    listTodayRecentEvents: vi.fn(),
     listCloudStudents: vi.fn(),
     readLedger: vi.fn(),
     firebase: {
@@ -34,11 +36,15 @@ vi.mock('../../firebase/faceBridgeRepository', async importOriginal => {
     bindEnrollment: mocks.bindEnrollment,
     revokeBinding: mocks.revokeBinding,
     removeBinding: mocks.removeBinding,
+    readStation: mocks.readStation,
+    listTodayRecentEvents: mocks.listTodayRecentEvents,
     createFaceBridgeRepository: () => ({
       listBindings: mocks.listBindings,
       bindEnrollment: mocks.bindEnrollment,
       revokeBinding: mocks.revokeBinding,
       removeBinding: mocks.removeBinding,
+      readStation: mocks.readStation,
+      listTodayRecentEvents: mocks.listTodayRecentEvents,
     }),
   };
 });
@@ -137,6 +143,8 @@ describe('CloudFaceBridgePage', () => {
     vi.resetAllMocks();
     mocks.listCloudStudents.mockResolvedValue(STUDENT_LIST);
     mocks.readLedger.mockResolvedValue({ today: '2026-12-03', goLiveDate: '2026-12-01', anomalies: [], closedDays: [], seq: 5 });
+    mocks.readStation.mockResolvedValue(null);
+    mocks.listTodayRecentEvents.mockResolvedValue([]);
   });
 
   it('displays pending, bound (including inactive account badge), and revoked lists and confirms binding with arrow preview and button lock', async () => {
@@ -421,5 +429,213 @@ describe('CloudFaceBridgePage', () => {
     expect(await screen.findByRole('heading', { name: '刷臉平板' })).toBeVisible();
     expect(faceButton).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('main', { name: '刷臉平板' })).toBeInTheDocument();
+  });
+
+  it('renders consumer status bar for active, other-tab, and unavailable modes with reason and Taipei heartbeat time', async () => {
+    mocks.listBindings.mockResolvedValue([]);
+    const Page = CloudFaceBridgePage as unknown as ComponentType<Record<string, unknown>>;
+
+    const { rerender } = render(
+      <Page
+        db={mocks.db}
+        leaseEpoch={7}
+        identityKey="uid-a:7"
+        consumerStatus={{
+          mode: 'active',
+          reason: null,
+          lastHeartbeatAtIso: '2026-12-06T04:15:30.000Z',
+          lastHeartbeatAtMs: Date.parse('2026-12-06T04:15:30.000Z'),
+          quotaHalted: false,
+          sweepIntervalMs: 60_000,
+          scopeKey: 'uid-a:7:demo-dataset',
+        }}
+      />,
+    );
+
+    const statusRegion = await screen.findByRole('region', { name: '刷臉訂餐處理狀態' });
+    expect(within(statusRegion).getByText('本分頁處理中')).toBeVisible();
+    expect(within(statusRegion).getByText(/2026-12-06 12:15:30/)).toBeVisible();
+    // Must not leak engineering jargon
+    expect(statusRegion.textContent).not.toMatch(/epoch|seq|tombstone/i);
+
+    rerender(
+      <Page
+        db={mocks.db}
+        leaseEpoch={7}
+        identityKey="uid-a:7"
+        consumerStatus={{
+          mode: 'other-tab',
+          reason: '目前由另一個已開啟的櫃台分頁處理刷臉訂餐。',
+          lastHeartbeatAtIso: null,
+          lastHeartbeatAtMs: null,
+          quotaHalted: false,
+          sweepIntervalMs: 60_000,
+          scopeKey: 'uid-a:7:demo-dataset',
+        }}
+      />,
+    );
+    expect(within(screen.getByRole('region', { name: '刷臉訂餐處理狀態' })).getByText('由其他分頁處理')).toBeVisible();
+    expect(screen.getByText(/另一個已開啟的櫃台分頁/)).toBeVisible();
+
+    rerender(
+      <Page
+        db={mocks.db}
+        leaseEpoch={7}
+        identityKey="uid-a:7"
+        consumerStatus={{
+          mode: 'unavailable',
+          reason: '此瀏覽器不支援多開分頁協調，刷臉訂餐自動處理未啟動。',
+          lastHeartbeatAtIso: null,
+          lastHeartbeatAtMs: null,
+          quotaHalted: false,
+          sweepIntervalMs: 60_000,
+          scopeKey: 'uid-a:7:demo-dataset',
+        }}
+      />,
+    );
+    expect(within(screen.getByRole('region', { name: '刷臉訂餐處理狀態' })).getByText('未啟動')).toBeVisible();
+    expect(screen.getByText(/不支援多開分頁協調/)).toBeVisible();
+  });
+
+  it('loads today recent events ONLY on manual refresh button click (no live listener) and shows time, tablet label, and localized result', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-06T04:00:10.000Z'));
+    try {
+      const user = userEvent.setup();
+      const bindingA = makeBinding({
+        enrollmentId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+        label: '合成平板甲',
+        state: 'bound',
+        studentId: STUDENT_1.studentId,
+        bindingRevision: 2,
+        decisionLeaseEpoch: 7,
+        decidedAtIso: '2026-12-06T01:00:00.000Z',
+        decidedAtMs: Date.parse('2026-12-06T01:00:00.000Z'),
+      });
+      mocks.listBindings.mockResolvedValue([bindingA]);
+
+      const acceptedEvent: FaceOrderEventRecord = {
+        schemaVersion: 1,
+        eventId: '3f2b8c1e-5d47-4a9b-8e21-6c0f9d7a1b34',
+        deviceUid: 'demo-face-device-01',
+        enrollmentId: bindingA.enrollmentId,
+        faceRevision: 1,
+        bindingRevision: 2,
+        action: 'order',
+        createdAtIso: '2026-12-06T03:45:12.000Z',
+        createdAtMs: Date.parse('2026-12-06T03:45:12.000Z'),
+        state: 'accepted',
+        claim: {
+          commandId: '1bcc397a-fa19-5ecb-94fa-2c6df34fdfd8',
+          transactionId: '97f7d09e-9445-5974-a946-c5250e4473e2',
+          studentFingerprint: '5bbe5b2a7bc13988e948ea6238f0e792cdd5775ee5caf207f55c7e83132bd1fe',
+          bindingRevision: 2,
+          datasetId: 'demo-dataset',
+          leaseEpoch: 7,
+          claimedAtIso: '2026-12-06T03:45:13.000Z',
+          claimedAtMs: Date.parse('2026-12-06T03:45:13.000Z'),
+        },
+        result: {
+          code: 'ORDERED',
+          commandId: '1bcc397a-fa19-5ecb-94fa-2c6df34fdfd8',
+          transactionId: '97f7d09e-9445-5974-a946-c5250e4473e2',
+          leaseEpoch: 7,
+          handledAtIso: '2026-12-06T03:45:14.000Z',
+          handledAtMs: Date.parse('2026-12-06T03:45:14.000Z'),
+        },
+      };
+      const rejectedEvent: FaceOrderEventRecord = {
+        ...acceptedEvent,
+        eventId: '4f2b8c1e-5d47-4a9b-8e21-6c0f9d7a1b35',
+        enrollmentId: '99999999-9999-4999-8999-999999999999',
+        createdAtIso: '2026-12-06T03:40:05.000Z',
+        createdAtMs: Date.parse('2026-12-06T03:40:05.000Z'),
+        state: 'rejected',
+        claim: null,
+        result: {
+          code: 'ALREADY_ORDERED',
+          commandId: null,
+          transactionId: null,
+          leaseEpoch: 7,
+          handledAtIso: '2026-12-06T03:40:06.000Z',
+          handledAtMs: Date.parse('2026-12-06T03:40:06.000Z'),
+        },
+      };
+      mocks.readStation.mockResolvedValue({
+        schemaVersion: 1,
+        heartbeatAtIso: '2026-12-06T04:00:00.000Z',
+        heartbeatAtMs: Date.parse('2026-12-06T04:00:00.000Z'),
+        leaseEpoch: 7,
+      });
+      mocks.listTodayRecentEvents.mockResolvedValue([acceptedEvent, rejectedEvent]);
+
+      render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+      await screen.findByText('合成平板甲');
+
+      // Manual refresh only: ZERO calls to listTodayRecentEvents on initial mount!
+      expect(mocks.listTodayRecentEvents).not.toHaveBeenCalled();
+
+      const eventsSection = screen.getByRole('region', { name: '今天的刷臉事件' });
+      const refreshBtn = within(eventsSection).getByRole('button', { name: '重新載入今日事件' });
+      await user.click(refreshBtn);
+
+      await waitFor(() => expect(mocks.listTodayRecentEvents).toHaveBeenCalledTimes(1));
+      expect(mocks.listTodayRecentEvents).toHaveBeenCalledWith('2026-12-06', 20);
+      expect(await within(eventsSection).findByText('11:45:12')).toBeVisible();
+      expect(within(eventsSection).getByText('合成平板甲')).toBeVisible();
+      expect(within(eventsSection).getByText('訂餐成功')).toBeVisible();
+      expect(within(eventsSection).getByText('11:40:05')).toBeVisible();
+      expect(within(eventsSection).getByText('今天已訂')).toBeVisible();
+      // Never expose raw studentId or eventId in the event list UI
+      expect(eventsSection.textContent).not.toContain(STUDENT_1.studentId);
+      expect(eventsSection.textContent).not.toContain(acceptedEvent.eventId);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not anchor manual today query to a previous-day stale station heartbeat, while still displaying the last heartbeat', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-07T02:00:00.000Z')); // Taipei 2026-12-07 10:00:00
+    try {
+      const user = userEvent.setup();
+      mocks.listBindings.mockResolvedValue([]);
+      mocks.readStation.mockResolvedValue({
+        schemaVersion: 1,
+        heartbeatAtIso: '2026-12-06T04:00:00.000Z', // Previous day Taipei 2026-12-06 12:00:00
+        heartbeatAtMs: Date.parse('2026-12-06T04:00:00.000Z'),
+        leaseEpoch: 6,
+      });
+      mocks.listTodayRecentEvents.mockResolvedValue([]);
+
+      render(
+        <CloudFaceBridgePage
+          db={mocks.db}
+          leaseEpoch={7}
+          identityKey="uid-a:7"
+          consumerStatus={{
+            mode: 'other-tab',
+            reason: '目前由另一個已開啟的櫃台分頁處理刷臉訂餐。',
+            lastHeartbeatAtIso: null,
+            lastHeartbeatAtMs: null,
+            quotaHalted: false,
+            sweepIntervalMs: 60_000,
+            scopeKey: 'uid-a:7:demo-dataset',
+          }}
+        />,
+      );
+      await screen.findByRole('region', { name: '今天的刷臉事件' });
+
+      const eventsSection = screen.getByRole('region', { name: '今天的刷臉事件' });
+      await user.click(within(eventsSection).getByRole('button', { name: '重新載入今日事件' }));
+
+      await waitFor(() => expect(mocks.listTodayRecentEvents).toHaveBeenCalledTimes(1));
+      // Must query today (2026-12-07), NOT the stale previous-day station date (2026-12-06).
+      expect(mocks.listTodayRecentEvents).toHaveBeenCalledWith('2026-12-07', 20);
+      // Stale station heartbeat is still preserved for display in the status panel.
+      expect(screen.getByRole('region', { name: '刷臉訂餐處理狀態' })).toHaveTextContent('2026-12-06 12:00:00');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -15,8 +15,10 @@ export const FACE_STAFF_BINDING_BUSINESS_LIMIT = 100 as const;
 export const FACE_STAFF_BINDING_PROBE_LIMIT = 101 as const;
 export const FACE_ORDER_NOTE = '刷臉訂餐' as const;
 export const FACE_LIVE_PENDING_LIMIT = 20 as const;
+export const FACE_RECENT_EVENTS_LIMIT = 20 as const;
 export const FACE_SWEEP_PAGE_LIMIT = 5 as const;
 export const FACE_SWEEP_INTERVAL_MS = 60_000 as const;
+export const FACE_SWEEP_MAX_INTERVAL_MS = 600_000 as const;
 export const FACE_STUDENT_DAY_ORDERS_LIMIT = 50 as const;
 export const FACE_STUDENT_DAY_ORDERS_PROBE_LIMIT = 51 as const;
 
