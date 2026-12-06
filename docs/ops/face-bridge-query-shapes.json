@@ -10,6 +10,48 @@
       "operations": [
         "faceBridge.listBindings"
       ]
+    },
+    {
+      "collection": "faceOrderEvents",
+      "where": [
+        "state ==",
+        "createdAt >="
+      ],
+      "orderBy": [
+        "createdAt asc",
+        "__name__ asc"
+      ],
+      "operations": [
+        "faceBridge.subscribePendingEvents",
+        "faceBridge.listPendingEventsPage"
+      ]
+    },
+    {
+      "collection": "faceOrderEvents",
+      "where": [
+        "state =="
+      ],
+      "orderBy": [
+        "createdAt asc",
+        "__name__ asc"
+      ],
+      "operations": [
+        "faceBridge.listSweepEventsPage"
+      ]
+    },
+    {
+      "collection": "transactions",
+      "where": [
+        "studentId ==",
+        "businessDate =="
+      ],
+      "orderBy": [
+        "createdAt asc",
+        "__name__ asc"
+      ],
+      "operations": [
+        "faceBridge.readStudentDayOrders"
+      ]
     }
   ]
 }

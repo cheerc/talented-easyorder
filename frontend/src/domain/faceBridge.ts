@@ -1,4 +1,5 @@
 import { Timestamp } from 'firebase/firestore';
+import type { CommandReceipt } from './cloudCommands';
 
 export const FACE_CONTRACT_VERSION = 1 as const;
 export const FACE_SCHEMA_VERSION = 1 as const;
@@ -12,6 +13,12 @@ export const FACE_RESULT_WAIT_MS = 25_000 as const;
 export const FACE_LIST_LIMIT_MAX = 500 as const;
 export const FACE_STAFF_BINDING_BUSINESS_LIMIT = 100 as const;
 export const FACE_STAFF_BINDING_PROBE_LIMIT = 101 as const;
+export const FACE_ORDER_NOTE = '刷臉訂餐' as const;
+export const FACE_LIVE_PENDING_LIMIT = 20 as const;
+export const FACE_SWEEP_PAGE_LIMIT = 5 as const;
+export const FACE_SWEEP_INTERVAL_MS = 60_000 as const;
+export const FACE_STUDENT_DAY_ORDERS_LIMIT = 50 as const;
+export const FACE_STUDENT_DAY_ORDERS_PROBE_LIMIT = 51 as const;
 
 export const FACE_ACTIVE_BINDING_STATES = ['pending', 'bound', 'revoked'] as const;
 export const FACE_BINDING_STATES = ['pending', 'bound', 'revoked', 'removed'] as const;
@@ -466,5 +473,386 @@ export function decodeFaceOrderEvent(id: string, value: unknown): FaceOrderEvent
     state,
     claim,
     result,
+  };
+}
+
+export interface FaceCommandIds {
+  commandId: string;
+  transactionId: string;
+}
+
+export interface FaceServerClockAnchor {
+  serverHeartbeatAtMs: number;
+  monotonicBeforeRequestMs: number;
+  leaseEpoch: number;
+}
+
+export interface FaceServerTimeEstimate {
+  estimatedServerNowMs: number;
+  elapsedSinceAnchorMs: number;
+  taipeiDate: string;
+}
+
+export type FaceReceiptVerificationReason =
+  | 'MISSING_CLAIM'
+  | 'CLAIM_ID_MISMATCH'
+  | 'DATASET_MISMATCH'
+  | 'RECEIPT_KIND_MISMATCH'
+  | 'RECEIPT_COMMAND_ID_MISMATCH'
+  | 'RECEIPT_TRANSACTION_ID_MISMATCH'
+  | 'RECEIPT_STUDENT_INVALID'
+  | 'RECEIPT_STUDENT_FINGERPRINT_MISMATCH'
+  | 'RECEIPT_DATASET_MISMATCH';
+
+export type FaceReceiptVerificationResult =
+  | {
+      ok: true;
+      commandId: string;
+      transactionId: string;
+      studentId: string;
+      datasetId: string;
+    }
+  | {
+      ok: false;
+      reason: FaceReceiptVerificationReason;
+    };
+
+export interface VerifyFaceOrderReceiptInput {
+  event: FaceOrderEventRecord;
+  claim: FaceOrderEventClaim | null;
+  receipt: CommandReceipt;
+  expectedCommandId: string;
+  expectedTransactionId: string;
+  currentDatasetId: string;
+}
+
+export interface FaceOrderDayCandidate {
+  status: 'open' | 'closed' | 'reopened';
+  revision: number;
+  menu: {
+    businessDate: string;
+    price: number;
+    revision: number;
+  } | null;
+}
+
+export interface FaceOrderStudentCandidate {
+  studentId: string;
+  status: 'active' | 'inactive';
+  revision: number;
+  openingBalance: {
+    asOfDate: string;
+  };
+}
+
+export interface FaceOrderTransactionCandidate {
+  status: 'active' | 'voided';
+  type: 'order' | 'payment' | 'expense' | 'refund';
+  mealKind: 'bento' | 'other' | null;
+}
+
+export interface DecideFaceOrderInput {
+  event: FaceOrderEventRecord;
+  device: FaceDeviceRecord | null;
+  binding: FaceBindingRecord | null;
+  day: FaceOrderDayCandidate | null;
+  student: FaceOrderStudentCandidate | null;
+  studentDayTransactions: readonly FaceOrderTransactionCandidate[] | null;
+  studentDayTransactionsOverflow?: boolean;
+  serverTime: FaceServerTimeEstimate | null;
+  goLiveDate?: string | null;
+}
+
+export type FaceOrderDecision =
+  | {
+      kind: 'dispatch';
+      dayId: string;
+      studentId: string;
+      expectedStudentRevision: number;
+      expectedDayRevision: number;
+      mealKind: 'bento';
+      mealPrice: number;
+      paidAmount: 0;
+      menuRevision: number;
+      otherItemName: null;
+      note: typeof FACE_ORDER_NOTE;
+    }
+  | {
+      kind: 'reject';
+      code: Exclude<FaceResultCode, 'ORDERED' | 'OUTCOME_UNKNOWN'>;
+    }
+  | {
+      kind: 'wait';
+      reason:
+        | 'ALREADY_FINAL'
+        | 'ALREADY_CLAIMED'
+        | 'SERVER_TIME_UNAVAILABLE'
+        | 'EVENT_TOO_OLD_PENDING_SERVER_EXPIRY'
+        | 'TRANSACTIONS_NOT_LOADED';
+    };
+
+const GENERIC_UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+function uuidToBytes(uuid: string): Uint8Array {
+  if (!GENERIC_UUID_REGEX.test(uuid)) {
+    throw new FaceBridgeDecodeError('UUID 格式不正確');
+  }
+  const hex = uuid.replace(/-/g, '');
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < 16; i += 1) {
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i]!.toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+function bytesToUuid(bytes: Uint8Array): string {
+  const hex = bytesToHex(bytes);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+export async function uuidV5(namespaceUuid: string, name: string): Promise<string> {
+  if (typeof name !== 'string') {
+    throw new FaceBridgeDecodeError('UUIDv5 名稱必須是字串');
+  }
+  const nsBytes = uuidToBytes(namespaceUuid);
+  const nameBytes = new TextEncoder().encode(name);
+  const combined = new Uint8Array(nsBytes.length + nameBytes.length);
+  combined.set(nsBytes, 0);
+  combined.set(nameBytes, nsBytes.length);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-1', combined));
+  const out = digest.slice(0, 16);
+  out[6] = (out[6]! & 0x0f) | 0x50;
+  out[8] = (out[8]! & 0x3f) | 0x80;
+  return bytesToUuid(out);
+}
+
+export async function faceCommandIds(eventId: string): Promise<FaceCommandIds> {
+  if (!isValidFaceId(eventId)) {
+    throw new FaceBridgeDecodeError('刷臉事件編號必須是小寫 UUID v4');
+  }
+  const [commandId, transactionId] = await Promise.all([
+    uuidV5(NS_FACE_COMMAND, eventId),
+    uuidV5(NS_FACE_TRANSACTION, eventId),
+  ]);
+  return { commandId, transactionId };
+}
+
+export async function computeFaceStudentFingerprint(eventId: string, studentId: string): Promise<string> {
+  if (!isValidFaceId(eventId)) {
+    throw new FaceBridgeDecodeError('刷臉事件編號必須是小寫 UUID v4');
+  }
+  if (!isValidStudentUuid(studentId)) {
+    throw new FaceBridgeDecodeError('學生帳戶編號格式不正確');
+  }
+  const bytes = new TextEncoder().encode(`${eventId}:${studentId}`);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return bytesToHex(digest);
+}
+
+export function formatTaipeiDate(epochMs: number): string {
+  if (!Number.isFinite(epochMs)) {
+    throw new FaceBridgeDecodeError('伺服器時間數值無效');
+  }
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(epochMs));
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+/**
+ * Conservative upper bound of current server time derived from a server-read heartbeat timestamp
+ * plus monotonic time elapsed since BEFORE that heartbeat request began (Spec §3.5 step 2).
+ * Never subtracts network RTT; fails closed (`null`) if uncalibrated, stale (>45s), or wrong epoch.
+ */
+export function estimateServerTime(
+  anchor: FaceServerClockAnchor | null,
+  monotonicNowMs: number,
+  expectedLeaseEpoch?: number,
+): FaceServerTimeEstimate | null {
+  if (!anchor) return null;
+  if (!Number.isFinite(anchor.serverHeartbeatAtMs)
+    || !Number.isFinite(anchor.monotonicBeforeRequestMs)
+    || !Number.isFinite(monotonicNowMs)) {
+    return null;
+  }
+  if (expectedLeaseEpoch !== undefined && anchor.leaseEpoch !== expectedLeaseEpoch) {
+    return null;
+  }
+  const elapsedSinceAnchorMs = monotonicNowMs - anchor.monotonicBeforeRequestMs;
+  if (elapsedSinceAnchorMs < 0 || elapsedSinceAnchorMs > FACE_STATION_FRESH_MS) {
+    return null;
+  }
+  const estimatedServerNowMs = anchor.serverHeartbeatAtMs + elapsedSinceAnchorMs;
+  return {
+    estimatedServerNowMs,
+    elapsedSinceAnchorMs,
+    taipeiDate: formatTaipeiDate(estimatedServerNowMs),
+  };
+}
+
+export async function verifyFaceOrderReceipt(
+  input: VerifyFaceOrderReceiptInput,
+): Promise<FaceReceiptVerificationResult> {
+  const { event, claim, receipt, expectedCommandId, expectedTransactionId, currentDatasetId } = input;
+  if (!claim) {
+    return { ok: false, reason: 'MISSING_CLAIM' };
+  }
+  if (claim.commandId !== expectedCommandId || claim.transactionId !== expectedTransactionId) {
+    return { ok: false, reason: 'CLAIM_ID_MISMATCH' };
+  }
+  if (!isNonEmptyString(currentDatasetId) || claim.datasetId !== currentDatasetId) {
+    return { ok: false, reason: 'DATASET_MISMATCH' };
+  }
+  if (receipt.kind !== 'CreateOrder') {
+    return { ok: false, reason: 'RECEIPT_KIND_MISMATCH' };
+  }
+  if (receipt.commandId !== expectedCommandId) {
+    return { ok: false, reason: 'RECEIPT_COMMAND_ID_MISMATCH' };
+  }
+  if (!isPlainRecord(receipt.targets) || receipt.targets.transactionId !== expectedTransactionId) {
+    return { ok: false, reason: 'RECEIPT_TRANSACTION_ID_MISMATCH' };
+  }
+  const receiptStudentId = receipt.targets.studentId;
+  if (!isValidStudentUuid(receiptStudentId)) {
+    return { ok: false, reason: 'RECEIPT_STUDENT_INVALID' };
+  }
+  const actualFingerprint = await computeFaceStudentFingerprint(event.eventId, receiptStudentId);
+  if (actualFingerprint !== claim.studentFingerprint) {
+    return { ok: false, reason: 'RECEIPT_STUDENT_FINGERPRINT_MISMATCH' };
+  }
+  if (!isPlainRecord(receipt.result)
+    || !isPlainRecord(receipt.result.head)
+    || receipt.result.head.datasetId !== claim.datasetId) {
+    return { ok: false, reason: 'RECEIPT_DATASET_MISMATCH' };
+  }
+  if (receipt.result.transaction !== undefined) {
+    if (!isPlainRecord(receipt.result.transaction)
+      || receipt.result.transaction.transactionId !== expectedTransactionId) {
+      return { ok: false, reason: 'RECEIPT_TRANSACTION_ID_MISMATCH' };
+    }
+    if (receipt.result.transaction.studentId !== receiptStudentId) {
+      return { ok: false, reason: 'RECEIPT_STUDENT_FINGERPRINT_MISMATCH' };
+    }
+  }
+  return {
+    ok: true,
+    commandId: expectedCommandId,
+    transactionId: expectedTransactionId,
+    studentId: receiptStudentId,
+    datasetId: claim.datasetId,
+  };
+}
+
+export function decideFaceOrder(input: DecideFaceOrderInput): FaceOrderDecision {
+  const {
+    event,
+    device,
+    binding,
+    day,
+    student,
+    studentDayTransactions,
+    studentDayTransactionsOverflow,
+    serverTime,
+    goLiveDate,
+  } = input;
+
+  if (event.state !== 'pending') {
+    return { kind: 'wait', reason: 'ALREADY_FINAL' };
+  }
+  if (event.claim !== null) {
+    return { kind: 'wait', reason: 'ALREADY_CLAIMED' };
+  }
+  if (serverTime === null) {
+    return { kind: 'wait', reason: 'SERVER_TIME_UNAVAILABLE' };
+  }
+
+  const ageMs = serverTime.estimatedServerNowMs - event.createdAtMs;
+  if (ageMs > FACE_EVENT_TTL_MS) {
+    return { kind: 'reject', code: 'EXPIRED' };
+  }
+
+  const eventTaipeiDate = formatTaipeiDate(event.createdAtMs);
+  if (eventTaipeiDate !== serverTime.taipeiDate) {
+    // Spec §3.5 step 2: do not dispatch cross-day events; wait until server time > createdAt + 15s to write EXPIRED.
+    return { kind: 'wait', reason: 'EVENT_TOO_OLD_PENDING_SERVER_EXPIRY' };
+  }
+
+  if (!device || !device.active || device.uid !== event.deviceUid) {
+    return { kind: 'reject', code: 'DEVICE_INACTIVE' };
+  }
+
+  if (!binding
+    || binding.state !== 'bound'
+    || binding.deviceUid !== event.deviceUid
+    || binding.faceRevision !== event.faceRevision
+    || binding.bindingRevision !== event.bindingRevision
+    || !binding.studentId) {
+    return { kind: 'reject', code: 'BINDING_NOT_BOUND' };
+  }
+
+  if (goLiveDate && serverTime.taipeiDate < goLiveDate) {
+    return { kind: 'reject', code: 'DAY_NOT_READY' };
+  }
+  if (!day) {
+    return { kind: 'reject', code: 'DAY_NOT_READY' };
+  }
+  if (day.status === 'closed') {
+    return { kind: 'reject', code: 'DAY_CLOSED' };
+  }
+  if (day.status !== 'open' && day.status !== 'reopened') {
+    return { kind: 'reject', code: 'DAY_NOT_READY' };
+  }
+  if (!day.menu || day.menu.businessDate !== serverTime.taipeiDate) {
+    return { kind: 'reject', code: 'DAY_NOT_READY' };
+  }
+
+  if (!student || student.studentId !== binding.studentId) {
+    return { kind: 'reject', code: 'REJECTED_OTHER' };
+  }
+  if (student.status !== 'active') {
+    return { kind: 'reject', code: 'ACCOUNT_INACTIVE' };
+  }
+  if (student.openingBalance.asOfDate > serverTime.taipeiDate) {
+    return { kind: 'reject', code: 'DAY_NOT_READY' };
+  }
+
+  if (studentDayTransactionsOverflow) {
+    return { kind: 'reject', code: 'REJECTED_OTHER' };
+  }
+  if (studentDayTransactions === null) {
+    return { kind: 'wait', reason: 'TRANSACTIONS_NOT_LOADED' };
+  }
+
+  const hasActiveBento = studentDayTransactions.some(
+    tx => tx.status === 'active' && tx.type === 'order' && tx.mealKind === 'bento',
+  );
+  if (hasActiveBento) {
+    return { kind: 'reject', code: 'ALREADY_ORDERED' };
+  }
+
+  return {
+    kind: 'dispatch',
+    dayId: serverTime.taipeiDate,
+    studentId: student.studentId,
+    expectedStudentRevision: student.revision,
+    expectedDayRevision: day.revision,
+    mealKind: 'bento',
+    mealPrice: day.menu.price,
+    paidAmount: 0,
+    menuRevision: day.menu.revision,
+    otherItemName: null,
+    note: FACE_ORDER_NOTE,
   };
 }
