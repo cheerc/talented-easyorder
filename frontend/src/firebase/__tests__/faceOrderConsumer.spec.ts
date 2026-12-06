@@ -2241,6 +2241,115 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
     };
     expect(recalculateBackupTotals(replayed)[today]).toEqual(expectedTotals);
   });
+
+  it('Case 13: omitted holdsWebLock and hasBlockingRecovery callbacks fail closed on heartbeat/dispatch while preserving authorized receipt-only reconciliation', async () => {
+    const { today } = await seedStandardEnvironment();
+    const sDb = staffDb(STAFF_A);
+    const journal = createCloudPendingJournal(sDb, directStorageWithTestLock);
+    const baseOpts = {
+      scope: { uid: STAFF_A.uid, leaseEpoch: EPOCH, datasetId: DATASET_ID },
+      currentUser: () => fakeGoogleUser(STAFF_A),
+      pendingJournal: journal,
+    };
+
+    // 1. Omitted holdsWebLock fails closed: refuses sendHeartbeat, refuses processEvent dispatch, refuses runSweepStep
+    let omittedLockCalls = 0;
+    const consumerNoLock = createFaceOrderConsumer(sDb, {
+      ...baseOpts,
+      hasBlockingRecovery: () => false,
+      hooks: {
+        wrapCreateOrder: async (call, input) => {
+          omittedLockCalls += 1;
+          return call(input);
+        },
+      },
+    });
+    await expect(consumerNoLock.sendHeartbeat()).rejects.toMatchObject({ code: 'LEASE_LOST' });
+    expect((await admin(db => getDoc(doc(db, 'faceStation/current')))).exists()).toBe(false);
+
+    const evNoLock = await createDeviceEvent(nextEventId());
+    expect(await consumerNoLock.processEvent(evNoLock)).toEqual({
+      status: 'skipped-guard',
+      eventId: evNoLock.eventId,
+      reason: 'NO_WEB_LOCK',
+    });
+    expect(omittedLockCalls).toBe(0);
+    expect((await readAdminEvent(evNoLock.eventId)).claim).toBeNull();
+    expect(await consumerNoLock.runSweepStep()).toEqual({
+      status: 'skipped-guard',
+      reason: 'NO_WEB_LOCK',
+    });
+
+    // 2. Omitted hasBlockingRecovery (with explicit holdsWebLock: () => true) fails closed on new claim/dispatch,
+    //    yet preserves authorized receipt-only reconciliation for already-claimed events.
+    let omittedRecoveryCalls = 0;
+    const consumerNoRecoveryCallback = createFaceOrderConsumer(sDb, {
+      ...baseOpts,
+      holdsWebLock: () => true,
+      hooks: {
+        wrapCreateOrder: async (call, input) => {
+          omittedRecoveryCalls += 1;
+          return call(input);
+        },
+      },
+    });
+    await consumerNoRecoveryCallback.sendHeartbeat();
+
+    const evBlocked = await createDeviceEvent(nextEventId());
+    expect(await consumerNoRecoveryCallback.processEvent(evBlocked)).toEqual({
+      status: 'skipped-guard',
+      eventId: evBlocked.eventId,
+      reason: 'BLOCKING_RECOVERY',
+    });
+    expect(omittedRecoveryCalls).toBe(0);
+    expect((await readAdminEvent(evBlocked.eventId)).claim).toBeNull();
+
+    // Seed an already-claimed event whose CreateOrder receipt already exists -> receipt-only reconciliation succeeds!
+    const evReconcileId = nextEventId();
+    const recIds = await faceCommandIds(evReconcileId);
+    const recFp = await computeFaceStudentFingerprint(evReconcileId, STUDENT_ACTIVE_1);
+    const orderRepo = createCloudOrderRepository(sDb, {
+      currentUser: () => fakeGoogleUser(STAFF_A),
+      pendingJournal: journal,
+    });
+    expect((await orderRepo.createOrder({
+      commandId: recIds.commandId,
+      transactionId: recIds.transactionId,
+      leaseEpoch: EPOCH,
+      studentId: STUDENT_ACTIVE_1,
+      dayId: today,
+      expectedStudentRevision: 1,
+      expectedDayRevision: 1,
+      mealKind: 'bento',
+      mealPrice: 100,
+      paidAmount: 0,
+      menuRevision: 1,
+      otherItemName: null,
+      note: FACE_ORDER_NOTE,
+    })).ok).toBe(true);
+    const claimedWithReceipt = await seedRawEvent(evReconcileId, {
+      claim: {
+        commandId: recIds.commandId,
+        transactionId: recIds.transactionId,
+        studentFingerprint: recFp,
+        bindingRevision: 2,
+        datasetId: DATASET_ID,
+        leaseEpoch: EPOCH,
+        claimedAt: Timestamp.now(),
+      },
+    });
+
+    const reconcileOutcome = await consumerNoRecoveryCallback.processEvent(claimedWithReceipt);
+    expect(omittedRecoveryCalls).toBe(0);
+    expect(reconcileOutcome).toEqual({
+      status: 'accepted',
+      eventId: evReconcileId,
+      commandId: recIds.commandId,
+      transactionId: recIds.transactionId,
+      wroteResult: true,
+    });
+    expect((await readAdminEvent(evReconcileId)).state).toBe('accepted');
+  });
 });
 
 // Verify type alignment with CreateCloudOrderInput
