@@ -89,11 +89,21 @@ function locksShellGate(row: PendingRow): boolean {
   return row.status !== 'confirmed' && row.status !== 'not-found';
 }
 
+export interface CloudPendingRecoveryScopeInfo {
+  scopeConfirmed: boolean;
+  datasetId: string | null;
+  gateLocked: boolean;
+  online: boolean;
+}
+
 export interface CloudPendingRecoveryBoundaryProps {
   db: Firestore;
   uid: string;
   leaseEpoch: number;
-  children: (hasUnresolvedPendingCommands: boolean) => ReactNode;
+  children: (
+    hasUnresolvedPendingCommands: boolean,
+    recoveryScope?: CloudPendingRecoveryScopeInfo,
+  ) => ReactNode;
 }
 
 export function CloudPendingRecoveryBoundary({ db, uid, leaseEpoch, children }: CloudPendingRecoveryBoundaryProps) {
@@ -218,11 +228,14 @@ export function CloudPendingRecoveryBoundary({ db, uid, leaseEpoch, children }: 
             rows.push({ record, status: 'different-dataset' });
           } else if (result.status === 'not-found') {
             rows.push({ record, status: 'not-found' });
+          } else if (record.uid !== uid) {
+            rows.push({ record, status: 'confirmed', seq: result.receipt.seq, cleanupPending: true });
           } else {
             try {
               const didRemove = await journal.removeIf(record, () => (
                 isCurrentGeneration(generation)
                   && before.uid === uid
+                  && record.uid === uid
                   && before.leaseEpoch === leaseEpoch
                   && before.datasetId === record.datasetId
               ));
@@ -455,9 +468,20 @@ export function CloudPendingRecoveryBoundary({ db, uid, leaseEpoch, children }: 
       const [result] = await repository.confirmPendingPage([record], leaseEpoch);
       if (!isCurrentGeneration(generation)) return;
       if (result.status === 'matched') {
+        if (record.uid !== uid) {
+          setState(previous => ({
+            ...previous,
+            rows: previous.rows.map(row => row.record.commandId === record.commandId
+              ? { record, status: 'confirmed', seq: result.receipt.seq, cleanupPending: true }
+              : row),
+          }));
+          return;
+        }
         try {
           const removed = await journal.removeIf(record, () => (
-            isCurrentGeneration(generation) && record.datasetId === state.scope?.datasetId
+            isCurrentGeneration(generation)
+              && record.uid === uid
+              && record.datasetId === state.scope?.datasetId
           ));
           if (!isCurrentGeneration(generation)) return;
           setState(previous => ({
@@ -514,11 +538,13 @@ export function CloudPendingRecoveryBoundary({ db, uid, leaseEpoch, children }: 
   const handleDismiss = async (record: PendingCommandIdentity) => {
     const generation = generationRef.current;
     if (!scopeConfirmed || state.busy || !onlineRef.current || !isCurrentGeneration(generation)) return;
+    if (record.uid !== uid || record.datasetId !== state.scope?.datasetId) return;
     if (journal.isInFlight(record, leaseEpoch)) return;
     try {
       const removeRecord = journal.dismiss ?? journal.removeIf;
       const removed = await removeRecord(record, () => (
         isCurrentGeneration(generation)
+          && record.uid === uid
           && record.datasetId === state.scope?.datasetId
           && !journal.isInFlight(record, leaseEpoch)
       ));
@@ -592,7 +618,7 @@ export function CloudPendingRecoveryBoundary({ db, uid, leaseEpoch, children }: 
                         <button
                           type="button"
                           onClick={() => void handleDismiss(row.record)}
-                          disabled={state.busy || !state.online || !scopeConfirmed || journal.isInFlight(row.record, leaseEpoch)}
+                          disabled={state.busy || !state.online || !scopeConfirmed || row.record.uid !== uid || journal.isInFlight(row.record, leaseEpoch)}
                         >
                           清除此紀錄
                         </button>
@@ -626,7 +652,12 @@ export function CloudPendingRecoveryBoundary({ db, uid, leaseEpoch, children }: 
       </section>}
       {state.shellMounted && (
         <div inert={gateLocked} aria-hidden={gateLocked || undefined}>
-          {children(hasUnresolved)}
+          {children(hasUnresolved, {
+            scopeConfirmed,
+            datasetId: scopeConfirmed ? scope.datasetId : null,
+            gateLocked,
+            online: state.online,
+          })}
         </div>
       )}
     </>

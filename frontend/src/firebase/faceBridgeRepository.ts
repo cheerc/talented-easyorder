@@ -20,6 +20,7 @@ import {
 import {
   FACE_ACTIVE_BINDING_STATES,
   FACE_LIVE_PENDING_LIMIT,
+  FACE_RECENT_EVENTS_LIMIT,
   FACE_SCHEMA_VERSION,
   FACE_SHA256_HEX_REGEX,
   FACE_STAFF_BINDING_BUSINESS_LIMIT,
@@ -1204,6 +1205,44 @@ export async function listSweepEventsPage(
   }
 }
 
+/**
+ * Manual server-only read for up to 20 Taipei-today face order events (newest first; Spec §2 / Plan §P4).
+ * Uses the automatic single-field `createdAt DESC` index (no composite index required) and never opens a live listener.
+ */
+export async function listTodayRecentEvents(
+  db: Firestore,
+  taipeiDate: string,
+  maxEvents: number = FACE_RECENT_EVENTS_LIMIT,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<FaceOrderEventRecord[]> {
+  try {
+    assertAuthenticated(options);
+    assertDateId(taipeiDate);
+    if (!Number.isSafeInteger(maxEvents) || maxEvents < 1 || maxEvents > FACE_RECENT_EVENTS_LIMIT) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', `今日刷臉事件查詢上限為 ${FACE_RECENT_EVENTS_LIMIT} 筆`);
+    }
+    const startMs = Date.parse(`${taipeiDate}T00:00:00+08:00`);
+    if (!Number.isFinite(startMs)) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', '營業日格式不正確');
+    }
+    const endMs = startMs + 24 * 60 * 60 * 1000;
+    const snapshot = await getDocsFromServer(
+      query(
+        collection(db, 'faceOrderEvents'),
+        where('createdAt', '>=', Timestamp.fromMillis(startMs)),
+        where('createdAt', '<', Timestamp.fromMillis(endMs)),
+        orderBy('createdAt', 'desc'),
+        limit(maxEvents),
+      ),
+    );
+    assertServerConfirmed(snapshot);
+    for (const docSnap of snapshot.docs) assertServerConfirmed(docSnap);
+    return snapshot.docs.map(docSnap => decodeFaceOrderEvent(docSnap.id, docSnap.data()));
+  } catch (error) {
+    throw classifyReadError(error);
+  }
+}
+
 export function createFaceBridgeRepository(
   db: Firestore,
   options: FaceBridgeRepositoryOptions = {},
@@ -1231,5 +1270,6 @@ export function createFaceBridgeRepository(
     ) => subscribePendingEvents(db, input, onPage, onError, options),
     listPendingEventsPage: (input: SubscribePendingEventsInput) => listPendingEventsPage(db, input, options),
     listSweepEventsPage: (input: ListSweepEventsInput) => listSweepEventsPage(db, input, options),
+    listTodayRecentEvents: (taipeiDate: string, maxEvents?: number) => listTodayRecentEvents(db, taipeiDate, maxEvents, options),
   };
 }

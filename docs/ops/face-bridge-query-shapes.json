@@ -40,6 +40,19 @@
       ]
     },
     {
+      "collection": "faceOrderEvents",
+      "where": [
+        "createdAt >=",
+        "createdAt <"
+      ],
+      "orderBy": [
+        "createdAt desc"
+      ],
+      "operations": [
+        "faceBridge.listTodayRecentEvents"
+      ]
+    },
+    {
       "collection": "transactions",
       "where": [
         "studentId ==",

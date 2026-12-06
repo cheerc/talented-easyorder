@@ -3,6 +3,10 @@ import type { CommandReceipt, CommandResult } from '../domain/cloudCommands';
 import {
   FACE_EVENT_SETTLE_MS,
   FACE_EVENT_TTL_MS,
+  FACE_HEARTBEAT_INTERVAL_MS,
+  FACE_LIVE_PENDING_LIMIT,
+  FACE_SWEEP_INTERVAL_MS,
+  FACE_SWEEP_MAX_INTERVAL_MS,
   computeFaceStudentFingerprint,
   decideFaceOrder,
   estimateServerTime,
@@ -26,6 +30,7 @@ import {
 import {
   FaceBridgeRepositoryError,
   createFaceBridgeRepository,
+  type FaceEventPage,
   type FaceEventPageCursor,
   type SubscribePendingEventsInput,
 } from './faceBridgeRepository';
@@ -1067,5 +1072,605 @@ export function createFaceOrderConsumer(
       stopped = true;
     },
     isStopped,
+  };
+}
+
+export const FACE_CONSUMER_LOCK_NAME = 'easyorder-face-consumer' as const;
+
+const MAX_PENDING_PAGES_PER_DRAIN = 10;
+
+export type FaceOrderConsumerMode = 'starting' | 'active' | 'other-tab' | 'unavailable';
+
+export interface FaceOrderConsumerStatus {
+  mode: FaceOrderConsumerMode;
+  reason: string | null;
+  lastHeartbeatAtIso: string | null;
+  lastHeartbeatAtMs: number | null;
+  quotaHalted: boolean;
+  sweepIntervalMs: number;
+  scopeKey: string;
+}
+
+export interface FaceOrderConsumerLockManager {
+  request<T>(
+    name: string,
+    options: { mode: 'exclusive'; ifAvailable?: boolean; signal?: AbortSignal },
+    callback: (lock: { name: string } | null) => Promise<T>,
+  ): Promise<T>;
+}
+
+export interface FaceOrderConsumerRunnerOptions {
+  scope: FaceOrderConsumerScope;
+  hasBlockingRecovery: () => boolean;
+  isOnline?: () => boolean;
+  monotonicNow?: () => number;
+  lockManager?: FaceOrderConsumerLockManager | null;
+  heartbeatIntervalMs?: number;
+  sweepIntervalMs?: number;
+  maxSweepIntervalMs?: number;
+  consumerOptions?: Omit<
+    FaceOrderConsumerOptions,
+    'scope' | 'holdsWebLock' | 'hasBlockingRecovery' | 'isStopped' | 'isOnline' | 'monotonicNow'
+  >;
+}
+
+export interface FaceOrderConsumerRunner {
+  start(): void;
+  stop(): void;
+  getStatus(): FaceOrderConsumerStatus;
+  subscribe(listener: (status: FaceOrderConsumerStatus) => void): () => void;
+  notifyRecoveryStateChanged(): void;
+}
+
+function isAbortError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'name' in error && (error as { name?: unknown }).name === 'AbortError';
+}
+
+export function makeFaceConsumerScopeKey(scope: FaceOrderConsumerScope): string {
+  return `${scope.uid}:${scope.leaseEpoch}:${scope.datasetId}`;
+}
+
+export function createUnavailableFaceConsumerStatus(
+  scopeKey: string,
+  reason: string | null,
+  sweepIntervalMs = FACE_SWEEP_INTERVAL_MS,
+): FaceOrderConsumerStatus {
+  return {
+    mode: 'unavailable',
+    reason,
+    lastHeartbeatAtIso: null,
+    lastHeartbeatAtMs: null,
+    quotaHalted: false,
+    sweepIntervalMs,
+    scopeKey,
+  };
+}
+
+/**
+ * Counter-tab lifecycle runner for the P3 FaceOrder consumer (Spec §3.5 / Plan §P4).
+ * - Elects at most one active tab via the exclusive `easyorder-face-consumer` Web Lock (fails closed if unavailable).
+ * - Passes explicit `holdsWebLock` and `hasBlockingRecovery` guards into `createFaceOrderConsumer` without weakening P3 defaults.
+ * - Maintains 20s heartbeats, serialized single-event processing, non-starving >20 pending pagination,
+ *   coalesced alternating `pending`/`uncertain` sweeps with incremental backoff, and clean teardown on stop/lease-loss/quota.
+ */
+export function createFaceOrderConsumerRunner(
+  db: Firestore,
+  options: FaceOrderConsumerRunnerOptions,
+): FaceOrderConsumerRunner {
+  const scope: Readonly<FaceOrderConsumerScope> = Object.freeze({ ...options.scope });
+  const scopeKey = makeFaceConsumerScopeKey(scope);
+  const monotonicNow = options.monotonicNow ?? defaultMonotonicNow;
+  const isOnline = options.isOnline ?? defaultIsOnline;
+  const heartbeatIntervalMs = options.heartbeatIntervalMs ?? FACE_HEARTBEAT_INTERVAL_MS;
+  const baseSweepIntervalMs = options.sweepIntervalMs ?? FACE_SWEEP_INTERVAL_MS;
+  const maxSweepIntervalMs = Math.max(baseSweepIntervalMs, options.maxSweepIntervalMs ?? FACE_SWEEP_MAX_INTERVAL_MS);
+
+  const listeners = new Set<(status: FaceOrderConsumerStatus) => void>();
+  let generation = 0;
+  let running = false;
+  let lockHeld = false;
+  let quotaHalted = false;
+  let subscriptionsStarted = false;
+  let heartbeatInFlight = false;
+  let queueDraining = false;
+  let sweepRequested = false;
+  let consecutiveEmptySweeps = 0;
+  let currentSweepIntervalMs = baseSweepIntervalMs;
+  let liveCreatedAfterMs = 0;
+  let pendingLivePage: FaceEventPage | null = null;
+  let activeConsumer: FaceOrderConsumer | null = null;
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  let sweepTimer: ReturnType<typeof setTimeout> | null = null;
+  let unsubscribePending: (() => void) | null = null;
+  let removeNetworkListeners: (() => void) | null = null;
+  let releaseLock: (() => void) | null = null;
+  let abortController: AbortController | null = null;
+
+  let status: FaceOrderConsumerStatus = {
+    mode: 'starting',
+    reason: '正在啟動刷臉訂餐處理…',
+    lastHeartbeatAtIso: null,
+    lastHeartbeatAtMs: null,
+    quotaHalted: false,
+    sweepIntervalMs: baseSweepIntervalMs,
+    scopeKey,
+  };
+
+  function publish(next: FaceOrderConsumerStatus): void {
+    status = next;
+    for (const listener of listeners) {
+      listener(next);
+    }
+  }
+
+  function isActiveGen(gen: number): boolean {
+    return running && gen === generation && lockHeld;
+  }
+
+  function clearLeaderResources(): void {
+    if (heartbeatTimer !== null) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    if (sweepTimer !== null) {
+      clearTimeout(sweepTimer);
+      sweepTimer = null;
+    }
+    if (unsubscribePending) {
+      unsubscribePending();
+      unsubscribePending = null;
+    }
+    if (activeConsumer) {
+      activeConsumer.stop();
+      activeConsumer = null;
+    }
+    subscriptionsStarted = false;
+    pendingLivePage = null;
+    sweepRequested = false;
+    lockHeld = false;
+    if (releaseLock) {
+      const release = releaseLock;
+      releaseLock = null;
+      release();
+    }
+  }
+
+  function detachNetworkListeners(): void {
+    if (removeNetworkListeners) {
+      removeNetworkListeners();
+      removeNetworkListeners = null;
+    }
+  }
+
+  function haltRunner(gen: number, reason: string, isQuota: boolean): void {
+    if (gen !== generation) return;
+    generation += 1;
+    running = false;
+    if (isQuota) quotaHalted = true;
+    abortController?.abort();
+    abortController = null;
+    detachNetworkListeners();
+    clearLeaderResources();
+    publish({
+      mode: 'unavailable',
+      reason,
+      lastHeartbeatAtIso: status.lastHeartbeatAtIso,
+      lastHeartbeatAtMs: status.lastHeartbeatAtMs,
+      quotaHalted,
+      sweepIntervalMs: currentSweepIntervalMs,
+      scopeKey,
+    });
+  }
+
+  function computeActiveReason(consumer: FaceOrderConsumer): string | null {
+    if (!isOnline()) {
+      return '目前離線，已暫停刷臉訂餐處理，恢復連線後會自動繼續。';
+    }
+    if (status.lastHeartbeatAtMs !== null && consumer.getServerTimeEstimate() === null) {
+      return '工作站心跳已逾 45 秒未更新，暫停受理新刷臉訂餐，等待連線恢復。';
+    }
+    if (options.hasBlockingRecovery()) {
+      return '目前有待核對命令，暫停新刷臉訂餐，僅進行收據對帳。';
+    }
+    return null;
+  }
+
+  function scheduleSweep(gen: number): void {
+    if (!isActiveGen(gen) || quotaHalted) return;
+    if (sweepTimer !== null) {
+      clearTimeout(sweepTimer);
+    }
+    sweepTimer = setTimeout(() => {
+      sweepTimer = null;
+      if (!isActiveGen(gen) || quotaHalted) return;
+      sweepRequested = true;
+      void drainWorkQueue(gen);
+    }, currentSweepIntervalMs);
+  }
+
+  function checkOutcomeForFatalError(gen: number, outcome: ProcessFaceEventOutcome): boolean {
+    if (outcome.status !== 'deferred') return false;
+    if (outcome.errorCode === 'QUOTA_EXCEEDED') {
+      haltRunner(gen, '雲端讀寫額度已達上限，已暫停刷臉訂餐處理。', true);
+      return true;
+    }
+    if (outcome.errorCode === 'LEASE_LOST' || outcome.errorCode === 'UNAUTHORIZED') {
+      haltRunner(gen, '登入或使用權已失效，刷臉訂餐處理已停止。', false);
+      return true;
+    }
+    return false;
+  }
+
+  async function drainWorkQueue(gen: number): Promise<void> {
+    if (queueDraining || !isActiveGen(gen) || quotaHalted) return;
+    queueDraining = true;
+    try {
+      while (isActiveGen(gen) && !quotaHalted) {
+        const consumer = activeConsumer;
+        if (!consumer) break;
+
+        if (pendingLivePage !== null) {
+          const page = pendingLivePage;
+          pendingLivePage = null;
+
+          let halted = false;
+          for (const event of page.events) {
+            if (!isActiveGen(gen) || quotaHalted) {
+              halted = true;
+              break;
+            }
+            const outcome = await consumer.processEvent(event);
+            if (!isActiveGen(gen)) {
+              halted = true;
+              break;
+            }
+            if (checkOutcomeForFatalError(gen, outcome) || consumer.isQuotaHalted()) {
+              if (!quotaHalted) haltRunner(gen, '雲端讀寫額度已達上限，已暫停刷臉訂餐處理。', true);
+              halted = true;
+              break;
+            }
+          }
+          if (halted) break;
+
+          // Non-starvation pagination (Spec §3.5): if the first 20-event page was full,
+          // advance cursor through subsequent pages so later pending events are never starved.
+          let cursor = page.nextCursor;
+          let hasMore = page.hasMore;
+          let extraPages = 0;
+          while (hasMore && cursor !== null && extraPages < MAX_PENDING_PAGES_PER_DRAIN && isActiveGen(gen) && !quotaHalted) {
+            extraPages += 1;
+            try {
+              const nextPage = await consumer.drainPendingPage({
+                createdAfterMs: liveCreatedAfterMs,
+                cursor,
+                pageSize: FACE_LIVE_PENDING_LIMIT,
+              });
+              if (!isActiveGen(gen)) break;
+              let pageHalted = false;
+              for (const outcome of nextPage.processed) {
+                if (checkOutcomeForFatalError(gen, outcome)) {
+                  pageHalted = true;
+                  break;
+                }
+              }
+              if (pageHalted || consumer.isQuotaHalted()) {
+                if (!quotaHalted) haltRunner(gen, '雲端讀寫額度已達上限，已暫停刷臉訂餐處理。', true);
+                break;
+              }
+              cursor = nextPage.nextCursor;
+              hasMore = nextPage.hasMore;
+            } catch (error) {
+              if (!isActiveGen(gen)) break;
+              const code = extractErrorCode(error);
+              if (code === 'QUOTA_EXCEEDED') {
+                haltRunner(gen, '雲端讀寫額度已達上限，已暫停刷臉訂餐處理。', true);
+              } else if (code === 'LEASE_LOST' || code === 'UNAUTHORIZED') {
+                haltRunner(gen, '登入或使用權已失效，刷臉訂餐處理已停止。', false);
+              }
+              break;
+            }
+          }
+          continue;
+        }
+
+        if (sweepRequested) {
+          sweepRequested = false;
+          const sweepOutcome = await consumer.runSweepStep();
+          if (!isActiveGen(gen)) break;
+
+          if (sweepOutcome.status === 'quota-halted' || consumer.isQuotaHalted()) {
+            haltRunner(gen, '雲端讀寫額度已達上限，已暫停刷臉訂餐處理。', true);
+            break;
+          }
+          if (sweepOutcome.status === 'error') {
+            if (sweepOutcome.errorCode === 'LEASE_LOST' || sweepOutcome.errorCode === 'UNAUTHORIZED') {
+              haltRunner(gen, '登入或使用權已失效，刷臉訂餐處理已停止。', false);
+              break;
+            }
+            currentSweepIntervalMs = Math.min(maxSweepIntervalMs, currentSweepIntervalMs * 2);
+            scheduleSweep(gen);
+            continue;
+          }
+          if (sweepOutcome.status === 'completed') {
+            for (const outcome of sweepOutcome.processed) {
+              if (checkOutcomeForFatalError(gen, outcome)) break;
+            }
+            if (!isActiveGen(gen)) break;
+            if (sweepOutcome.fetched > 0) {
+              consecutiveEmptySweeps = 0;
+              currentSweepIntervalMs = baseSweepIntervalMs;
+            } else {
+              consecutiveEmptySweeps += 1;
+              if (consecutiveEmptySweeps >= 2) {
+                currentSweepIntervalMs = Math.min(maxSweepIntervalMs, currentSweepIntervalMs * 2);
+              }
+            }
+            publish({
+              ...status,
+              sweepIntervalMs: currentSweepIntervalMs,
+            });
+          }
+          scheduleSweep(gen);
+          continue;
+        }
+
+        break;
+      }
+    } finally {
+      queueDraining = false;
+    }
+  }
+
+  async function runLeaderSession(gen: number): Promise<void> {
+    if (!running || gen !== generation) return;
+
+    const releasePromise = new Promise<void>(resolve => {
+      releaseLock = resolve;
+    });
+    lockHeld = true;
+    consecutiveEmptySweeps = 0;
+    currentSweepIntervalMs = baseSweepIntervalMs;
+
+    const consumer = createFaceOrderConsumer(db, {
+      ...options.consumerOptions,
+      scope,
+      monotonicNow,
+      isOnline,
+      holdsWebLock: () => isActiveGen(gen),
+      hasBlockingRecovery: () => options.hasBlockingRecovery(),
+      isStopped: () => !isActiveGen(gen),
+    });
+    activeConsumer = consumer;
+
+    const repoOpts = options.consumerOptions?.currentUser
+      ? { currentUser: options.consumerOptions.currentUser }
+      : {};
+    const bridgeRepo = createFaceBridgeRepository(db, repoOpts);
+
+    const ensureSubscriptionsStarted = (station: FaceStationRecord) => {
+      if (subscriptionsStarted || !isActiveGen(gen)) return;
+      subscriptionsStarted = true;
+      liveCreatedAfterMs = station.heartbeatAtMs - FACE_EVENT_TTL_MS;
+      unsubscribePending = bridgeRepo.subscribePendingEvents(
+        { createdAfterMs: liveCreatedAfterMs, pageSize: FACE_LIVE_PENDING_LIMIT },
+        page => {
+          if (!isActiveGen(gen) || quotaHalted) return;
+          pendingLivePage = page;
+          if (page.events.length > 0) {
+            consecutiveEmptySweeps = 0;
+            currentSweepIntervalMs = baseSweepIntervalMs;
+          }
+          void drainWorkQueue(gen);
+        },
+        error => {
+          if (!isActiveGen(gen)) return;
+          if (error.code === 'LEASE_LOST' || error.code === 'UNAUTHORIZED') {
+            haltRunner(gen, '登入或使用權已失效，刷臉訂餐處理已停止。', false);
+            return;
+          }
+          if (error.code === 'QUOTA_EXCEEDED') {
+            haltRunner(gen, '雲端讀寫額度已達上限，已暫停刷臉訂餐處理。', true);
+            return;
+          }
+          publish({
+            ...status,
+            reason: error.message,
+          });
+        },
+      );
+      scheduleSweep(gen);
+    };
+
+    const runHeartbeatTick = async () => {
+      if (!isActiveGen(gen) || heartbeatInFlight || quotaHalted) return;
+      if (!isOnline()) {
+        publish({
+          ...status,
+          mode: subscriptionsStarted ? 'active' : 'unavailable',
+          reason: computeActiveReason(consumer),
+        });
+        return;
+      }
+      heartbeatInFlight = true;
+      try {
+        const station = await consumer.sendHeartbeat();
+        if (!isActiveGen(gen)) return;
+        const nextBase: FaceOrderConsumerStatus = {
+          mode: 'active',
+          reason: null,
+          lastHeartbeatAtIso: station.heartbeatAtIso,
+          lastHeartbeatAtMs: station.heartbeatAtMs,
+          quotaHalted: false,
+          sweepIntervalMs: currentSweepIntervalMs,
+          scopeKey,
+        };
+        status = nextBase;
+        publish({
+          ...nextBase,
+          reason: computeActiveReason(consumer),
+        });
+        ensureSubscriptionsStarted(station);
+      } catch (error) {
+        if (!isActiveGen(gen)) return;
+        const code = extractErrorCode(error);
+        if (code === 'LEASE_LOST' || code === 'UNAUTHORIZED') {
+          haltRunner(gen, '登入或使用權已失效，刷臉訂餐處理已停止。', false);
+          return;
+        }
+        if (code === 'QUOTA_EXCEEDED') {
+          haltRunner(gen, '雲端讀寫額度已達上限，已暫停刷臉訂餐處理。', true);
+          return;
+        }
+        const stale = status.lastHeartbeatAtMs !== null && consumer.getServerTimeEstimate() === null;
+        publish({
+          ...status,
+          mode: subscriptionsStarted ? 'active' : 'unavailable',
+          reason: stale
+            ? '工作站心跳已逾 45 秒未更新，暫停受理新刷臉訂餐，等待連線恢復。'
+            : '目前無法連線寫入工作站心跳，將於下次心跳週期重試。',
+        });
+      } finally {
+        heartbeatInFlight = false;
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      const handleOffline = () => {
+        if (!isActiveGen(gen)) return;
+        publish({
+          ...status,
+          reason: computeActiveReason(consumer),
+        });
+      };
+      const handleOnline = () => {
+        if (!isActiveGen(gen) || quotaHalted) return;
+        void runHeartbeatTick();
+      };
+      window.addEventListener('offline', handleOffline);
+      window.addEventListener('online', handleOnline);
+      removeNetworkListeners = () => {
+        window.removeEventListener('offline', handleOffline);
+        window.removeEventListener('online', handleOnline);
+      };
+    }
+
+    heartbeatTimer = setInterval(() => {
+      void runHeartbeatTick();
+    }, heartbeatIntervalMs);
+
+    try {
+      await runHeartbeatTick();
+      if (isActiveGen(gen)) {
+        await releasePromise;
+      }
+    } finally {
+      detachNetworkListeners();
+      clearLeaderResources();
+    }
+  }
+
+  function start(): void {
+    if (running) return;
+    const gen = ++generation;
+    running = true;
+    quotaHalted = false;
+
+    const lockManager = options.lockManager !== undefined
+      ? options.lockManager
+      : (typeof navigator === 'undefined' ? undefined : (navigator.locks as FaceOrderConsumerLockManager | undefined));
+
+    if (!lockManager || typeof lockManager.request !== 'function') {
+      running = false;
+      publish(createUnavailableFaceConsumerStatus(
+        scopeKey,
+        '此瀏覽器不支援多開分頁協調，刷臉訂餐自動處理未啟動。',
+        baseSweepIntervalMs,
+      ));
+      return;
+    }
+
+    abortController = new AbortController();
+    const signal = abortController.signal;
+
+    publish({
+      mode: 'starting',
+      reason: '正在確認分頁處理權…',
+      lastHeartbeatAtIso: null,
+      lastHeartbeatAtMs: null,
+      quotaHalted: false,
+      sweepIntervalMs: baseSweepIntervalMs,
+      scopeKey,
+    });
+
+    void Promise.resolve()
+      .then(() => lockManager.request(
+        FACE_CONSUMER_LOCK_NAME,
+        { mode: 'exclusive', ifAvailable: true },
+        async lock => {
+          if (!lock) return 'busy' as const;
+          if (!running || gen !== generation) return 'stopped' as const;
+          await runLeaderSession(gen);
+          return 'led' as const;
+        },
+      ))
+      .then(outcome => {
+        if (outcome !== 'busy' || !running || gen !== generation) return;
+        publish({
+          mode: 'other-tab',
+          reason: '目前由另一個已開啟的櫃台分頁處理刷臉訂餐。',
+          lastHeartbeatAtIso: null,
+          lastHeartbeatAtMs: null,
+          quotaHalted: false,
+          sweepIntervalMs: baseSweepIntervalMs,
+          scopeKey,
+        });
+        return lockManager.request(
+          FACE_CONSUMER_LOCK_NAME,
+          { mode: 'exclusive', signal },
+          async lock => {
+            if (!lock || !running || gen !== generation) return;
+            await runLeaderSession(gen);
+          },
+        );
+      })
+      .catch(error => {
+        if (!running || gen !== generation || isAbortError(error)) return;
+        haltRunner(gen, '無法取得分頁協調鎖，刷臉訂餐自動處理已停止。', false);
+      });
+  }
+
+  function stop(): void {
+    generation += 1;
+    running = false;
+    abortController?.abort();
+    abortController = null;
+    detachNetworkListeners();
+    clearLeaderResources();
+  }
+
+  function notifyRecoveryStateChanged(): void {
+    const gen = generation;
+    if (!isActiveGen(gen) || !activeConsumer) return;
+    publish({
+      ...status,
+      reason: computeActiveReason(activeConsumer),
+    });
+    if (!options.hasBlockingRecovery() && subscriptionsStarted && !quotaHalted) {
+      sweepRequested = true;
+      void drainWorkQueue(gen);
+    }
+  }
+
+  return {
+    start,
+    stop,
+    getStatus: () => status,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    notifyRecoveryStateChanged,
   };
 }
