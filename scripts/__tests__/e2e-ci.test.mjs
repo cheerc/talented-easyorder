@@ -163,3 +163,18 @@ test('test steps are never retried; retries are limited to the apt install comma
   assert.doesNotMatch(suite, /for attempt|retry|timeout \d+ bash/i);
   assert.doesNotMatch(shards, /--retries|nick-fields\/retry/);
 });
+
+test('FaceOrder E2E spec is matched by the existing main Playwright shard and guarded by a --list discovery step', () => {
+  const mainConfig = readFileSync(new URL('../../frontend/playwright.config.ts', import.meta.url), 'utf8');
+  assert.match(mainConfig, /'\*\*\/cloud-face-bridge\.spec\.ts'/, 'playwright.config.ts testMatch must explicitly include **/cloud-face-bridge.spec.ts');
+  const specSource = readFileSync(new URL('../../frontend/e2e/cloud-face-bridge.spec.ts', import.meta.url), 'utf8');
+  assert.match(specSource, /\btest\(/, 'e2e/cloud-face-bridge.spec.ts must define at least one Playwright test');
+
+  const discoveryStep = stepNamed(/FaceOrder E2E/i);
+  assert.ok(discoveryStep, 'e2e-shards must include a named discovery guard step for cloud-face-bridge.spec.ts');
+  assert.match(discoveryStep, /if:\s*matrix\.config == 'playwright\.config\.ts'/);
+  assert.match(discoveryStep, /npx playwright test --config playwright\.config\.ts e2e\/cloud-face-bridge\.spec\.ts --list/);
+  assert.match(discoveryStep, /cloud-face-bridge\\\.spec\\\.ts/);
+  assert.match(discoveryStep, /process\.exit\(1\)/);
+  assert.doesNotMatch(discoveryStep, /continue-on-error:/);
+});
