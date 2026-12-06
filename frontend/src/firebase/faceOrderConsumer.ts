@@ -1133,7 +1133,7 @@ export function makeFaceConsumerScopeKey(scope: FaceOrderConsumerScope): string 
 export function createUnavailableFaceConsumerStatus(
   scopeKey: string,
   reason: string | null,
-  sweepIntervalMs = FACE_SWEEP_INTERVAL_MS,
+  sweepIntervalMs: number = FACE_SWEEP_INTERVAL_MS,
 ): FaceOrderConsumerStatus {
   return {
     mode: 'unavailable',
