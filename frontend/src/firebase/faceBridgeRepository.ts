@@ -1,22 +1,37 @@
 import { getAuth, type User } from 'firebase/auth';
 import {
+  Timestamp,
   collection,
   doc,
+  documentId,
   getDocFromServer,
   getDocsFromServer,
   limit,
+  onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
+  startAfter,
   where,
   type Firestore,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import {
   FACE_ACTIVE_BINDING_STATES,
+  FACE_LIVE_PENDING_LIMIT,
+  FACE_SCHEMA_VERSION,
+  FACE_SHA256_HEX_REGEX,
   FACE_STAFF_BINDING_BUSINESS_LIMIT,
   FACE_STAFF_BINDING_PROBE_LIMIT,
+  FACE_STUDENT_DAY_ORDERS_LIMIT,
+  FACE_STUDENT_DAY_ORDERS_PROBE_LIMIT,
+  FACE_SWEEP_PAGE_LIMIT,
   FaceBridgeDecodeError,
   decodeFaceBinding,
+  decodeFaceDevice,
+  decodeFaceOrderEvent,
+  decodeFaceStation,
   isValidFaceId,
   isValidStudentUuid,
   type FaceBindingRecord,
@@ -26,10 +41,18 @@ import {
   type FaceResultCode,
   type FaceStationRecord,
 } from '../domain/faceBridge';
-import type { CloudDayRecord } from './cloudDayVendorRepository';
-import type { CloudOrderTransactionRecord } from './cloudOrderRepository';
-import type { CloudStudentRecord } from './cloudStudentRepository';
-import { faceBindingPath, studentPath } from './firestorePaths';
+import { decodeCloudDayRecord, type CloudDayRecord } from './cloudDayVendorRepository';
+import { decodeCloudOrderTransaction, type CloudOrderTransactionRecord } from './cloudOrderRepository';
+import { decodeCloudStudentRecord, type CloudStudentRecord } from './cloudStudentRepository';
+import {
+  dataHeadPath,
+  dayPath,
+  faceBindingPath,
+  faceDevicePath,
+  faceOrderEventPath,
+  faceStationPath,
+  studentPath,
+} from './firestorePaths';
 
 export type FaceBridgeCurrentUser = Pick<User, 'uid' | 'email' | 'emailVerified' | 'providerData'>;
 
@@ -205,6 +228,10 @@ function classifyReadError(error: unknown): FaceBridgeRepositoryError {
     return new FaceBridgeRepositoryError('UNSUPPORTED_SCHEMA', `${error.message}，請聯絡維護者`);
   }
   const code = errorCodeOf(error);
+  if (code === 'UNSUPPORTED_SCHEMA') {
+    const message = error instanceof Error && error.message ? error.message : '資料格式異常，請聯絡維護者';
+    return new FaceBridgeRepositoryError('UNSUPPORTED_SCHEMA', message);
+  }
   if (code.includes('permission-denied')) {
     return new FaceBridgeRepositoryError('LEASE_LOST', '目前無法讀取刷臉綁定資料：可能有其他人已登入，或登入已失效。請重新登入後再試。');
   }
@@ -218,6 +245,33 @@ function classifyReadError(error: unknown): FaceBridgeRepositoryError {
     return new FaceBridgeRepositoryError('OFFLINE', '無法連線確認刷臉綁定資料，請檢查網路後重試');
   }
   return new FaceBridgeRepositoryError('UNKNOWN_RESULT', '無法從伺服器確認刷臉綁定資料');
+}
+
+function classifyBridgeWriteError(error: unknown): FaceBridgeRepositoryError {
+  if (error instanceof FaceBridgeRepositoryError) return error;
+  if (error instanceof FaceBridgeDecodeError) {
+    return new FaceBridgeRepositoryError('UNSUPPORTED_SCHEMA', `${error.message}，請聯絡維護者`);
+  }
+  const code = errorCodeOf(error);
+  if (code.includes('not-found')) {
+    return new FaceBridgeRepositoryError('NOT_FOUND', '找不到對應的刷臉事件或工作站資料');
+  }
+  if (code.includes('permission-denied')) {
+    return new FaceBridgeRepositoryError('LEASE_LOST', '目前無法寫入刷臉橋接資料：登入狀態已失效或條件不符');
+  }
+  if (code.includes('aborted')) {
+    return new FaceBridgeRepositoryError('REVISION_CONFLICT', '刷臉橋接寫入發生並行衝突，請重新確認伺服器狀態');
+  }
+  if (code.includes('unauthenticated')) {
+    return new FaceBridgeRepositoryError('UNAUTHORIZED', '請重新登入 Google 操作員帳號');
+  }
+  if (code.includes('resource-exhausted')) {
+    return new FaceBridgeRepositoryError('QUOTA_EXCEEDED', '目前寫入次數已達服務限制，請稍後再試');
+  }
+  if (code.includes('unavailable') || code.includes('deadline-exceeded') || code.includes('cancelled')) {
+    return new FaceBridgeRepositoryError('OFFLINE', '無法連線寫入刷臉橋接資料，請檢查網路後重試');
+  }
+  return new FaceBridgeRepositoryError('UNKNOWN_RESULT', '無法從伺服器確認刷臉橋接寫入結果');
 }
 
 function assertRevisionAndEpoch(enrollmentId: string, expectedBindingRevision: number, leaseEpoch: number): void {
@@ -567,24 +621,106 @@ export async function removeBinding(
   }
 }
 
+const DATE_ID_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function assertLeaseEpoch(leaseEpoch: number): void {
+  if (!Number.isSafeInteger(leaseEpoch) || leaseEpoch < 0) {
+    throw new FaceBridgeRepositoryError('INVALID_INPUT', '操作階段資訊不正確');
+  }
+}
+
+function assertDateId(dayId: string): void {
+  if (typeof dayId !== 'string' || !DATE_ID_REGEX.test(dayId)) {
+    throw new FaceBridgeRepositoryError('INVALID_INPUT', '營業日格式不正確');
+  }
+}
+
+function extractEventCursor(docSnap: QueryDocumentSnapshot): FaceEventPageCursor {
+  const rawCreatedAt = docSnap.data().createdAt;
+  if (!(rawCreatedAt instanceof Timestamp)) {
+    throw new FaceBridgeDecodeError('createdAt 必須是伺服器時間戳記');
+  }
+  return {
+    seconds: rawCreatedAt.seconds,
+    nanoseconds: rawCreatedAt.nanoseconds,
+    eventId: docSnap.id,
+  };
+}
+
+function validateCursor(cursor: FaceEventPageCursor | null | undefined): FaceEventPageCursor | null {
+  if (cursor === undefined || cursor === null) return null;
+  if (!Number.isSafeInteger(cursor.seconds)
+    || !Number.isSafeInteger(cursor.nanoseconds)
+    || cursor.nanoseconds < 0
+    || cursor.nanoseconds >= 1_000_000_000
+    || !isValidFaceId(cursor.eventId)) {
+    throw new FaceBridgeRepositoryError('INVALID_INPUT', '事件分頁游標格式不正確');
+  }
+  return cursor;
+}
+
+function decodeDataHeadSnapshot(value: unknown): FaceDataHeadSnapshot {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new FaceBridgeDecodeError('雲端資料狀態格式異常');
+  }
+  const record = value as Record<string, unknown>;
+  const keys = ['schemaVersion', 'datasetId', 'seq', 'lastCommandId', 'maintenance', 'goLiveDate', 'updatedAt'];
+  const actualKeys = Object.keys(record);
+  if (actualKeys.length !== keys.length
+    || !keys.every(k => Object.prototype.hasOwnProperty.call(record, k))
+    || record.schemaVersion !== 1
+    || typeof record.datasetId !== 'string'
+    || record.datasetId.length === 0
+    || typeof record.seq !== 'number'
+    || !Number.isSafeInteger(record.seq)
+    || record.seq < 0
+    || (record.lastCommandId !== null && typeof record.lastCommandId !== 'string')
+    || typeof record.maintenance !== 'boolean'
+    || typeof record.goLiveDate !== 'string'
+    || !DATE_ID_REGEX.test(record.goLiveDate)
+    || !(record.updatedAt instanceof Timestamp)) {
+    throw new FaceBridgeDecodeError('雲端資料狀態格式異常');
+  }
+  return {
+    datasetId: record.datasetId,
+    goLiveDate: record.goLiveDate,
+    maintenance: record.maintenance,
+    seq: record.seq,
+  };
+}
+
 export async function readDevice(
   db: Firestore,
   deviceUid: string,
   options: FaceBridgeRepositoryOptions = {},
 ): Promise<FaceDeviceRecord | null> {
-  void db;
-  void deviceUid;
-  void options;
-  throw new Error('Not implemented: P3 readDevice');
+  try {
+    assertAuthenticated(options);
+    if (typeof deviceUid !== 'string' || deviceUid.length === 0 || deviceUid.includes('/')) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', '刷臉裝置識別格式不正確');
+    }
+    const snapshot = await getDocFromServer(doc(db, faceDevicePath(deviceUid)));
+    assertServerConfirmed(snapshot);
+    if (!snapshot.exists()) return null;
+    return decodeFaceDevice(snapshot.id, snapshot.data());
+  } catch (error) {
+    throw classifyReadError(error);
+  }
 }
 
 export async function readStation(
   db: Firestore,
   options: FaceBridgeRepositoryOptions = {},
 ): Promise<FaceStationRecord | null> {
-  void db;
-  void options;
-  throw new Error('Not implemented: P3 readStation');
+  try {
+    assertAuthenticated(options);
+    const snapshot = await getDocFromServer(doc(db, faceStationPath()));
+    assertServerConfirmed(snapshot);
+    if (!snapshot.exists()) return null;
+    return decodeFaceStation(snapshot.data());
+  } catch (error) {
+    throw classifyReadError(error);
+  }
 }
 
 export async function readOrderEvent(
@@ -592,56 +728,280 @@ export async function readOrderEvent(
   eventId: string,
   options: FaceBridgeRepositoryOptions = {},
 ): Promise<FaceOrderEventRecord | null> {
-  void db;
-  void eventId;
-  void options;
-  throw new Error('Not implemented: P3 readOrderEvent');
+  try {
+    assertAuthenticated(options);
+    if (!isValidFaceId(eventId)) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', '刷臉事件識別格式不正確');
+    }
+    const snapshot = await getDocFromServer(doc(db, faceOrderEventPath(eventId)));
+    assertServerConfirmed(snapshot);
+    if (!snapshot.exists()) return null;
+    return decodeFaceOrderEvent(snapshot.id, snapshot.data());
+  } catch (error) {
+    throw classifyReadError(error);
+  }
 }
 
+/**
+ * Online-only server-confirmed heartbeat write (Spec §3.3 / §3.5 / §3.10).
+ * Uses a single-attempt transaction (never queues offline in the SDK mutation queue),
+ * then reads back `faceStation/current` from server to capture the server-assigned `heartbeatAt`.
+ */
 export async function writeHeartbeat(
   db: Firestore,
   leaseEpoch: number,
   options: FaceBridgeRepositoryOptions = {},
 ): Promise<FaceStationRecord> {
-  void db;
-  void leaseEpoch;
-  void options;
-  throw new Error('Not implemented: P3 writeHeartbeat');
+  try {
+    assertAuthenticated(options);
+    assertLeaseEpoch(leaseEpoch);
+    const stationRef = doc(db, faceStationPath());
+    // Preflight server read enforces online-only SyncEngine check (disableNetwork fails closed as OFFLINE
+    // before any transaction RPC is sent), matching P2's online-only write policy.
+    const preflight = await getDocFromServer(stationRef);
+    assertServerConfirmed(preflight);
+    await runTransaction(db, async tx => {
+      tx.set(stationRef, {
+        schemaVersion: FACE_SCHEMA_VERSION,
+        heartbeatAt: serverTimestamp(),
+        leaseEpoch,
+      });
+    }, { maxAttempts: 1 });
+    const snapshot = await getDocFromServer(stationRef);
+    assertServerConfirmed(snapshot);
+    if (!snapshot.exists()) {
+      throw new FaceBridgeRepositoryError('UNKNOWN_RESULT', '無法從伺服器讀回刷臉工作站心跳');
+    }
+    const station = decodeFaceStation(snapshot.data());
+    if (station.leaseEpoch !== leaseEpoch) {
+      throw new FaceBridgeRepositoryError('LEASE_LOST', '寫入心跳期間操作階段已變更，請重新確認登入狀態');
+    }
+    return station;
+  } catch (error) {
+    throw classifyBridgeWriteError(error);
+  }
 }
 
+/**
+ * Online-only single-attempt durable claim transaction (Spec §3.5 step 4).
+ * Preflights `getDocFromServer` so offline / `disableNetwork` fails closed immediately as OFFLINE,
+ * then reads `faceOrderEvents/{eventId}` inside the transaction and writes `claim` only when
+ * `state === 'pending' && claim === null`. Only a server-confirmed `{ status: 'claimed' }`
+ * outcome grants one-shot dispatch authority; any thrown error or non-claimed return does not.
+ */
 export async function claimOrderEvent(
   db: Firestore,
   input: ClaimOrderEventInput,
   options: FaceBridgeRepositoryOptions = {},
 ): Promise<ClaimOrderEventResult> {
-  void db;
-  void input;
-  void options;
-  throw new Error('Not implemented: P3 claimOrderEvent');
+  try {
+    assertAuthenticated(options);
+    if (!isValidFaceId(input.eventId)
+      || !isValidStudentUuid(input.commandId)
+      || !isValidStudentUuid(input.transactionId)
+      || typeof input.studentFingerprint !== 'string'
+      || !FACE_SHA256_HEX_REGEX.test(input.studentFingerprint)
+      || !Number.isSafeInteger(input.bindingRevision)
+      || input.bindingRevision < 1
+      || typeof input.datasetId !== 'string'
+      || input.datasetId.length === 0) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', '刷臉事件 claim 欄位格式不正確');
+    }
+    assertLeaseEpoch(input.leaseEpoch);
+    const eventRef = doc(db, faceOrderEventPath(input.eventId));
+    const preflight = await getDocFromServer(eventRef);
+    assertServerConfirmed(preflight);
+    if (!preflight.exists()) {
+      return { status: 'not-found' };
+    }
+    const preflightEvent = decodeFaceOrderEvent(preflight.id, preflight.data());
+    if (preflightEvent.state !== 'pending') {
+      return { status: 'already-final', event: preflightEvent };
+    }
+    if (preflightEvent.claim !== null) {
+      return { status: 'already-claimed', event: preflightEvent };
+    }
+    if (preflightEvent.bindingRevision !== input.bindingRevision) {
+      throw new FaceBridgeRepositoryError('REVISION_CONFLICT', '刷臉事件綁定版本與請求不符');
+    }
+    return await runTransaction(db, async tx => {
+      const snapshot = await tx.get(eventRef);
+      if (!snapshot.exists()) {
+        return { status: 'not-found' as const };
+      }
+      const current = decodeFaceOrderEvent(snapshot.id, snapshot.data());
+      if (current.state !== 'pending') {
+        return { status: 'already-final' as const, event: current };
+      }
+      if (current.claim !== null) {
+        return { status: 'already-claimed' as const, event: current };
+      }
+      if (current.bindingRevision !== input.bindingRevision) {
+        throw new FaceBridgeRepositoryError('REVISION_CONFLICT', '刷臉事件綁定版本與請求不符');
+      }
+      tx.update(eventRef, {
+        claim: {
+          commandId: input.commandId,
+          transactionId: input.transactionId,
+          studentFingerprint: input.studentFingerprint,
+          bindingRevision: input.bindingRevision,
+          datasetId: input.datasetId,
+          leaseEpoch: input.leaseEpoch,
+          claimedAt: serverTimestamp(),
+        },
+      });
+      return { status: 'claimed' as const };
+    }, { maxAttempts: 1 });
+  } catch (error) {
+    throw classifyBridgeWriteError(error);
+  }
 }
 
+/**
+ * Online-only single-attempt event result writer (Spec §3.4 / §3.5).
+ * Preflights `getDocFromServer` so offline / `disableNetwork` fails closed immediately as OFFLINE,
+ * then enforces state transition invariants inside the transaction under real Firestore Rules:
+ * - `rejected` only from unclaimed `pending` (returns `conflict-claimed` if already claimed);
+ * - `uncertain` only from claimed `pending`;
+ * - `accepted` only from claimed `pending`/`uncertain` with matching IDs (Rules verifies receipt).
+ */
 export async function writeEventResult(
   db: Firestore,
   input: WriteEventResultInput,
   options: FaceBridgeRepositoryOptions = {},
 ): Promise<WriteEventResultOutcome> {
-  void db;
-  void input;
-  void options;
-  throw new Error('Not implemented: P3 writeEventResult');
+  try {
+    assertAuthenticated(options);
+    if (!isValidFaceId(input.eventId)) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', '刷臉事件識別格式不正確');
+    }
+    assertLeaseEpoch(input.leaseEpoch);
+    if (input.state === 'accepted') {
+      if (!isValidStudentUuid(input.commandId) || !isValidStudentUuid(input.transactionId)) {
+        throw new FaceBridgeRepositoryError('INVALID_INPUT', '已接受事件結果缺少合法命令或交易編號');
+      }
+    }
+    const eventRef = doc(db, faceOrderEventPath(input.eventId));
+    const preflight = await getDocFromServer(eventRef);
+    assertServerConfirmed(preflight);
+    if (!preflight.exists()) {
+      return { status: 'not-found' };
+    }
+    const preflightEvent = decodeFaceOrderEvent(preflight.id, preflight.data());
+    if (input.state === 'rejected') {
+      if (preflightEvent.claim !== null) return { status: 'conflict-claimed', event: preflightEvent };
+      if (preflightEvent.state !== 'pending') return { status: 'already-final', event: preflightEvent };
+    } else if (input.state === 'uncertain') {
+      if (preflightEvent.claim === null) {
+        throw new FaceBridgeRepositoryError('INVALID_INPUT', '未 claim 的事件不可標記為不確定');
+      }
+      if (preflightEvent.state === 'uncertain') return { status: 'already-uncertain', event: preflightEvent };
+      if (preflightEvent.state !== 'pending') return { status: 'already-final', event: preflightEvent };
+    } else {
+      if (preflightEvent.claim === null) {
+        throw new FaceBridgeRepositoryError('INVALID_INPUT', '未 claim 的事件不可標記為已接受');
+      }
+      if (preflightEvent.state === 'accepted' || preflightEvent.state === 'rejected') {
+        return { status: 'already-final', event: preflightEvent };
+      }
+      if (preflightEvent.claim.commandId !== input.commandId || preflightEvent.claim.transactionId !== input.transactionId) {
+        throw new FaceBridgeRepositoryError('INVALID_INPUT', '結果命令或交易編號與 claim 不相符');
+      }
+    }
+    return await runTransaction(db, async tx => {
+      const snapshot = await tx.get(eventRef);
+      if (!snapshot.exists()) {
+        return { status: 'not-found' as const };
+      }
+      const current = decodeFaceOrderEvent(snapshot.id, snapshot.data());
+      if (input.state === 'rejected') {
+        if (current.claim !== null) {
+          return { status: 'conflict-claimed' as const, event: current };
+        }
+        if (current.state !== 'pending') {
+          return { status: 'already-final' as const, event: current };
+        }
+      } else if (input.state === 'uncertain') {
+        if (current.claim === null) {
+          throw new FaceBridgeRepositoryError('INVALID_INPUT', '未 claim 的事件不可標記為不確定');
+        }
+        if (current.state === 'uncertain') {
+          return { status: 'already-uncertain' as const, event: current };
+        }
+        if (current.state !== 'pending') {
+          return { status: 'already-final' as const, event: current };
+        }
+      } else {
+        if (current.claim === null) {
+          throw new FaceBridgeRepositoryError('INVALID_INPUT', '未 claim 的事件不可標記為已接受');
+        }
+        if (current.state === 'accepted' || current.state === 'rejected') {
+          return { status: 'already-final' as const, event: current };
+        }
+        if (current.claim.commandId !== input.commandId || current.claim.transactionId !== input.transactionId) {
+          throw new FaceBridgeRepositoryError('INVALID_INPUT', '結果命令或交易編號與 claim 不相符');
+        }
+      }
+
+      tx.update(eventRef, {
+        state: input.state,
+        result: {
+          code: input.code,
+          commandId: input.commandId,
+          transactionId: input.transactionId,
+          leaseEpoch: input.leaseEpoch,
+          handledAt: serverTimestamp(),
+        },
+      });
+      return { status: 'written' as const };
+    }, { maxAttempts: 1 });
+  } catch (error) {
+    throw classifyBridgeWriteError(error);
+  }
 }
 
+/**
+ * Reads a student's transactions for a single business day using the existing composite index
+ * `(studentId ASC, businessDate ASC, createdAt ASC, __name__ ASC)` with `limit(51)` (Spec §3.5 step 3).
+ * Must be called AFTER reading the student's current revision.
+ */
 export async function readStudentDayOrders(
   db: Firestore,
   studentId: string,
   businessDate: string,
   options: FaceBridgeRepositoryOptions = {},
 ): Promise<FaceStudentDayOrdersResult> {
-  void db;
-  void studentId;
-  void businessDate;
-  void options;
-  throw new Error('Not implemented: P3 readStudentDayOrders');
+  try {
+    assertAuthenticated(options);
+    if (!isValidStudentUuid(studentId)) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', '學生帳戶識別格式不正確');
+    }
+    assertDateId(businessDate);
+    const snapshot = await getDocsFromServer(
+      query(
+        collection(db, 'transactions'),
+        where('studentId', '==', studentId),
+        where('businessDate', '==', businessDate),
+        orderBy('createdAt', 'asc'),
+        orderBy(documentId(), 'asc'),
+        limit(FACE_STUDENT_DAY_ORDERS_PROBE_LIMIT),
+      ),
+    );
+    assertServerConfirmed(snapshot);
+    for (const docSnap of snapshot.docs) assertServerConfirmed(docSnap);
+    if (snapshot.size > FACE_STUDENT_DAY_ORDERS_LIMIT) {
+      return { transactions: [], overflow: true };
+    }
+    const transactions: CloudOrderTransactionRecord[] = [];
+    for (const docSnap of snapshot.docs) {
+      transactions.push(
+        decodeCloudOrderTransaction(docSnap.id, docSnap.data(), businessDate, Number.MAX_SAFE_INTEGER),
+      );
+    }
+    return { transactions, overflow: false };
+  } catch (error) {
+    throw classifyReadError(error);
+  }
 }
 
 export async function readDayForFaceOrder(
@@ -649,10 +1009,16 @@ export async function readDayForFaceOrder(
   dayId: string,
   options: FaceBridgeRepositoryOptions = {},
 ): Promise<CloudDayRecord | null> {
-  void db;
-  void dayId;
-  void options;
-  throw new Error('Not implemented: P3 readDayForFaceOrder');
+  try {
+    assertAuthenticated(options);
+    assertDateId(dayId);
+    const snapshot = await getDocFromServer(doc(db, dayPath(dayId)));
+    assertServerConfirmed(snapshot);
+    if (!snapshot.exists()) return null;
+    return decodeCloudDayRecord(dayId, snapshot.data());
+  } catch (error) {
+    throw classifyReadError(error);
+  }
 }
 
 export async function readStudentForFaceOrder(
@@ -660,21 +1026,41 @@ export async function readStudentForFaceOrder(
   studentId: string,
   options: FaceBridgeRepositoryOptions = {},
 ): Promise<CloudStudentRecord | null> {
-  void db;
-  void studentId;
-  void options;
-  throw new Error('Not implemented: P3 readStudentForFaceOrder');
+  try {
+    assertAuthenticated(options);
+    if (!isValidStudentUuid(studentId)) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', '學生帳戶識別格式不正確');
+    }
+    const snapshot = await getDocFromServer(doc(db, studentPath(studentId)));
+    assertServerConfirmed(snapshot);
+    if (!snapshot.exists()) return null;
+    return decodeCloudStudentRecord(studentId, snapshot.data());
+  } catch (error) {
+    throw classifyReadError(error);
+  }
 }
 
 export async function readDataHeadForFaceOrder(
   db: Firestore,
   options: FaceBridgeRepositoryOptions = {},
 ): Promise<FaceDataHeadSnapshot> {
-  void db;
-  void options;
-  throw new Error('Not implemented: P3 readDataHeadForFaceOrder');
+  try {
+    assertAuthenticated(options);
+    const snapshot = await getDocFromServer(doc(db, dataHeadPath()));
+    assertServerConfirmed(snapshot);
+    if (!snapshot.exists()) {
+      throw new FaceBridgeRepositoryError('UNSUPPORTED_SCHEMA', '雲端資料狀態尚未初始化，請聯絡維護者');
+    }
+    return decodeDataHeadSnapshot(snapshot.data());
+  } catch (error) {
+    throw classifyReadError(error);
+  }
 }
 
+/**
+ * Live server-confirmed subscription for recent pending events (Spec §3.5).
+ * Skips cache-only and pending-write snapshots so only server-confirmed events are emitted.
+ */
 export function subscribePendingEvents(
   db: Firestore,
   input: SubscribePendingEventsInput,
@@ -682,34 +1068,140 @@ export function subscribePendingEvents(
   onError: (error: FaceBridgeRepositoryError) => void,
   options: FaceBridgeRepositoryOptions = {},
 ): () => void {
-  void db;
-  void input;
-  void onPage;
-  void onError;
-  void options;
-  throw new Error('Not implemented: P3 subscribePendingEvents');
+  try {
+    assertAuthenticated(options);
+    if (!Number.isFinite(input.createdAfterMs)) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', '事件查詢起始時間不正確');
+    }
+    const pageSize = input.pageSize ?? FACE_LIVE_PENDING_LIMIT;
+    if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > FACE_LIVE_PENDING_LIMIT) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', `即時待處理事件分頁上限為 ${FACE_LIVE_PENDING_LIMIT}`);
+    }
+    const cursor = validateCursor(input.cursor);
+    const q = query(
+      collection(db, 'faceOrderEvents'),
+      where('state', '==', 'pending'),
+      where('createdAt', '>=', Timestamp.fromMillis(input.createdAfterMs)),
+      orderBy('createdAt', 'asc'),
+      orderBy(documentId(), 'asc'),
+      ...(cursor ? [startAfter(new Timestamp(cursor.seconds, cursor.nanoseconds), cursor.eventId)] : []),
+      limit(pageSize),
+    );
+    return onSnapshot(
+      q,
+      { includeMetadataChanges: true },
+      snapshot => {
+        if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+        for (const docSnap of snapshot.docs) {
+          if (docSnap.metadata.fromCache || docSnap.metadata.hasPendingWrites) return;
+        }
+        try {
+          const events = snapshot.docs.map(docSnap => decodeFaceOrderEvent(docSnap.id, docSnap.data()));
+          const lastDoc = snapshot.docs.at(-1);
+          const nextCursor = lastDoc ? extractEventCursor(lastDoc) : null;
+          onPage({
+            events,
+            nextCursor,
+            hasMore: snapshot.size === pageSize,
+          });
+        } catch (decodeError) {
+          onError(classifyReadError(decodeError));
+        }
+      },
+      error => {
+        onError(classifyReadError(error));
+      },
+    );
+  } catch (error) {
+    onError(classifyReadError(error));
+    return () => {};
+  }
 }
 
+/**
+ * Server-only bounded page read for recent pending events (Spec §3.5 cursor progression).
+ */
 export async function listPendingEventsPage(
   db: Firestore,
   input: SubscribePendingEventsInput,
   options: FaceBridgeRepositoryOptions = {},
 ): Promise<FaceEventPage> {
-  void db;
-  void input;
-  void options;
-  throw new Error('Not implemented: P3 listPendingEventsPage');
+  try {
+    assertAuthenticated(options);
+    if (!Number.isFinite(input.createdAfterMs)) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', '事件查詢起始時間不正確');
+    }
+    const pageSize = input.pageSize ?? FACE_LIVE_PENDING_LIMIT;
+    if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > FACE_LIVE_PENDING_LIMIT) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', `待處理事件分頁上限為 ${FACE_LIVE_PENDING_LIMIT}`);
+    }
+    const cursor = validateCursor(input.cursor);
+    const snapshot = await getDocsFromServer(
+      query(
+        collection(db, 'faceOrderEvents'),
+        where('state', '==', 'pending'),
+        where('createdAt', '>=', Timestamp.fromMillis(input.createdAfterMs)),
+        orderBy('createdAt', 'asc'),
+        orderBy(documentId(), 'asc'),
+        ...(cursor ? [startAfter(new Timestamp(cursor.seconds, cursor.nanoseconds), cursor.eventId)] : []),
+        limit(pageSize),
+      ),
+    );
+    assertServerConfirmed(snapshot);
+    for (const docSnap of snapshot.docs) assertServerConfirmed(docSnap);
+    const events = snapshot.docs.map(docSnap => decodeFaceOrderEvent(docSnap.id, docSnap.data()));
+    const lastDoc = snapshot.docs.at(-1);
+    return {
+      events,
+      nextCursor: lastDoc ? extractEventCursor(lastDoc) : null,
+      hasMore: snapshot.size === pageSize,
+    };
+  } catch (error) {
+    throw classifyReadError(error);
+  }
 }
 
+/**
+ * Server-only bounded historical sweep page read for `pending` or `uncertain` events (Spec §3.5).
+ * Ordered stably by `(createdAt ASC, __name__ ASC)` with `limit <= 5`.
+ */
 export async function listSweepEventsPage(
   db: Firestore,
   input: ListSweepEventsInput,
   options: FaceBridgeRepositoryOptions = {},
 ): Promise<FaceEventPage> {
-  void db;
-  void input;
-  void options;
-  throw new Error('Not implemented: P3 listSweepEventsPage');
+  try {
+    assertAuthenticated(options);
+    if (input.state !== 'pending' && input.state !== 'uncertain') {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', '歷史輪巡狀態僅限 pending 或 uncertain');
+    }
+    const pageSize = input.pageSize ?? FACE_SWEEP_PAGE_LIMIT;
+    if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > FACE_SWEEP_PAGE_LIMIT) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', `歷史輪巡每頁上限為 ${FACE_SWEEP_PAGE_LIMIT}`);
+    }
+    const cursor = validateCursor(input.cursor);
+    const snapshot = await getDocsFromServer(
+      query(
+        collection(db, 'faceOrderEvents'),
+        where('state', '==', input.state),
+        orderBy('createdAt', 'asc'),
+        orderBy(documentId(), 'asc'),
+        ...(cursor ? [startAfter(new Timestamp(cursor.seconds, cursor.nanoseconds), cursor.eventId)] : []),
+        limit(pageSize),
+      ),
+    );
+    assertServerConfirmed(snapshot);
+    for (const docSnap of snapshot.docs) assertServerConfirmed(docSnap);
+    const events = snapshot.docs.map(docSnap => decodeFaceOrderEvent(docSnap.id, docSnap.data()));
+    const lastDoc = snapshot.docs.at(-1);
+    return {
+      events,
+      nextCursor: lastDoc ? extractEventCursor(lastDoc) : null,
+      hasMore: snapshot.size === pageSize,
+    };
+  } catch (error) {
+    throw classifyReadError(error);
+  }
 }
 
 export function createFaceBridgeRepository(
