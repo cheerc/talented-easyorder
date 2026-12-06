@@ -419,11 +419,32 @@ function makeOrderSnapshot(seq: number, transactions: CloudOrderSnapshot['transa
   };
 }
 
+const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+const realDateNow = Date.now.bind(Date);
+
 async function flushMicrotasks(turns = 6): Promise<void> {
   const scheduleImmediate = (globalThis as unknown as { setImmediate: (cb: () => void) => void }).setImmediate;
   for (let i = 0; i < turns; i += 1) {
     await new Promise<void>(resolve => scheduleImmediate(resolve));
   }
+}
+
+async function waitUntil(assertion: () => void, timeoutMs = 5_000): Promise<void> {
+  const deadline = realDateNow() + timeoutMs;
+  let lastError: unknown;
+  while (realDateNow() < deadline) {
+    try {
+      assertion();
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+    await act(async () => {
+      await new Promise<void>(resolve => realSetTimeout(resolve, 10));
+    });
+  }
+  assertion();
+  throw lastError;
 }
 
 describe('P4 faceOrderConsumer production App mount, Web Lock, timers, pagination & F1 draft/conflict', () => {
@@ -763,14 +784,15 @@ describe('P4 faceOrderConsumer production App mount, Web Lock, timers, paginatio
         nextCursor: { seconds: Math.floor((baseMs - FACE_EVENT_TTL_MS - 1_000) / 1000), nanoseconds: 0, eventId: page1Events[19]!.eventId },
         hasMore: true,
       });
-      await flushMicrotasks(80);
     });
 
     // Event #21 MUST have been fetched via cursor pagination and accepted without starvation!
-    expect(mocks.listPendingEventsPage).toHaveBeenCalledTimes(1);
-    expect(processedOrder).toContain(event21.eventId);
-    expect(mocks.createOrder).toHaveBeenCalledTimes(1);
-    expect(maxConcurrent).toBe(1);
+    await waitUntil(() => {
+      expect(mocks.listPendingEventsPage).toHaveBeenCalledTimes(1);
+      expect(processedOrder).toContain(event21.eventId);
+      expect(mocks.createOrder).toHaveBeenCalledTimes(1);
+      expect(maxConcurrent).toBe(1);
+    });
 
     // Sweep runs alternating pending / uncertain at 60s and backs off when both are empty
     mocks.listSweepEventsPage.mockClear();
@@ -863,20 +885,21 @@ describe('P4 faceOrderConsumer production App mount, Web Lock, timers, paginatio
         nextCursor: null,
         hasMore: false,
       });
-      await flushMicrotasks(40);
     });
 
+    // Already-claimed event with matching receipt MUST still be promoted to accepted!
+    await waitUntil(() => {
+      expect(mocks.writeEventResult).toHaveBeenCalledWith(expect.objectContaining({
+        eventId: claimedEventId,
+        state: 'accepted',
+        code: 'ORDERED',
+        commandId: claimedIds.commandId,
+        transactionId: claimedIds.transactionId,
+      }));
+    });
     // Unclaimed new event MUST NOT be claimed or dispatched while recovery is unresolved
     expect(mocks.claimOrderEvent).not.toHaveBeenCalled();
     expect(mocks.createOrder).not.toHaveBeenCalled();
-    // Already-claimed event with matching receipt MUST still be promoted to accepted!
-    expect(mocks.writeEventResult).toHaveBeenCalledWith(expect.objectContaining({
-      eventId: claimedEventId,
-      state: 'accepted',
-      code: 'ORDERED',
-      commandId: claimedIds.commandId,
-      transactionId: claimedIds.transactionId,
-    }));
   });
 
   it('halts consumer, releases Web Lock, and shows quota notice on QUOTA_EXCEEDED', async () => {
@@ -968,9 +991,14 @@ describe('P4 faceOrderConsumer production App mount, Web Lock, timers, paginatio
         nextCursor: null,
         hasMore: false,
       });
-      await flushMicrotasks(40);
     });
-    expect(mocks.createOrder).toHaveBeenCalledTimes(1);
+    await waitUntil(() => {
+      expect(mocks.createOrder).toHaveBeenCalledTimes(1);
+      expect(mocks.writeEventResult).toHaveBeenCalledWith(expect.objectContaining({
+        eventId: faceEvent.eventId,
+        state: 'accepted',
+      }));
+    });
 
     // Server dataHead advances seq 0 -> 1 after the face order commits
     mocks.loadOrderSnapshot.mockResolvedValue(afterFaceSnapshot);
