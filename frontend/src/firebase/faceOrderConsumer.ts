@@ -179,8 +179,10 @@ export function createFaceOrderConsumer(
   const scope: Readonly<FaceOrderConsumerScope> = Object.freeze({ ...options.scope });
   const monotonicNow = options.monotonicNow ?? defaultMonotonicNow;
   const isOnline = options.isOnline ?? defaultIsOnline;
-  const hasBlockingRecovery = options.hasBlockingRecovery ?? (() => false);
-  const holdsWebLock = options.holdsWebLock ?? (() => true);
+  // Fail closed when callers omit guard callbacks: never heartbeat or dispatch without an explicit
+  // Web Lock holder check and explicit confirmation that recovery is not blocking new dispatches.
+  const hasBlockingRecovery = options.hasBlockingRecovery ?? (() => true);
+  const holdsWebLock = options.holdsWebLock ?? (() => false);
   const hooks = options.hooks;
 
   const repoOptions = options.currentUser ? { currentUser: options.currentUser } : {};
