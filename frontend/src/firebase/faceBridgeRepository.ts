@@ -21,7 +21,14 @@ import {
   isValidStudentUuid,
   type FaceBindingRecord,
   type FaceBindingState,
+  type FaceDeviceRecord,
+  type FaceOrderEventRecord,
+  type FaceResultCode,
+  type FaceStationRecord,
 } from '../domain/faceBridge';
+import type { CloudDayRecord } from './cloudDayVendorRepository';
+import type { CloudOrderTransactionRecord } from './cloudOrderRepository';
+import type { CloudStudentRecord } from './cloudStudentRepository';
 import { faceBindingPath, studentPath } from './firestorePaths';
 
 export type FaceBridgeCurrentUser = Pick<User, 'uid' | 'email' | 'emailVerified' | 'providerData'>;
@@ -78,6 +85,89 @@ export interface FaceBindingMutationResult {
   state: Exclude<FaceBindingState, 'pending'>;
   studentId: string | null;
   bindingRevision: number;
+}
+
+export interface FaceEventPageCursor {
+  seconds: number;
+  nanoseconds: number;
+  eventId: string;
+}
+
+export interface FaceEventPage {
+  events: FaceOrderEventRecord[];
+  nextCursor: FaceEventPageCursor | null;
+  hasMore: boolean;
+}
+
+export interface ClaimOrderEventInput {
+  eventId: string;
+  commandId: string;
+  transactionId: string;
+  studentFingerprint: string;
+  bindingRevision: number;
+  datasetId: string;
+  leaseEpoch: number;
+}
+
+export type ClaimOrderEventResult =
+  | { status: 'claimed' }
+  | { status: 'already-claimed'; event: FaceOrderEventRecord }
+  | { status: 'already-final'; event: FaceOrderEventRecord }
+  | { status: 'not-found' };
+
+export type WriteEventResultInput = {
+  eventId: string;
+  leaseEpoch: number;
+} & (
+  | {
+      state: 'accepted';
+      code: 'ORDERED';
+      commandId: string;
+      transactionId: string;
+    }
+  | {
+      state: 'uncertain';
+      code: 'OUTCOME_UNKNOWN';
+      commandId: null;
+      transactionId: null;
+    }
+  | {
+      state: 'rejected';
+      code: Exclude<FaceResultCode, 'ORDERED' | 'OUTCOME_UNKNOWN'>;
+      commandId: null;
+      transactionId: null;
+    }
+);
+
+export type WriteEventResultOutcome =
+  | { status: 'written' }
+  | { status: 'already-final'; event: FaceOrderEventRecord }
+  | { status: 'already-uncertain'; event: FaceOrderEventRecord }
+  | { status: 'conflict-claimed'; event: FaceOrderEventRecord }
+  | { status: 'not-found' };
+
+export interface FaceStudentDayOrdersResult {
+  transactions: CloudOrderTransactionRecord[];
+  overflow: boolean;
+}
+
+export interface FaceDataHeadSnapshot {
+  datasetId: string;
+  goLiveDate: string;
+  maintenance: boolean;
+  seq: number;
+}
+
+export interface SubscribePendingEventsInput {
+  createdAfterMs: number;
+  cursor?: FaceEventPageCursor | null;
+  pageSize?: number;
+}
+
+export interface ListSweepEventsInput {
+  state: 'pending' | 'uncertain';
+  cursor?: FaceEventPageCursor | null;
+  pageSize?: number;
 }
 
 function getCurrentUser(): FaceBridgeCurrentUser | null {
@@ -477,6 +567,151 @@ export async function removeBinding(
   }
 }
 
+export async function readDevice(
+  db: Firestore,
+  deviceUid: string,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<FaceDeviceRecord | null> {
+  void db;
+  void deviceUid;
+  void options;
+  throw new Error('Not implemented: P3 readDevice');
+}
+
+export async function readStation(
+  db: Firestore,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<FaceStationRecord | null> {
+  void db;
+  void options;
+  throw new Error('Not implemented: P3 readStation');
+}
+
+export async function readOrderEvent(
+  db: Firestore,
+  eventId: string,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<FaceOrderEventRecord | null> {
+  void db;
+  void eventId;
+  void options;
+  throw new Error('Not implemented: P3 readOrderEvent');
+}
+
+export async function writeHeartbeat(
+  db: Firestore,
+  leaseEpoch: number,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<FaceStationRecord> {
+  void db;
+  void leaseEpoch;
+  void options;
+  throw new Error('Not implemented: P3 writeHeartbeat');
+}
+
+export async function claimOrderEvent(
+  db: Firestore,
+  input: ClaimOrderEventInput,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<ClaimOrderEventResult> {
+  void db;
+  void input;
+  void options;
+  throw new Error('Not implemented: P3 claimOrderEvent');
+}
+
+export async function writeEventResult(
+  db: Firestore,
+  input: WriteEventResultInput,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<WriteEventResultOutcome> {
+  void db;
+  void input;
+  void options;
+  throw new Error('Not implemented: P3 writeEventResult');
+}
+
+export async function readStudentDayOrders(
+  db: Firestore,
+  studentId: string,
+  businessDate: string,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<FaceStudentDayOrdersResult> {
+  void db;
+  void studentId;
+  void businessDate;
+  void options;
+  throw new Error('Not implemented: P3 readStudentDayOrders');
+}
+
+export async function readDayForFaceOrder(
+  db: Firestore,
+  dayId: string,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<CloudDayRecord | null> {
+  void db;
+  void dayId;
+  void options;
+  throw new Error('Not implemented: P3 readDayForFaceOrder');
+}
+
+export async function readStudentForFaceOrder(
+  db: Firestore,
+  studentId: string,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<CloudStudentRecord | null> {
+  void db;
+  void studentId;
+  void options;
+  throw new Error('Not implemented: P3 readStudentForFaceOrder');
+}
+
+export async function readDataHeadForFaceOrder(
+  db: Firestore,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<FaceDataHeadSnapshot> {
+  void db;
+  void options;
+  throw new Error('Not implemented: P3 readDataHeadForFaceOrder');
+}
+
+export function subscribePendingEvents(
+  db: Firestore,
+  input: SubscribePendingEventsInput,
+  onPage: (page: FaceEventPage) => void,
+  onError: (error: FaceBridgeRepositoryError) => void,
+  options: FaceBridgeRepositoryOptions = {},
+): () => void {
+  void db;
+  void input;
+  void onPage;
+  void onError;
+  void options;
+  throw new Error('Not implemented: P3 subscribePendingEvents');
+}
+
+export async function listPendingEventsPage(
+  db: Firestore,
+  input: SubscribePendingEventsInput,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<FaceEventPage> {
+  void db;
+  void input;
+  void options;
+  throw new Error('Not implemented: P3 listPendingEventsPage');
+}
+
+export async function listSweepEventsPage(
+  db: Firestore,
+  input: ListSweepEventsInput,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<FaceEventPage> {
+  void db;
+  void input;
+  void options;
+  throw new Error('Not implemented: P3 listSweepEventsPage');
+}
+
 export function createFaceBridgeRepository(
   db: Firestore,
   options: FaceBridgeRepositoryOptions = {},
@@ -487,5 +722,22 @@ export function createFaceBridgeRepository(
     bindEnrollment: (input: BindEnrollmentInput) => bindEnrollment(db, input, options),
     revokeBinding: (input: RevokeBindingInput) => revokeBinding(db, input, options),
     removeBinding: (input: RemoveBindingInput) => removeBinding(db, input, options),
+    readDevice: (deviceUid: string) => readDevice(db, deviceUid, options),
+    readStation: () => readStation(db, options),
+    readOrderEvent: (eventId: string) => readOrderEvent(db, eventId, options),
+    writeHeartbeat: (leaseEpoch: number) => writeHeartbeat(db, leaseEpoch, options),
+    claimOrderEvent: (input: ClaimOrderEventInput) => claimOrderEvent(db, input, options),
+    writeEventResult: (input: WriteEventResultInput) => writeEventResult(db, input, options),
+    readStudentDayOrders: (studentId: string, businessDate: string) => readStudentDayOrders(db, studentId, businessDate, options),
+    readDayForFaceOrder: (dayId: string) => readDayForFaceOrder(db, dayId, options),
+    readStudentForFaceOrder: (studentId: string) => readStudentForFaceOrder(db, studentId, options),
+    readDataHeadForFaceOrder: () => readDataHeadForFaceOrder(db, options),
+    subscribePendingEvents: (
+      input: SubscribePendingEventsInput,
+      onPage: (page: FaceEventPage) => void,
+      onError: (error: FaceBridgeRepositoryError) => void,
+    ) => subscribePendingEvents(db, input, onPage, onError, options),
+    listPendingEventsPage: (input: SubscribePendingEventsInput) => listPendingEventsPage(db, input, options),
+    listSweepEventsPage: (input: ListSweepEventsInput) => listSweepEventsPage(db, input, options),
   };
 }
