@@ -389,17 +389,19 @@ describe('CloudPendingRecoveryBoundary P4 FaceOrder scoped recovery and cross-UI
     // Stale async / changed scope during dismiss must fail the synchronous guard and keep the record.
     fixture.records = [{ ...faceCommandRecord }];
     fixture.repository.confirmPendingPage.mockResolvedValueOnce([{ status: 'not-found' }]);
-    let runDeferredGuard: (() => boolean) | null = null;
-    let resolveDeferredDismiss: ((removed: boolean) => void) | null = null;
+    const deferred: {
+      guard: (() => boolean) | null;
+      resolve: ((removed: boolean) => void) | null;
+    } = { guard: null, resolve: null };
     fixture.journal.dismiss.mockImplementationOnce(async (_item, guard?: () => boolean) => new Promise<boolean>(resolve => {
-      runDeferredGuard = guard ?? (() => true);
-      resolveDeferredDismiss = resolve;
+      deferred.guard = guard ?? (() => true);
+      deferred.resolve = resolve;
     }));
 
     const staleView = render(boundary(dbA, 'operator-b', 2, 'before-scope-change', []));
     await screen.findByText(faceCommandRecord.commandId);
     fireEvent.click(screen.getByRole('button', { name: '清除此紀錄' }));
-    await waitFor(() => expect(runDeferredGuard).not.toBeNull());
+    await waitFor(() => expect(deferred.guard).not.toBeNull());
 
     // Scope changes to epoch 3 before the deferred dismiss guard executes.
     fixture.repository.getPendingRecoveryContext.mockImplementation(() => new Promise(() => {}));
@@ -407,9 +409,9 @@ describe('CloudPendingRecoveryBoundary P4 FaceOrder scoped recovery and cross-UI
       staleView.rerender(boundary(dbA, 'operator-b', 3, 'after-scope-change', []));
       await Promise.resolve();
     });
-    expect(runDeferredGuard?.()).toBe(false);
+    expect(deferred.guard?.()).toBe(false);
     await act(async () => {
-      resolveDeferredDismiss?.(false);
+      deferred.resolve?.(false);
       await Promise.resolve();
     });
     expect(fixture.records).toEqual([faceCommandRecord]);
