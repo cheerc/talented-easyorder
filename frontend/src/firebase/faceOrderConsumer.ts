@@ -1295,7 +1295,7 @@ export function createFaceOrderConsumerRunner(
       return true;
     }
     if (outcome.errorCode === 'LEASE_LOST' || outcome.errorCode === 'UNAUTHORIZED') {
-      haltRunner(gen, '登入或使用權已失效，刷臉訂餐處理已停止。', false);
+      haltRunner(gen, '登入狀態已失效，刷臉訂餐處理已停止。', false);
       return true;
     }
     return false;
@@ -1365,7 +1365,7 @@ export function createFaceOrderConsumerRunner(
               if (code === 'QUOTA_EXCEEDED') {
                 haltRunner(gen, '雲端讀寫額度已達上限，已暫停刷臉訂餐處理。', true);
               } else if (code === 'LEASE_LOST' || code === 'UNAUTHORIZED') {
-                haltRunner(gen, '登入或使用權已失效，刷臉訂餐處理已停止。', false);
+                haltRunner(gen, '登入狀態已失效，刷臉訂餐處理已停止。', false);
               }
               break;
             }
@@ -1384,7 +1384,7 @@ export function createFaceOrderConsumerRunner(
           }
           if (sweepOutcome.status === 'error') {
             if (sweepOutcome.errorCode === 'LEASE_LOST' || sweepOutcome.errorCode === 'UNAUTHORIZED') {
-              haltRunner(gen, '登入或使用權已失效，刷臉訂餐處理已停止。', false);
+              haltRunner(gen, '登入狀態已失效，刷臉訂餐處理已停止。', false);
               break;
             }
             currentSweepIntervalMs = Math.min(maxSweepIntervalMs, currentSweepIntervalMs * 2);
@@ -1465,7 +1465,7 @@ export function createFaceOrderConsumerRunner(
         error => {
           if (!isActiveGen(gen)) return;
           if (error.code === 'LEASE_LOST' || error.code === 'UNAUTHORIZED') {
-            haltRunner(gen, '登入或使用權已失效，刷臉訂餐處理已停止。', false);
+            haltRunner(gen, '登入狀態已失效，刷臉訂餐處理已停止。', false);
             return;
           }
           if (error.code === 'QUOTA_EXCEEDED') {
@@ -1514,7 +1514,7 @@ export function createFaceOrderConsumerRunner(
         if (!isActiveGen(gen)) return;
         const code = extractErrorCode(error);
         if (code === 'LEASE_LOST' || code === 'UNAUTHORIZED') {
-          haltRunner(gen, '登入或使用權已失效，刷臉訂餐處理已停止。', false);
+          haltRunner(gen, '登入狀態已失效，刷臉訂餐處理已停止。', false);
           return;
         }
         if (code === 'QUOTA_EXCEEDED') {
