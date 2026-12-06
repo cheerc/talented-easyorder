@@ -413,6 +413,7 @@ function makeOrderSnapshot(seq: number, transactions: CloudOrderSnapshot['transa
       updatedAt: '2026-12-06T00:00:00.000Z',
     }],
     transactions,
+    backfill: null,
     backfillDays: [],
     backfillDaysError: null,
   };
