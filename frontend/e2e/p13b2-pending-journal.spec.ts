@@ -134,15 +134,49 @@ function commitTouchesLedgerCommand(request: Request): boolean {
   }
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function parseFirestoreTimestampNs(field: unknown): bigint | null {
-  const raw = (field as { timestampValue?: unknown } | undefined)?.timestampValue;
+  if (!isPlainObject(field)) return null;
+  const raw = field.timestampValue;
   if (typeof raw !== 'string') return null;
-  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(raw);
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/.exec(raw);
   if (!match) return null;
-  const wholeMs = Date.parse(`${match[1]}${match[3]}`);
-  if (!Number.isFinite(wholeMs)) return null;
-  const fracNs = BigInt((match[2] ?? '').padEnd(9, '0'));
-  return BigInt(wholeMs) * 1_000_000n + fracNs;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+    return null;
+  }
+  const probe = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  probe.setUTCFullYear(year, month - 1, day);
+  if (
+    !Number.isFinite(probe.getTime())
+    || probe.getUTCFullYear() !== year
+    || probe.getUTCMonth() !== month - 1
+    || probe.getUTCDate() !== day
+    || probe.getUTCHours() !== hour
+    || probe.getUTCMinutes() !== minute
+    || probe.getUTCSeconds() !== second
+  ) {
+    return null;
+  }
+  let offsetMinutes = 0;
+  if (match[8] !== 'Z') {
+    const offsetHour = Number(match[10]);
+    const offsetMin = Number(match[11]);
+    if (offsetHour > 23 || offsetMin > 59) return null;
+    const sign = match[9] === '+' ? 1 : -1;
+    offsetMinutes = sign * (offsetHour * 60 + offsetMin);
+  }
+  const utcMs = probe.getTime() - offsetMinutes * 60_000;
+  const fracNs = BigInt((match[7] ?? '').padEnd(9, '0'));
+  return BigInt(utcMs) * 1_000_000n + fracNs;
 }
 
 async function readFaceStationHeartbeatBeforeSwitch(): Promise<bigint | null> {
@@ -153,10 +187,13 @@ async function readFaceStationHeartbeatBeforeSwitch(): Promise<bigint | null> {
   if (!response.ok) {
     throw new Error(`Unable to read pre-switch faceStation/current: HTTP ${response.status} ${await response.text()}`);
   }
-  const body = await response.json() as { fields?: Record<string, unknown> };
-  const heartbeatNs = parseFirestoreTimestampNs(body.fields?.heartbeatAt);
+  const body: unknown = await response.json();
+  if (!isPlainObject(body) || !isPlainObject(body.fields)) {
+    throw new Error(`Pre-switch faceStation/current has invalid JSON body: ${JSON.stringify(body)}`);
+  }
+  const heartbeatNs = parseFirestoreTimestampNs(body.fields.heartbeatAt);
   if (heartbeatNs === null) {
-    throw new Error(`Pre-switch faceStation/current has missing or invalid heartbeatAt: ${JSON.stringify(body.fields?.heartbeatAt ?? null)}`);
+    throw new Error(`Pre-switch faceStation/current has missing or invalid heartbeatAt: ${JSON.stringify(body.fields.heartbeatAt ?? null)}`);
   }
   return heartbeatNs;
 }
@@ -171,13 +208,15 @@ async function checkFaceStationHeartbeatAdvanced(beforeNs: bigint | null): Promi
     return `fetch-error: ${error instanceof Error ? error.message : String(error)}`;
   }
   if (!response.ok) return `http-${response.status}`;
-  let body: { fields?: Record<string, unknown> };
+  let body: unknown;
   try {
-    body = await response.json() as { fields?: Record<string, unknown> };
+    body = await response.json();
   } catch (error) {
     return `invalid-json: ${error instanceof Error ? error.message : String(error)}`;
   }
-  const currentNs = parseFirestoreTimestampNs(body.fields?.heartbeatAt);
+  if (!isPlainObject(body)) return 'invalid-body: non-object';
+  if (!isPlainObject(body.fields)) return 'missing-or-invalid-fields';
+  const currentNs = parseFirestoreTimestampNs(body.fields.heartbeatAt);
   if (currentNs === null) return 'missing-or-invalid-heartbeatAt';
   if (beforeNs !== null && currentNs <= beforeNs) return `not-advanced (${currentNs} <= ${beforeNs})`;
   return 'advanced';
