@@ -99,6 +99,90 @@ function commitWritesDocument(request: import('@playwright/test').Request, colle
   }
 }
 
+interface CommitWrite {
+  update?: { name?: string };
+  delete?: string;
+  verify?: string;
+  transform?: { document?: string };
+}
+
+function commitWriteTargetName(write: CommitWrite): string {
+  return write.update?.name ?? write.delete ?? write.verify ?? write.transform?.document ?? '';
+}
+
+function isLedgerCommandDocumentName(name: string): boolean {
+  const marker = '/documents/';
+  const index = name.lastIndexOf(marker);
+  if (index === -1) return false;
+  const relativePath = name.slice(index + marker.length);
+  return relativePath === 'system/dataHead' || /^commands\/[^/]+$/.test(relativePath);
+}
+
+/**
+ * Matches any Firestore `documents:commit` POST touching `system/dataHead` or `commands/{id}` via
+ * `update`, `delete`, `verify`, or `transform`. Because `cloudCommandRepository.ts` reads both
+ * `commandRef` and `headRef` inside every command transaction, this counts both normal ledger writes
+ * and verify-only same-ID receipt replays while letting non-ledger commits (`faceStation/current`,
+ * `system/accessLease`, `accessEvents/*`) pass through untouched.
+ */
+function commitTouchesLedgerCommand(request: Request): boolean {
+  try {
+    const body = request.postDataJSON() as { writes?: CommitWrite[] };
+    return body.writes?.some(write => isLedgerCommandDocumentName(commitWriteTargetName(write))) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+function parseFirestoreTimestampNs(field: unknown): bigint | null {
+  const raw = (field as { timestampValue?: unknown } | undefined)?.timestampValue;
+  if (typeof raw !== 'string') return null;
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(raw);
+  if (!match) return null;
+  const wholeMs = Date.parse(`${match[1]}${match[3]}`);
+  if (!Number.isFinite(wholeMs)) return null;
+  const fracNs = BigInt((match[2] ?? '').padEnd(9, '0'));
+  return BigInt(wholeMs) * 1_000_000n + fracNs;
+}
+
+async function readFaceStationHeartbeatBeforeSwitch(): Promise<bigint | null> {
+  const response = await fetch(`${FIRESTORE_EMULATOR}/v1/projects/demo-easyorder/databases/(default)/documents/faceStation/current`, {
+    headers: { Authorization: 'Bearer owner' },
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error(`Unable to read pre-switch faceStation/current: HTTP ${response.status} ${await response.text()}`);
+  }
+  const body = await response.json() as { fields?: Record<string, unknown> };
+  const heartbeatNs = parseFirestoreTimestampNs(body.fields?.heartbeatAt);
+  if (heartbeatNs === null) {
+    throw new Error(`Pre-switch faceStation/current has missing or invalid heartbeatAt: ${JSON.stringify(body.fields?.heartbeatAt ?? null)}`);
+  }
+  return heartbeatNs;
+}
+
+async function checkFaceStationHeartbeatAdvanced(beforeNs: bigint | null): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(`${FIRESTORE_EMULATOR}/v1/projects/demo-easyorder/databases/(default)/documents/faceStation/current`, {
+      headers: { Authorization: 'Bearer owner' },
+    });
+  } catch (error) {
+    return `fetch-error: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  if (!response.ok) return `http-${response.status}`;
+  let body: { fields?: Record<string, unknown> };
+  try {
+    body = await response.json() as { fields?: Record<string, unknown> };
+  } catch (error) {
+    return `invalid-json: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  const currentNs = parseFirestoreTimestampNs(body.fields?.heartbeatAt);
+  if (currentNs === null) return 'missing-or-invalid-heartbeatAt';
+  if (beforeNs !== null && currentNs <= beforeNs) return `not-advanced (${currentNs} <= ${beforeNs})`;
+  return 'advanced';
+}
+
 async function waitForWriteGate(promise: Promise<void>, label: string, timeoutMs = 30000): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -916,7 +1000,7 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
     let activeGate: WriteGate | null = null;
     await page.route('**/documents:commit*', async route => {
       const current = activeGate;
-      if (!current || route.request().method() !== 'POST' || !commitWritesDocument(route.request(), 'system', 'dataHead')) {
+      if (!current || route.request().method() !== 'POST' || !commitTouchesLedgerCommand(route.request())) {
         await route.continue();
         return;
       }
@@ -1023,7 +1107,7 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
     let writeResponseReturned = false;
     await page.route('**/documents:commit*', async route => {
       const current = activeWriteGate;
-      if (!current || route.request().method() !== 'POST' || !commitWritesDocument(route.request(), 'system', 'dataHead')) {
+      if (!current || route.request().method() !== 'POST' || !commitTouchesLedgerCommand(route.request())) {
         await route.continue();
         return;
       }
@@ -1131,7 +1215,7 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
     let writeResponseReturned = false;
     await page.route('**/documents:commit*', async route => {
       const current = activeWriteGate;
-      if (!current || route.request().method() !== 'POST' || !commitWritesDocument(route.request(), 'system', 'dataHead')) {
+      if (!current || route.request().method() !== 'POST' || !commitTouchesLedgerCommand(route.request())) {
         await route.continue();
         return;
       }
@@ -1222,7 +1306,7 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
     let activeWriteGate: WriteGate | null = null;
     await page.route('**/documents:commit*', async route => {
       const current = activeWriteGate;
-      if (!current || route.request().method() !== 'POST' || !commitWritesDocument(route.request(), 'system', 'dataHead')) {
+      if (!current || route.request().method() !== 'POST' || !commitTouchesLedgerCommand(route.request())) {
         await route.continue();
         return;
       }
@@ -1309,7 +1393,7 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
     let writeResponseReturned = false;
     await page.route('**/documents:commit*', async route => {
       const current = activeWriteGate;
-      if (!current || route.request().method() !== 'POST' || !commitWritesDocument(route.request(), 'system', 'dataHead')) {
+      if (!current || route.request().method() !== 'POST' || !commitTouchesLedgerCommand(route.request())) {
         await route.continue();
         return;
       }
@@ -1363,8 +1447,7 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
 
       // The receipt and journal cleanup are valid for A. A new head makes the held full-SDK list B.
       await expect.poll(() => readPendingIdentity(page, commandId!)).toBeNull();
-      const heartbeatBeforeSwitch = (await readEmulatorDocument('faceStation', 'current').catch(() => null))
-        ?.fields?.heartbeatAt ?? null;
+      const heartbeatBeforeSwitch = await readFaceStationHeartbeatBeforeSwitch();
       await upsertDocument('system', 'dataHead', {
         datasetId: 'p13b2b2a-replacement-dataset', seq: 1, lastCommandId: commandId, maintenance: false, goLiveDate: today,
       });
@@ -1383,9 +1466,13 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
       expect(writeResponseReturned).toBe(true);
       // Wait for the post-switch FaceOrder consumer scope restart to emit its heartbeat commit so
       // the write gate deterministically proves it ignores non-ledger commits instead of racing it.
-      await expect.poll(async () => (
-        (await readEmulatorDocument('faceStation', 'current').catch(() => null))?.fields?.heartbeatAt ?? null
-      ), { timeout: 15000 }).not.toEqual(heartbeatBeforeSwitch);
+      await expect.poll(
+        () => checkFaceStationHeartbeatAdvanced(heartbeatBeforeSwitch),
+        {
+          timeout: 15000,
+          message: 'Expected post-switch FaceOrder consumer heartbeat to advance faceStation/current.heartbeatAt',
+        },
+      ).toBe('advanced');
       expect(writeGate.requests).toBe(1);
 
       await page.getByRole('button', { name: '重新讀取伺服器名單' }).click();
@@ -2281,7 +2368,7 @@ test.describe('P13b2b3a journal cleanup post-condition and backup page recovery'
     const today = taipeiToday();
     const datasetId = 'p13b2b3a-backup';
     await seedClosedDayForBackup(today, uid, datasetId);
-    const held = createHeldCommit(page, request => commitWritesDocument(request, 'system', 'dataHead'));
+    const held = createHeldCommit(page, request => commitTouchesLedgerCommand(request));
     await held.install();
     let commandId: string | null = null;
     try {
@@ -2358,7 +2445,7 @@ test.describe('P13b2b3b report export and print same-page recovery', () => {
     const today = taipeiToday();
     const datasetId = 'p13b2b3b-export';
     await seedClosedDayForBackup(today, uid, datasetId);
-    const held = createHeldCommit(page, request => commitWritesDocument(request, 'system', 'dataHead'));
+    const held = createHeldCommit(page, request => commitTouchesLedgerCommand(request));
     await held.install();
     const downloads: string[] = [];
     page.on('download', download => { downloads.push(download.suggestedFilename()); });
@@ -2400,7 +2487,7 @@ test.describe('P13b2b3b report export and print same-page recovery', () => {
     const today = taipeiToday();
     const datasetId = 'p13b2b3b-print';
     await seedClosedDayForBackup(today, uid, datasetId);
-    const held = createHeldCommit(page, request => commitWritesDocument(request, 'system', 'dataHead'));
+    const held = createHeldCommit(page, request => commitTouchesLedgerCommand(request));
     await held.install();
     const printCount = () => page.evaluate(() => (window as Window & { __p13b2b3bPrints?: number }).__p13b2b3bPrints ?? 0);
     let commandId: string | null = null;
