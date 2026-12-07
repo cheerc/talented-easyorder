@@ -1363,6 +1363,8 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
 
       // The receipt and journal cleanup are valid for A. A new head makes the held full-SDK list B.
       await expect.poll(() => readPendingIdentity(page, commandId!)).toBeNull();
+      const heartbeatBeforeSwitch = (await readEmulatorDocument('faceStation', 'current').catch(() => null))
+        ?.fields?.heartbeatAt ?? null;
       await upsertDocument('system', 'dataHead', {
         datasetId: 'p13b2b2a-replacement-dataset', seq: 1, lastCommandId: commandId, maintenance: false, goLiveDate: today,
       });
@@ -1379,6 +1381,11 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
       await expect(page.getByText(new RegExp(`已確認 新增 ${studentCode} 完成`))).toHaveCount(0);
       await expect(page.getByRole('navigation', { name: '主要導覽' }).getByRole('button', { name: '櫃台' })).toBeDisabled();
       expect(writeResponseReturned).toBe(true);
+      // Wait for the post-switch FaceOrder consumer scope restart to emit its heartbeat commit so
+      // the write gate deterministically proves it ignores non-ledger commits instead of racing it.
+      await expect.poll(async () => (
+        (await readEmulatorDocument('faceStation', 'current').catch(() => null))?.fields?.heartbeatAt ?? null
+      ), { timeout: 15000 }).not.toEqual(heartbeatBeforeSwitch);
       expect(writeGate.requests).toBe(1);
 
       await page.getByRole('button', { name: '重新讀取伺服器名單' }).click();
