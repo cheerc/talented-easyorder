@@ -916,7 +916,7 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
     let activeGate: WriteGate | null = null;
     await page.route('**/documents:commit*', async route => {
       const current = activeGate;
-      if (!current || route.request().method() !== 'POST') {
+      if (!current || route.request().method() !== 'POST' || !commitWritesDocument(route.request(), 'system', 'dataHead')) {
         await route.continue();
         return;
       }
@@ -1023,7 +1023,7 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
     let writeResponseReturned = false;
     await page.route('**/documents:commit*', async route => {
       const current = activeWriteGate;
-      if (!current || route.request().method() !== 'POST') {
+      if (!current || route.request().method() !== 'POST' || !commitWritesDocument(route.request(), 'system', 'dataHead')) {
         await route.continue();
         return;
       }
@@ -1131,7 +1131,7 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
     let writeResponseReturned = false;
     await page.route('**/documents:commit*', async route => {
       const current = activeWriteGate;
-      if (!current || route.request().method() !== 'POST') {
+      if (!current || route.request().method() !== 'POST' || !commitWritesDocument(route.request(), 'system', 'dataHead')) {
         await route.continue();
         return;
       }
@@ -1222,7 +1222,7 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
     let activeWriteGate: WriteGate | null = null;
     await page.route('**/documents:commit*', async route => {
       const current = activeWriteGate;
-      if (!current || route.request().method() !== 'POST') {
+      if (!current || route.request().method() !== 'POST' || !commitWritesDocument(route.request(), 'system', 'dataHead')) {
         await route.continue();
         return;
       }
@@ -1309,7 +1309,7 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
     let writeResponseReturned = false;
     await page.route('**/documents:commit*', async route => {
       const current = activeWriteGate;
-      if (!current || route.request().method() !== 'POST') {
+      if (!current || route.request().method() !== 'POST' || !commitWritesDocument(route.request(), 'system', 'dataHead')) {
         await route.continue();
         return;
       }
