@@ -2,7 +2,7 @@
 
 ## 2026-12-08 FaceOrder 實體平板驗收（firebase-test）
 
-串接 P0a–P7 已實作，整合計畫 §5.4 的實體 Android 平板端到端驗收全部通過。此節為 FaceOrder 最新接手點；下方各階段接手點保留為歷史紀錄。行為契約見[刷臉訂餐串接契約](superpowers/specs/faceorder-handoff-spec.md)。
+串接 P0a–P7 已實作。依整合計畫 `plan/faceorder-easyorder-integration` @ `7329bdc55145458e759e4c3365c28996f4ea457c` §5.4，已於 `firebase-test` 完成下列實體 Android 平板端到端驗收情境。此節為 FaceOrder 最新接手點；下方各階段接手點保留為歷史紀錄。行為契約見[刷臉訂餐串接契約](superpowers/specs/faceorder-handoff-spec.md)。
 
 - **EasyOrder 部署：** 2026-12-07 17:38–17:44（UTC+8），[Deploy to Firebase #47792081100](https://github.com/cheerc/talented-easyorder/actions/runs/47792081100) 成功部署 `main` `7f6bf0d0bd28148cfd1c0e5ca9e17ab06993cab9` 至 `firebase-test`，包含索引、Rules 與 Hosting，涵蓋 EasyOrder 的 P0a–P4 及 #749。
 - **FaceOrder 平板版本：** 從 `main` `a958539` 建置 release APK，含模型與 `firebase-test` 連線設定；已驗證 v3 簽章（`CN=Faceorder Release`），並用同一簽章覆蓋安裝於實體 Android 平板，未解除安裝或清除資料。
