@@ -93,8 +93,8 @@ const rulesPath = process.env.EASYORDER_TEST_RULES_PATH ?? defaultRulesPath;
 const fixturePath = path.resolve(
   process.cwd(),
   process.cwd().endsWith('frontend')
-    ? 'src/firebase/__tests__/fixtures/faceBridge/contract-v1.json'
-    : 'frontend/src/firebase/__tests__/fixtures/faceBridge/contract-v1.json',
+    ? 'src/firebase/__tests__/fixtures/faceBridge/contract-v2.json'
+    : 'frontend/src/firebase/__tests__/fixtures/faceBridge/contract-v2.json',
 );
 
 interface ContractFixture {

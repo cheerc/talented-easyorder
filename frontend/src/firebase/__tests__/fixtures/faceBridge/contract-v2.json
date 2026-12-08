@@ -1,5 +1,5 @@
 {
-  "contractVersion": 1,
+  "contractVersion": 2,
   "projectId": "demo-easyorder",
   "namespaces": {
     "NS_FACE_COMMAND": "b9f6ac62-94f8-4563-983c-6800d6635016",
@@ -13,11 +13,11 @@
     "studentFingerprint": "5bbe5b2a7bc13988e948ea6238f0e792cdd5775ee5caf207f55c7e83132bd1fe"
   },
   "constants": {
-    "FACE_EVENT_TTL_MS": 15000,
+    "FACE_EVENT_TTL_MS": 10000,
     "FACE_EVENT_SETTLE_MS": 25000,
     "FACE_HEARTBEAT_INTERVAL_MS": 20000,
     "FACE_STATION_FRESH_MS": 45000,
-    "FACE_RESULT_WAIT_MS": 25000,
+    "FACE_RESULT_WAIT_MS": 10000,
     "LIST_LIMIT_MAX": 500,
     "STAFF_BINDING_BUSINESS_LIMIT": 100
   },
@@ -92,7 +92,7 @@
         "studentId": "11111111-1111-4111-8111-111111111111",
         "decidedAt": "__SERVER_TIMESTAMP__"
       },
-      "revoked": {
+      "unboundByStaff": {
         "schemaVersion": 1,
         "enrollmentId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
         "deviceUid": "demo-face-device-01",
@@ -101,7 +101,7 @@
         "requestedAt": "__PRESERVED_TIMESTAMP__",
         "faceRevision": 1,
         "bindingRevision": 3,
-        "state": "revoked",
+        "state": "pending",
         "decisionLeaseEpoch": 1,
         "studentId": null,
         "decidedAt": "__SERVER_TIMESTAMP__"

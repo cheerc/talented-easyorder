@@ -45,8 +45,8 @@ const rulesPath = process.env.EASYORDER_TEST_RULES_PATH ?? defaultRulesPath;
 const fixturePath = path.resolve(
   process.cwd(),
   process.cwd().endsWith('frontend')
-    ? 'src/firebase/__tests__/fixtures/faceBridge/contract-v1.json'
-    : 'frontend/src/firebase/__tests__/fixtures/faceBridge/contract-v1.json',
+    ? 'src/firebase/__tests__/fixtures/faceBridge/contract-v2.json'
+    : 'frontend/src/firebase/__tests__/fixtures/faceBridge/contract-v2.json',
 );
 
 interface ContractFixture {
@@ -95,6 +95,7 @@ const MISSING_STUDENT = '33333333-3333-4333-8333-333333333333';
 
 const ENROLLMENT_A = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
 const ENROLLMENT_B = 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e';
+const ENROLLMENT_C = 'c3d4e5f6-a7b8-4c9d-8e1f-2a3b4c5d6e7f';
 const EVENT_A = '3f2b8c1e-5d47-4a9b-8e21-6c0f9d7a1b34';
 const EVENT_B = '4f3c9d2e-6e58-4b0c-9f32-7d1a0e8b2c45';
 const CMD_A = '1bcc397a-fa19-5ecb-94fa-2c6df34fdfd8';
@@ -721,7 +722,7 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
       await assertFails(getDocs(collection(sDb, 'faceBindings')));
       await assertFails(getDocs(query(collection(sDb, 'faceBindings'), limit(501))));
 
-      // Confirm (rev 1 -> 2), rebind (rev 2 -> 3), revoke (rev 3 -> 4), remove (rev 4 -> 5)
+      // Confirm (rev 1 -> 2), rebind (rev 2 -> 3), unbind (rev 3 -> 4), remove (rev 4 -> 5)
       const refA = doc(sDb, `faceBindings/${ENROLLMENT_A}`);
       await assertSucceeds(updateDoc(refA, {
         state: 'bound', studentId: STUDENT_A, bindingRevision: 2, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
@@ -730,7 +731,7 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
         state: 'bound', studentId: STUDENT_B, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       await assertSucceeds(updateDoc(refA, {
-        state: 'revoked', studentId: null, bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        state: 'pending', studentId: null, bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       await assertSucceeds(updateDoc(refA, {
         state: 'removed', label: '', codeHint: '', studentId: null, bindingRevision: 5, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
@@ -771,12 +772,16 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
       await assertFails(updateDoc(refA, {
         state: 'bound', studentId: MISSING_STUDENT, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
-      // Revoke with non-null studentId, or staff setting pending
+      // Contract v2: staff may no longer write `revoked` (even with a null studentId); unbind to `pending` must clear studentId
       await assertFails(updateDoc(refA, {
-        state: 'revoked', studentId: STUDENT_A, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        state: 'revoked', studentId: null, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       await assertFails(updateDoc(refA, {
-        state: 'pending', studentId: null, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        state: 'pending', studentId: STUDENT_A, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+      }));
+      // Unbind must not tamper label (device-owned fields stay unchanged)
+      await assertFails(updateDoc(refA, {
+        state: 'pending', studentId: null, label: '櫃台篡改', bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       // Revive removed tombstone
       await assertFails(updateDoc(doc(sDb, `faceBindings/${ENROLLMENT_B}`), {
@@ -794,7 +799,32 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
         schemaVersion: 1, heartbeatAt: serverTimestamp(), leaseEpoch: EPOCH,
       }));
       await assertFails(updateDoc(refA, {
-        state: 'revoked', studentId: null, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        state: 'pending', studentId: null, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+      }));
+    });
+
+    it('契約 v2：舊 revoked 文件仍可由櫃台改綁、取消綁定（→ pending）或移除，且不能自行復活 removed', async () => {
+      const sDb = staffDb(STAFF_A);
+      const legacy = (enrollmentId: string) => makeBindingDoc({
+        enrollmentId, state: 'revoked', studentId: null, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: Timestamp.now(),
+      });
+      await admin(async db => {
+        await setDoc(doc(db, `faceBindings/${ENROLLMENT_A}`), legacy(ENROLLMENT_A));
+        await setDoc(doc(db, `faceBindings/${ENROLLMENT_B}`), legacy(ENROLLMENT_B));
+        await setDoc(doc(db, `faceBindings/${ENROLLMENT_C}`), legacy(ENROLLMENT_C));
+      });
+      await assertSucceeds(updateDoc(doc(sDb, `faceBindings/${ENROLLMENT_A}`), {
+        state: 'bound', studentId: STUDENT_A, bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+      }));
+      await assertSucceeds(updateDoc(doc(sDb, `faceBindings/${ENROLLMENT_B}`), {
+        state: 'pending', studentId: null, bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+      }));
+      await assertSucceeds(updateDoc(doc(sDb, `faceBindings/${ENROLLMENT_C}`), {
+        state: 'removed', label: '', codeHint: '', studentId: null, bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+      }));
+      // A removed tombstone can never be revived to pending/bound by staff (version ABA guard)
+      await assertFails(updateDoc(doc(sDb, `faceBindings/${ENROLLMENT_C}`), {
+        state: 'pending', studentId: null, bindingRevision: 5, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
     });
   });
@@ -905,11 +935,11 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
         result: { code: 'DAY_CLOSED', commandId: null, transactionId: null, leaseEpoch: EPOCH, handledAt: serverTimestamp() },
       }));
 
-      // Expired (>15s) unclaimed pending -> EXPIRED allowed
+      // Expired (>10s) unclaimed pending -> EXPIRED allowed
       await admin(db => setDoc(doc(db, `faceOrderEvents/${EVENT_B}`), {
         schemaVersion: 1, eventId: EVENT_B, deviceUid: DEVICE_A.uid, enrollmentId: ENROLLMENT_A,
         faceRevision: 1, bindingRevision: 2, action: 'order',
-        createdAt: Timestamp.fromMillis(Date.now() - 16_000),
+        createdAt: Timestamp.fromMillis(Date.now() - 11_000),
         state: 'pending', claim: null, result: null,
       }));
       await assertSucceeds(updateDoc(doc(sDb, `faceOrderEvents/${EVENT_B}`), {
@@ -923,7 +953,7 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
       const eventRef = doc(sDb, `faceOrderEvents/${EVENT_A}`);
 
       // Expired event (>15s)
-      await admin(db => updateDoc(doc(db, `faceOrderEvents/${EVENT_A}`), { createdAt: Timestamp.fromMillis(Date.now() - 16_000) }));
+      await admin(db => updateDoc(doc(db, `faceOrderEvents/${EVENT_A}`), { createdAt: Timestamp.fromMillis(Date.now() - 11_000) }));
       await assertFails(updateDoc(eventRef, { claim: makeClaimPayload() }));
       await admin(db => updateDoc(doc(db, `faceOrderEvents/${EVENT_A}`), { createdAt: Timestamp.now() }));
 
@@ -1094,9 +1124,9 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
     });
   });
 
-  describe('10. 契約 fixture (contract-v1.json) 驗證與四種樣本接受', () => {
+  describe('10. 契約 fixture (contract-v2.json) 驗證與四種樣本接受', () => {
     it('契約常數、UUIDv5 測試向量、指紋與結果碼表與 spec 一致', () => {
-      expect(fixture.contractVersion).toBe(1);
+      expect(fixture.contractVersion).toBe(2);
       expect(fixture.projectId).toBe('demo-easyorder');
       expect(uuidV5Node(fixture.namespaces.NS_FACE_COMMAND, fixture.uuidV5TestVector.eventId))
         .toBe(fixture.uuidV5TestVector.commandId);
@@ -1106,11 +1136,11 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
         .update(`${fixture.uuidV5TestVector.eventId}:${fixture.uuidV5TestVector.studentId}`, 'utf8')
         .digest('hex') as string;
       expect(fixture.uuidV5TestVector.studentFingerprint).toBe(expectedFingerprint);
-      expect(fixture.constants.FACE_EVENT_TTL_MS).toBe(15_000);
+      expect(fixture.constants.FACE_EVENT_TTL_MS).toBe(10_000);
       expect(fixture.constants.FACE_EVENT_SETTLE_MS).toBe(25_000);
       expect(fixture.constants.FACE_HEARTBEAT_INTERVAL_MS).toBe(20_000);
       expect(fixture.constants.FACE_STATION_FRESH_MS).toBe(45_000);
-      expect(fixture.constants.FACE_RESULT_WAIT_MS).toBe(25_000);
+      expect(fixture.constants.FACE_RESULT_WAIT_MS).toBe(10_000);
       expect(Object.keys(fixture.resultCodes.statesByCode).sort()).toEqual([
         ...fixture.resultCodes.accepted,
         ...fixture.resultCodes.uncertain,
@@ -1160,7 +1190,7 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
         result: hydrateFixture(fixture.samples.faceOrderEvent.resultAccepted!),
       }));
 
-      // Also verify rejected result sample on a second fresh event, plus revoked & removedByStaff binding samples
+      // Also verify rejected result sample on a second fresh event, plus unboundByStaff & removedByStaff binding samples
       const rejectEventId = '6b5c4d3e-2f1a-4b0c-8d9e-7f6a5b4c3d2e';
       await assertSucceeds(setDoc(doc(dDb, `faceOrderEvents/${rejectEventId}`), hydrateFixture({
         ...pendingEvent,
@@ -1171,7 +1201,7 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
         result: hydrateFixture(fixture.samples.faceOrderEvent.resultRejected!),
       }));
 
-      await assertSucceeds(setDoc(doc(sDb, `faceBindings/${enrollmentId}`), hydrateFixture(fixture.samples.faceBinding.revoked!, requestedAt)));
+      await assertSucceeds(setDoc(doc(sDb, `faceBindings/${enrollmentId}`), hydrateFixture(fixture.samples.faceBinding.unboundByStaff!, requestedAt)));
       await assertSucceeds(setDoc(doc(sDb, `faceBindings/${enrollmentId}`), hydrateFixture(fixture.samples.faceBinding.removedByStaff!, requestedAt)));
 
       // Verify removedByDevice sample on a fresh enrollment
