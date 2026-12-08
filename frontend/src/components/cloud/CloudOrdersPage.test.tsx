@@ -1716,6 +1716,51 @@ describe('CloudOrdersPage', () => {
       expect(repositoryMock.mutateTransaction.mock.calls[0][0]).toMatchObject({ kind: 'CancelRefund', payload: { reason: '學生請假' } });
     });
 
+    it('lets both cancel paths submit without a reason and fills in 取消訂餐 (#756)', async () => {
+      renderComponent();
+      await selectStudent('001');
+      fireEvent.click(screen.getByTestId('open-payment-details-button'));
+      fireEvent.click(within(await screen.findByTestId('detail-row-tx-1')).getByRole('button', { name: '取消' }));
+      await screen.findByTestId('edit-transaction-modal');
+      expect(screen.getByLabelText(/修改理由/).closest('div')).not.toHaveTextContent('必填');
+      expect(screen.getByTestId('submit-edit-button')).toBeEnabled();
+      fireEvent.click(screen.getByTestId('submit-edit-button'));
+      await waitFor(() => expect(repositoryMock.mutateTransaction).toHaveBeenCalledTimes(1));
+      expect(repositoryMock.mutateTransaction.mock.calls[0][0]).toMatchObject({ kind: 'CancelKeepDeposit', payload: { reason: '取消訂餐' } });
+    });
+
+    it('fills in 取消訂餐 for a refunded cancel left blank or only whitespace (#756)', async () => {
+      renderComponent();
+      await selectStudent('001');
+      fireEvent.click(screen.getByTestId('open-payment-details-button'));
+      fireEvent.click(within(await screen.findByTestId('detail-row-tx-1')).getByRole('button', { name: '取消' }));
+      await screen.findByTestId('edit-transaction-modal');
+      fireEvent.click(screen.getByRole('button', { name: '取消訂餐並退還 $100' }));
+      fireEvent.change(screen.getByLabelText(/修改理由/), { target: { value: '   ' } });
+      expect(screen.getByTestId('submit-edit-button')).toBeEnabled();
+      fireEvent.click(screen.getByTestId('submit-edit-button'));
+      await waitFor(() => expect(repositoryMock.mutateTransaction).toHaveBeenCalledTimes(1));
+      expect(repositoryMock.mutateTransaction.mock.calls[0][0]).toMatchObject({ kind: 'CancelRefund', payload: { reason: '取消訂餐' } });
+    });
+
+    it('still requires a reason to correct or void, and shows it as required (#756)', async () => {
+      repositoryMock.loadSnapshot.mockResolvedValue(snapshot({
+        students: [mockStudent('s1', '001', '王小明', 40)],
+        transactions: [{ ...paymentRow('tx-5', 0), type: 'refund', amount: 60, note: '學期結束' }],
+      }));
+      renderComponent();
+      await selectStudent('001');
+      fireEvent.click(screen.getByTestId('open-payment-details-button'));
+      fireEvent.click(within(await screen.findByTestId('detail-row-tx-5')).getByRole('button', { name: '更正' }));
+      await screen.findByTestId('edit-transaction-modal');
+      fireEvent.change(screen.getByLabelText('退款金額'), { target: { value: '50' } });
+      expect(screen.getByLabelText(/修改理由/).closest('div')).toHaveTextContent('必填');
+      expect(screen.getByTestId('submit-edit-button')).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: '作廢（記錯了）' }));
+      expect(screen.getByLabelText(/修改理由/).closest('div')).toHaveTextContent('必填');
+      expect(screen.getByTestId('submit-edit-button')).toBeDisabled();
+    });
+
     it('shows voided rows as 已作廢 without actions and leaves them out of the totals', async () => {
       repositoryMock.loadSnapshot.mockResolvedValue(snapshot({
         transactions: [mockTx('tx-1', 's1', 'bento', 90, 100), { ...paymentRow('tx-9', 50), status: 'voided', revision: 2 }],
