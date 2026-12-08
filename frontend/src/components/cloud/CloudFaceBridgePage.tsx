@@ -25,6 +25,7 @@ import { EmptyState } from '../ui/EmptyState';
 import { HelpTip } from '../ui/HelpTip';
 import { Modal } from '../ui/Modal';
 import { StatusBadge } from '../ui/StatusBadge';
+import { StudentSearchBox } from '../ui/StudentSearchBox';
 import { Toast } from '../ui/Toast';
 import './CloudFaceBridgePage.css';
 
@@ -139,12 +140,6 @@ function resolveTodayEventsDate(
   return getTaiwanDate();
 }
 
-function formatStudentOption(student: CloudStudentRecord): string {
-  return student.status === 'inactive'
-    ? `${student.studentCode} ${student.displayName}（已停用）`
-    : `${student.studentCode} ${student.displayName}`;
-}
-
 export function CloudFaceBridgePage({
   db,
   leaseEpoch,
@@ -157,6 +152,7 @@ export function CloudFaceBridgePage({
   const [bindings, setBindings] = useState<FaceBindingRecord[]>([]);
   const [students, setStudents] = useState<CloudStudentRecord[]>([]);
   const [selections, setSelections] = useState<Record<string, string>>({});
+  const [queries, setQueries] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -394,6 +390,10 @@ export function CloudFaceBridgePage({
           {items.map(binding => {
             const boundStudent = binding.studentId ? studentById.get(binding.studentId) : undefined;
             const selectedStudentId = selections[binding.enrollmentId] ?? '';
+            // A bound row starts with its current account selected; only a different pick shows as a new choice.
+            const chosenStudent = selectedStudentId && !(binding.state === 'bound' && selectedStudentId === binding.studentId)
+              ? studentById.get(selectedStudentId)
+              : undefined;
             const canBind = !submitting && selectedStudentId.length > 0 && studentById.has(selectedStudentId);
             const canRebind = canBind && selectedStudentId !== binding.studentId;
             return (
@@ -426,23 +426,42 @@ export function CloudFaceBridgePage({
                   )}
                 </div>
                 <div className="cloud-face-bridge__controls">
-                  <select
-                    className="cloud-face-bridge__select"
-                    aria-label={`為 ${binding.label} 選擇帳戶`}
-                    value={selectedStudentId}
-                    disabled={submitting}
-                    onChange={event => {
-                      const nextId = event.target.value;
-                      setSelections(prev => ({ ...prev, [binding.enrollmentId]: nextId }));
-                    }}
-                  >
-                    <option value="">請選擇帳戶</option>
-                    {sortedStudents.map(student => (
-                      <option key={student.studentId} value={student.studentId}>
-                        {formatStudentOption(student)}
-                      </option>
-                    ))}
-                  </select>
+                  {chosenStudent ? (
+                    <span className="cloud-face-bridge__chosen">
+                      <span className="cloud-face-bridge__chosen-text">
+                        已選擇：<span className="cloud-face-bridge__code">{chosenStudent.studentCode}</span> {chosenStudent.displayName}
+                        {chosenStudent.status === 'inactive' && <StatusBadge variant="warn">已停用</StatusBadge>}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={submitting}
+                        aria-label={`重新選擇帳戶（${binding.label}）`}
+                        onClick={() => setSelections(prev => ({
+                          ...prev,
+                          [binding.enrollmentId]: binding.state === 'bound' && binding.studentId ? binding.studentId : '',
+                        }))}
+                      >
+                        重新選擇
+                      </Button>
+                    </span>
+                  ) : (
+                    <div className="cloud-face-bridge__search">
+                      <StudentSearchBox
+                        students={sortedStudents}
+                        query={queries[binding.enrollmentId] ?? ''}
+                        onQueryChange={query => setQueries(prev => ({ ...prev, [binding.enrollmentId]: query }))}
+                        onSelect={student => {
+                          setSelections(prev => ({ ...prev, [binding.enrollmentId]: student.studentId }));
+                          setQueries(prev => ({ ...prev, [binding.enrollmentId]: '' }));
+                        }}
+                        idPrefix={`face-search-${binding.enrollmentId}`}
+                        ariaLabel={`為 ${binding.label} 搜尋帳戶（編號、姓名或別名）`}
+                        placeholder="輸入編號、姓名或別名..."
+                        disabled={submitting}
+                      />
+                    </div>
+                  )}
                   {binding.state === 'bound' ? (
                     <Button
                       variant="primary"

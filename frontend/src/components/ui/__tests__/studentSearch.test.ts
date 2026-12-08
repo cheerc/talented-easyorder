@@ -22,9 +22,9 @@ describe('filterStudents', () => {
     expect(filterStudents(roster, '   ')).toEqual([]);
   });
 
-  it('puts the normalized exact code first, then other code substrings', () => {
+  it('puts the normalized exact code first, then other code substrings (full-width input only matches exactly)', () => {
     expect(filterStudents(roster, '12').map(s => s.studentCode)).toEqual(['012', '120']);
-    expect(filterStudents(roster, '１２').map(s => s.studentCode)).toEqual(['012', '120']);
+    expect(filterStudents(roster, '１２').map(s => s.studentCode)).toEqual(['012']);
   });
 
   it('matches names and aliases case-insensitively', () => {

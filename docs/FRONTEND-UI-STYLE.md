@@ -39,6 +39,7 @@
 - `HelpTip`：圓形「?」。滑鼠移上、Tab 聚焦、點擊（固定開啟）皆可開；Esc 或點外面關。Esc 只在說明開啟時攔截並保留焦點，說明沒開時照常傳給全域鍵盤處理（F 鍵、Alt+數字、Esc）。放在 `Modal` 內也一樣：說明開啟時第一次 Esc 只關說明，下一次 Esc 才照 Modal 原流程（關閉，或先跳出捨棄確認）。氣泡在按鈕下方，不遮住觸發點；靠近視窗左右邊緣時水平位移（`--help-tip-shift`，邊距 `.5rem`），留在視窗內；內容的 `\n` 會換行。
 - `Callout`：`variant: 'warn' | 'ok' | 'info'`，圖示＋文字，可放子元素（例如日期 chip）。
 - `ActionCard`：整張是一個 `<button>`，圖示、標題、說明、動作膠囊、`Kbd`；accessible name 是「標題，說明，動作」，不含 Kbd。唯一的 `layout` 屬性：`hero`（預設，依 F1 mockup 置中直排、虛線強調色外框，用在整頁被擋住時）、`inline`（橫排，膠囊緊接文字，用在資訊列內的小卡）。
+- `StudentSearchBox`（搭配 `studentSearch.ts` 的 `filterStudents`）：輸入編號、姓名或別名即時查找帳戶，F1 訂餐與刷臉平板綁定共用；↑↓ 移動、Enter 選取，IME 組字中不處理，正規化編號完全相符者排最前、最多顯示 10 筆。同頁多個實例要給不同的 `idPrefix`。
 - `StatTile`：標籤＋大數字（等寬）；`warn` 只給需要處理的數字。
 - `DateField`：單日「營業日」控制項，F1／F2／F3 共用，標籤固定為「營業日」；外觀取 F2 日結日期列（等寬字、`--t-lg`、最小高度 3rem）。三種變體：`date`（原生日期，輸入中不載入、Enter 或離開欄位才確認，滑鼠選日期立刻確認）、`select`（選項由頁面提供，F1 用）、`static`（唯讀、同外觀）；右側 `status` slot 由頁面放狀態徽章與今天／過去日期／未來日期；`size="compact"` 給較小的標題列。新頁面要選單日營業日時用它，不要自己寫日期列。
 - 營業日顯示：畫面上當標題、表格日期欄、日期 chip、選項或橫幅開頭的營業日，一律用 `formatBusinessDate`（`utils/businessDate.ts`）顯示成 `YYYY-MM-DD（五）`（全形括號）；CSV、檔名、`aria-label`、命令標籤、句中日期與原生日期欄維持純 `YYYY-MM-DD`。

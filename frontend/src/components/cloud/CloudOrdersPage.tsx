@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { Firestore } from 'firebase/firestore';
 import { Kbd } from '../ui/Kbd';
+import { StudentSearchBox } from '../ui/StudentSearchBox';
 import { isCompositionKey } from '../navigationKeys';
 import { Button } from '../ui/Button';
 import { Toast } from '../ui/Toast';
@@ -13,7 +14,6 @@ import { CalendarPlus, UtensilsCrossed } from 'lucide-react';
 import { CommandProgress } from '../ui/CommandProgress';
 import type { CommandReceipt, CommandResult } from '../../domain/cloudCommands';
 import type { PendingReceiptCheck } from '../../firebase/cloudCommandRepository';
-import { normalizeStudentCode } from '../../domain/student';
 import { expectedCashFromTotals } from '../../domain/cloudLedgerProjection';
 import {
   applyTransactionMutation,
@@ -414,7 +414,6 @@ function editDraftFor(tx: CloudOrderTransactionRecord, action: EditAction): Edit
   };
 }
 
-/** Builds the mutation the edit form describes; amounts are checked here, the reason only on submit. */
 /** Cancelling an order is routine, so its reason is optional; the ledger command still needs a non-empty one. */
 const CANCEL_DEFAULT_REASON = '取消訂餐';
 
@@ -422,6 +421,7 @@ function isCancelAction(action: EditDraft['action']): boolean {
   return action === 'cancel-keep' || action === 'cancel-refund';
 }
 
+/** Builds the mutation the edit form describes; amounts are checked here, the reason only on submit. */
 function editMutation(tx: CloudOrderTransactionRecord, edit: EditDraft): TransactionMutationPayload | { error: string } {
   const reason = edit.reason.trim();
   if (edit.action === 'void') return { kind: 'VoidTransaction', payload: { reason } };
@@ -537,7 +537,6 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
   const focusSearchRef = useRef(false);
   const focusOtherRef = useRef(false);
   const focusAmountRef = useRef(false);
-  const [highlight, setHighlight] = useState(0);
   // 窄寬時右欄收合成可展開區塊；寬螢幕由 CSS 直接顯示，不受此狀態影響。
   const [sideOpen, setSideOpen] = useState(false);
 
@@ -877,21 +876,6 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
   );
   const selectedOrderCount = selectedTransactions.filter(tx => tx.type === 'order').length;
 
-  const filteredStudents = useMemo(() => {
-    const q = page.search.trim().toLowerCase();
-    if (!q || !snapshot) return [];
-    const norm = normalizeStudentCode(q);
-    const normCode = norm.ok ? norm.code : '';
-    const matches = snapshot.students.filter(student =>
-      (normCode && student.studentCode === normCode)
-      || student.studentCode.includes(q)
-      || student.displayName.toLowerCase().includes(q)
-      || student.aliases.some(alias => alias.toLowerCase().includes(q)));
-    return matches.sort((a, b) => Number(b.studentCode === normCode) - Number(a.studentCode === normCode));
-  }, [page.search, snapshot]);
-  const visibleStudents = filteredStudents.slice(0, 10);
-  const activeIndex = Math.min(highlight, Math.max(visibleStudents.length - 1, 0));
-
   useEffect(() => {
     if (page.selectedStudentId) amountInputRef.current?.focus();
     else if (focusSearchRef.current) { focusSearchRef.current = false; searchInputRef.current?.focus(); }
@@ -917,9 +901,6 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
       amountInputRef.current?.focus();
     }
   }, [page.mode]);
-  useEffect(() => {
-    document.getElementById(`cloud-search-option-${activeIndex}`)?.scrollIntoView?.({ block: 'nearest' });
-  }, [activeIndex, page.search]);
 
   const recentAccounts = useMemo(() => {
     const seen = new Set<string>();
@@ -1594,10 +1575,11 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
       return;
     }
     const reason = page.edit.reason.trim();
-    if ((!reason && !isCancelAction(page.edit.action)) || reason.length > 500) {
+    const reasonOptional = isCancelAction(page.edit.action);
+    if ((!reason && !reasonOptional) || reason.length > 500) {
       setPageStateRaw(previous => ({
         ...previous,
-        actionError: isCancelAction(page.edit?.action ?? 'correct') ? '理由不能超過 500 字' : '理由必填，且不能超過 500 字',
+        actionError: reasonOptional ? '理由不能超過 500 字' : '理由必填，且不能超過 500 字',
       }));
       return;
     }
@@ -1712,7 +1694,6 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
       }
       if (!pageState.selectedStudentId && !pageState.cashOpen && !editable && tag !== 'button' && /^[0-9]$/.test(event.key)) {
         event.preventDefault();
-        setHighlight(0);
         setPageStateRaw(previous => ({ ...previous, search: previous.search + event.key }));
         searchInputRef.current?.focus();
         return;
@@ -1959,65 +1940,26 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
                       <label className="cloud-orders__search-label" htmlFor="cloud-student-search">搜尋學員</label>
                       <HelpTip label="搜尋鍵盤操作說明">{'↑↓ 選擇\nEnter 確認\nEsc 清除'}</HelpTip>
                     </div>
-                    <div className="cloud-orders__search-field">
-                      <span className="cloud-orders__search-prefix mono" aria-hidden="true">#</span>
-                      <input
-                        id="cloud-student-search"
-                        ref={searchInputRef}
-                        className="cloud-orders__search-input mono"
-                        type="text"
-                        placeholder="輸入編號、姓名或別名..."
-                        value={page.search}
-                        onChange={event => {
-                          const value = event.target.value;
-                          setHighlight(0);
-                          setPageStateRaw(previous => ({ ...previous, search: value }));
-                        }}
-                        aria-label="搜尋編號、姓名或別名"
-                        autoComplete="off"
-                        role="combobox"
-                        aria-expanded={visibleStudents.length > 0}
-                        aria-controls="cloud-search-results"
-                        aria-activedescendant={visibleStudents.length ? `cloud-search-option-${activeIndex}` : undefined}
-                        onKeyDown={event => {
-                          if (event.defaultPrevented || event.repeat || isCompositionKey(event.nativeEvent)
-                            || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
-                          if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && visibleStudents.length) {
-                            event.preventDefault();
-                            setHighlight(index => Math.max(0, Math.min(visibleStudents.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1))));
-                          } else if (event.key === 'Enter' && visibleStudents.length) {
-                            event.preventDefault(); event.stopPropagation(); selectStudent(visibleStudents[activeIndex]);
-                          }
-                        }}
-                        disabled={busy}
-                      />
-                      <span className="cloud-orders__search-enter" aria-hidden="true"><Kbd>Enter</Kbd></span>
-                    </div>
-                    {filteredStudents.length > 0 && (
-                      <ul id="cloud-search-results" className="cloud-orders__search-dropdown" role="listbox">
-                        {visibleStudents.map((student, index) => (
-                          <li
-                            key={student.studentId}
-                            id={`cloud-search-option-${index}`}
-                            data-highlighted={index === activeIndex}
-                            className={`cloud-orders__search-item ${student.status === 'inactive' ? 'cloud-orders__search-item--inactive' : ''}`}
-                            onClick={() => selectStudent(student)}
-                            data-testid={`search-result-${student.studentCode}`}
-                            role="option"
-                            aria-selected={index === activeIndex}
-                          >
-                            <span className="cloud-orders__search-item-name">
-                              <strong className="mono">{student.studentCode}</strong> {student.displayName}
-                              {student.status === 'inactive' && <span className="cloud-orders__student-badge">已停用</span>}
-                            </span>
-                            <span className="cloud-orders__search-item-balance mono">{student.currentBalance < 0 ? formatAccountBalanceText(student.currentBalance) : `結餘 ${formatAccountBalance(student.currentBalance)}`}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {page.search.trim() && visibleStudents.length === 0 && (
-                      <p className="cloud-orders__hint" role="status">沒有符合的帳戶</p>
-                    )}
+                    <StudentSearchBox
+                      students={snapshot?.students ?? []}
+                      query={page.search}
+                      onQueryChange={value => setPageStateRaw(previous => ({ ...previous, search: value }))}
+                      onSelect={selectStudent}
+                      idPrefix="cloud-search"
+                      inputId="cloud-student-search"
+                      inputRef={searchInputRef}
+                      ariaLabel="搜尋編號、姓名或別名"
+                      placeholder="輸入編號、姓名或別名..."
+                      disabled={busy}
+                      testIdPrefix="search-result-"
+                      fieldClassName="cloud-orders__search-field"
+                      inputClassName="cloud-orders__search-input mono"
+                      fieldPrefix={<span className="cloud-orders__search-prefix mono" aria-hidden="true">#</span>}
+                      fieldSuffix={<span className="cloud-orders__search-enter" aria-hidden="true"><Kbd>Enter</Kbd></span>}
+                      renderMeta={student => (
+                        <span className="cloud-orders__search-item-balance mono">{student.currentBalance < 0 ? formatAccountBalanceText(student.currentBalance) : `結餘 ${formatAccountBalance(student.currentBalance)}`}</span>
+                      )}
+                    />
                   </div>
                   {!page.cashOpen && (
                     <div className="cloud-orders__actions">

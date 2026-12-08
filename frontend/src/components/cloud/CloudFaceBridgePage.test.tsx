@@ -662,7 +662,7 @@ describe('CloudFaceBridgePage', () => {
       expect(within(rowOf(/待綁甲/)).getAllByRole('option').map(option => option.textContent)).toEqual(['001 合成學生甲']);
       await user.clear(first);
       await user.type(first, '學生');
-      expect(within(rowOf(/待綁甲/)).getAllByRole('option')).toHaveLength(2);
+      expect(within(rowOf(/待綁甲/)).getAllByRole('option')).toHaveLength(3);
       await user.type(second, '學生');
 
       const ids = [...document.querySelectorAll('[id]')].map(element => element.id);
@@ -687,7 +687,7 @@ describe('CloudFaceBridgePage', () => {
       await user.keyboard('{Enter}');
 
       expect(screen.queryByRole('combobox', { name: /待綁甲/ })).toBeNull();
-      expect(screen.getByText(/已選擇：002 合成學生乙/)).toBeVisible();
+      expect(document.querySelector('.cloud-face-bridge__chosen-text')).toHaveTextContent('已選擇：002 合成學生乙');
       expect(screen.getByRole('button', { name: '綁定帳戶' })).toBeEnabled();
 
       await user.click(screen.getByRole('button', { name: /重新選擇帳戶/ }));

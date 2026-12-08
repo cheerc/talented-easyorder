@@ -1,0 +1,95 @@
+/* Shared account search (F1 ordering, face binding). Field and input defaults use :where() so a page's own
+   field/input class (F1's larger one) always wins regardless of CSS load order. */
+:where(.student-search__field) {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 2.5rem;
+  padding: 0 var(--s3);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+
+.student-search__field:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+:where(.student-search__input) {
+  flex: 1;
+  min-width: 0;
+  padding: var(--s1) 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--t-sm);
+}
+
+.student-search__input {
+  outline: none;
+}
+
+.student-search__dropdown {
+  position: absolute;
+  top: calc(100% - 0.5rem);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 20rem;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+}
+
+.student-search__item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid var(--line-2);
+  cursor: pointer;
+}
+
+.student-search__item:last-child {
+  border-bottom: none;
+}
+
+.student-search__item:hover,
+.student-search__item[data-highlighted="true"] {
+  background: var(--line-2);
+  border-left-color: var(--accent);
+}
+
+.student-search__item--inactive {
+  opacity: 0.6;
+}
+
+.student-search__name {
+  font-size: var(--t-md);
+}
+
+.student-search__badge {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 1px 0.625rem;
+  border-radius: 999px;
+  background: var(--danger-soft);
+  color: var(--ink);
+  border: 1px solid var(--danger);
+  font-size: var(--t-xs);
+  font-weight: 500;
+}
+
+.student-search__hint {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--ink-hint);
+}
