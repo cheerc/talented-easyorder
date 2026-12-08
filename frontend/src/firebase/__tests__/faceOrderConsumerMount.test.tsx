@@ -311,7 +311,7 @@ vi.mock('../faceBridgeRepository', async importOriginal => {
       listBindings: mocks.listBindings,
       readBinding: mocks.readBinding,
       bindEnrollment: vi.fn(),
-      revokeBinding: vi.fn(),
+      unbindBinding: vi.fn(),
       removeBinding: vi.fn(),
       readDevice: mocks.readDevice,
       readStation: mocks.readStation,

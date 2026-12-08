@@ -92,7 +92,7 @@ export interface BindEnrollmentInput {
   leaseEpoch: number;
 }
 
-export interface RevokeBindingInput {
+export interface UnbindBindingInput {
   enrollmentId: string;
   expectedBindingRevision: number;
   leaseEpoch: number;
@@ -106,7 +106,7 @@ export interface RemoveBindingInput {
 
 export interface FaceBindingMutationResult {
   enrollmentId: string;
-  state: Exclude<FaceBindingState, 'pending'>;
+  state: Extract<FaceBindingState, 'bound' | 'pending' | 'removed'>;
   studentId: string | null;
   bindingRevision: number;
 }
@@ -551,12 +551,12 @@ export async function bindEnrollment(
 }
 
 /**
- * Revokes a face binding using the exact `expectedBindingRevision` and current `leaseEpoch`.
- * Never auto-retries with a newer revision.
+ * Unbinds a face binding (`bound`/legacy `revoked` → `pending`, `studentId` cleared) using the exact
+ * `expectedBindingRevision` and current `leaseEpoch`. Never auto-retries with a newer revision.
  */
-export async function revokeBinding(
+export async function unbindBinding(
   db: Firestore,
-  input: RevokeBindingInput,
+  input: UnbindBindingInput,
   options: FaceBridgeRepositoryOptions = {},
 ): Promise<FaceBindingMutationResult> {
   try {
@@ -570,13 +570,13 @@ export async function revokeBinding(
       input.leaseEpoch,
       null,
       {
-        state: 'revoked',
+        state: 'pending',
         studentId: null,
       },
     );
     return {
       enrollmentId: input.enrollmentId,
-      state: 'revoked',
+      state: 'pending',
       studentId: null,
       bindingRevision: nextRevision,
     };
@@ -1251,7 +1251,7 @@ export function createFaceBridgeRepository(
     listBindings: () => listBindings(db, options),
     readBinding: (enrollmentId: string) => readBinding(db, enrollmentId, options),
     bindEnrollment: (input: BindEnrollmentInput) => bindEnrollment(db, input, options),
-    revokeBinding: (input: RevokeBindingInput) => revokeBinding(db, input, options),
+    unbindBinding: (input: UnbindBindingInput) => unbindBinding(db, input, options),
     removeBinding: (input: RemoveBindingInput) => removeBinding(db, input, options),
     readDevice: (deviceUid: string) => readDevice(db, deviceUid, options),
     readStation: () => readStation(db, options),
