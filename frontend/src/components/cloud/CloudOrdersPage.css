@@ -183,52 +183,6 @@
   color: var(--ink-hint);
 }
 
-.cloud-orders__search-dropdown {
-  position: absolute;
-  top: calc(100% - 0.5rem);
-  left: 0;
-  right: 0;
-  z-index: 20;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  max-height: 20rem;
-  overflow-y: auto;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  box-shadow: var(--shadow);
-}
-
-.cloud-orders__search-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 1rem;
-  padding: 0.75rem 1rem;
-  border-left: 3px solid transparent;
-  border-bottom: 1px solid var(--line-2);
-  cursor: pointer;
-}
-
-.cloud-orders__search-item:last-child {
-  border-bottom: none;
-}
-
-.cloud-orders__search-item:hover,
-.cloud-orders__search-item[data-highlighted="true"] {
-  background: var(--line-2);
-  border-left-color: var(--accent);
-}
-
-.cloud-orders__search-item--inactive {
-  opacity: 0.6;
-}
-
-.cloud-orders__search-item-name {
-  font-size: var(--t-md);
-}
-
 .cloud-orders__search-item-balance {
   font-size: var(--t-md);
   font-variant-numeric: tabular-nums;

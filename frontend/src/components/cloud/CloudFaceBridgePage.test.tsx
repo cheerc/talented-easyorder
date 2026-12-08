@@ -101,6 +101,7 @@ const STUDENT_2: CloudStudentRecord = {
   studentId: '22222222-2222-4222-8222-222222222222',
   studentCode: '002',
   displayName: '合成學生乙',
+  aliases: ['阿乙'],
 };
 
 const STUDENT_INACTIVE: CloudStudentRecord = {
@@ -136,6 +137,15 @@ function makeBinding(overrides: Partial<FaceBindingRecord> = {}): FaceBindingRec
     decidedAtMs: null,
     ...overrides,
   };
+}
+
+/** Types into the row's account search box and clicks the matching result; returns the row element. */
+async function pickAccount(user: ReturnType<typeof userEvent.setup>, name: RegExp, student: CloudStudentRecord): Promise<HTMLElement> {
+  const input = await screen.findByRole('combobox', { name });
+  const row = input.closest('li') as HTMLElement;
+  await user.type(input, student.studentCode);
+  await user.click(await within(row).findByRole('option', { name: new RegExp(student.displayName) }));
+  return row;
 }
 
 describe('CloudFaceBridgePage', () => {
@@ -191,9 +201,7 @@ describe('CloudFaceBridgePage', () => {
     expect(screen.getByText('已停用丙')).toBeVisible();
 
     // Select student and open confirm dialog
-    const select = screen.getByRole('combobox', { name: /待綁甲/ });
-    await user.selectOptions(select, STUDENT_1.studentId);
-    const pendingRow = select.closest('li, tr') as HTMLElement;
+    const pendingRow = await pickAccount(user, /待綁甲/, STUDENT_1);
     await user.click(within(pendingRow).getByRole('button', { name: '綁定帳戶' }));
 
     const dialog = screen.getByRole('dialog');
@@ -237,9 +245,7 @@ describe('CloudFaceBridgePage', () => {
 
     render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
 
-    const select = await screen.findByRole('combobox', { name: /平板乙/ });
-    await user.selectOptions(select, STUDENT_INACTIVE.studentId);
-    const row = select.closest('li, tr') as HTMLElement;
+    const row = await pickAccount(user, /平板乙/, STUDENT_INACTIVE);
     await user.click(within(row).getByRole('button', { name: '綁定帳戶' }));
 
     const dialog = screen.getByRole('dialog');
@@ -270,9 +276,7 @@ describe('CloudFaceBridgePage', () => {
 
     render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
 
-    const select = await screen.findByRole('combobox', { name: /舊平板名/ });
-    await user.selectOptions(select, STUDENT_1.studentId);
-    const row = select.closest('li, tr') as HTMLElement;
+    const row = await pickAccount(user, /舊平板名/, STUDENT_1);
     await user.click(within(row).getByRole('button', { name: '綁定帳戶' }));
 
     const dialog = screen.getByRole('dialog');
@@ -320,9 +324,7 @@ describe('CloudFaceBridgePage', () => {
     render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
 
     // Rebind 001 -> 002
-    const select = await screen.findByRole('combobox', { name: /已綁甲/ });
-    await user.selectOptions(select, STUDENT_2.studentId);
-    const row = select.closest('li, tr') as HTMLElement;
+    const row = await pickAccount(user, /已綁甲/, STUDENT_2);
     await user.click(within(row).getByRole('button', { name: '改綁帳戶' }));
     expect(within(screen.getByRole('dialog')).getByText(/已綁甲 → 002 合成學生乙/)).toBeVisible();
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認改綁' }));
@@ -378,9 +380,7 @@ describe('CloudFaceBridgePage', () => {
 
     render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" onNavigationStateChange={onNavChange} />);
 
-    const select = await screen.findByRole('combobox', { name: /失權測試/ });
-    await user.selectOptions(select, STUDENT_1.studentId);
-    const row = select.closest('li, tr') as HTMLElement;
+    const row = await pickAccount(user, /失權測試/, STUDENT_1);
     await user.click(within(row).getByRole('button', { name: '綁定帳戶' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認綁定' }));
 
@@ -404,9 +404,7 @@ describe('CloudFaceBridgePage', () => {
 
     render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" onNavigationStateChange={onNavChange} />);
 
-    const select = await screen.findByRole('combobox', { name: /離線測試/ });
-    await user.selectOptions(select, STUDENT_1.studentId);
-    const row = select.closest('li, tr') as HTMLElement;
+    const row = await pickAccount(user, /離線測試/, STUDENT_1);
     await user.click(within(row).getByRole('button', { name: '綁定帳戶' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認綁定' }));
 
@@ -637,5 +635,100 @@ describe('CloudFaceBridgePage', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('account search (same lookup as F1)', () => {
+    const rowOf = (name: RegExp) => screen.getByRole('combobox', { name }).closest('li') as HTMLElement;
+
+    it('finds accounts by code, name or alias, and each row keeps its own query and unique element ids', async () => {
+      const user = userEvent.setup();
+      mocks.listBindings.mockResolvedValue([
+        makeBinding({ enrollmentId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d', label: '待綁甲' }),
+        makeBinding({ enrollmentId: 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e', label: '待綁乙' }),
+      ]);
+      render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+
+      const first = await screen.findByRole('combobox', { name: /待綁甲/ });
+      const second = screen.getByRole('combobox', { name: /待綁乙/ });
+      expect(screen.queryByRole('option')).toBeNull();
+
+      await user.type(first, '阿乙');
+      expect(within(rowOf(/待綁甲/)).getByRole('option', { name: /002 合成學生乙/ })).toBeVisible();
+      expect(within(rowOf(/待綁乙/)).queryByRole('option')).toBeNull();
+      expect(second).toHaveValue('');
+
+      await user.clear(first);
+      await user.type(first, '1');
+      expect(within(rowOf(/待綁甲/)).getAllByRole('option').map(option => option.textContent)).toEqual(['001 合成學生甲']);
+      await user.clear(first);
+      await user.type(first, '學生');
+      expect(within(rowOf(/待綁甲/)).getAllByRole('option')).toHaveLength(3);
+      await user.type(second, '學生');
+
+      const ids = [...document.querySelectorAll('[id]')].map(element => element.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      const listbox = within(rowOf(/待綁乙/)).getByRole('listbox');
+      expect(second).toHaveAttribute('aria-controls', listbox.id);
+      expect(second).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it('moves with ArrowDown, selects with Enter, ignores Enter while an IME is composing, and can be cleared', async () => {
+      const user = userEvent.setup();
+      mocks.listBindings.mockResolvedValue([makeBinding({ label: '待綁甲' })]);
+      render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+
+      const input = await screen.findByRole('combobox', { name: /待綁甲/ });
+      await user.type(input, '學生');
+      fireEvent.keyDown(input, { key: 'Enter', isComposing: true, keyCode: 229 });
+      expect(within(rowOf(/待綁甲/)).getAllByRole('option')).toHaveLength(3);
+
+      await user.keyboard('{ArrowDown}');
+      expect(within(rowOf(/待綁甲/)).getByRole('option', { name: /002/ })).toHaveAttribute('aria-selected', 'true');
+      await user.keyboard('{Enter}');
+
+      expect(screen.queryByRole('combobox', { name: /待綁甲/ })).toBeNull();
+      expect(document.querySelector('.cloud-face-bridge__chosen-text')).toHaveTextContent('已選擇：002 合成學生乙');
+      expect(screen.getByRole('button', { name: '綁定帳戶' })).toBeEnabled();
+
+      await user.click(screen.getByRole('button', { name: /重新選擇帳戶/ }));
+      expect(await screen.findByRole('combobox', { name: /待綁甲/ })).toHaveValue('');
+      expect(screen.getByRole('button', { name: '綁定帳戶' })).toBeDisabled();
+    });
+
+    it('starts a bound row on its current account; rebinding needs a different pick and can be undone', async () => {
+      const user = userEvent.setup();
+      mocks.listBindings.mockResolvedValue([makeBinding({
+        label: '已綁甲',
+        state: 'bound',
+        studentId: STUDENT_1.studentId,
+        bindingRevision: 2,
+        decisionLeaseEpoch: 7,
+      })]);
+      render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+
+      const input = await screen.findByRole('combobox', { name: /已綁甲/ });
+      expect(screen.getByRole('button', { name: '改綁帳戶' })).toBeDisabled();
+      expect(document.querySelector('.cloud-face-bridge__chosen')).toBeNull();
+
+      await user.type(input, '001');
+      await user.click(within(rowOf(/已綁甲/)).getByRole('option', { name: /001/ }));
+      expect(screen.getByRole('button', { name: '改綁帳戶' })).toBeDisabled();
+
+      const row = await pickAccount(user, /已綁甲/, STUDENT_2);
+      expect(within(row).getByRole('button', { name: '改綁帳戶' })).toBeEnabled();
+      await user.click(within(row).getByRole('button', { name: /重新選擇帳戶/ }));
+      expect(await screen.findByRole('combobox', { name: /已綁甲/ })).toBeVisible();
+      expect(screen.getByRole('button', { name: '改綁帳戶' })).toBeDisabled();
+    });
+
+    it('says when nothing matches and keeps binding disabled', async () => {
+      const user = userEvent.setup();
+      mocks.listBindings.mockResolvedValue([makeBinding({ label: '待綁甲' })]);
+      render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+
+      await user.type(await screen.findByRole('combobox', { name: /待綁甲/ }), '999');
+      expect(screen.getByText('沒有符合的帳戶')).toBeVisible();
+      expect(screen.getByRole('button', { name: '綁定帳戶' })).toBeDisabled();
+    });
   });
 });

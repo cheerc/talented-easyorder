@@ -238,22 +238,23 @@
   gap: var(--s2);
 }
 
-.cloud-face-bridge__select {
-  min-width: 13rem;
-  min-height: 2.5rem;
-  padding-left: var(--s3);
-  padding-top: var(--s1);
-  padding-bottom: var(--s1);
-  font-size: var(--t-sm);
-  color: var(--ink);
-  background-color: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
+.cloud-face-bridge__search {
+  position: relative;
+  width: 16rem;
 }
 
-.cloud-face-bridge__select:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+.cloud-face-bridge__chosen {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t-sm);
+}
+
+.cloud-face-bridge__chosen-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
 }
 
 .cloud-face-bridge__modal-body {

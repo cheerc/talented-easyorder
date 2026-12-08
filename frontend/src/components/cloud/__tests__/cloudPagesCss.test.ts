@@ -33,7 +33,7 @@ const INDEX_CSS = resolve(process.cwd(), 'src/index.css');
 // 硬寫 px 字級檢查清單（#648 P1）：新 ui 元件 CSS 與 token／等比放大 CSS。
 // 每個雲端頁在改版 Phase 完成時，必須把自己的頁面 CSS 加進 FONT_SIZE_CHECKED_CLOUD_CSS；
 // P8 結束時所有雲端頁 CSS 都要在清單內（見 docs/FRONTEND-UI-STYLE.md）。
-const FONT_SIZE_CHECKED_UI_CSS = ['HelpTip.css', 'Callout.css', 'ActionCard.css', 'StatTile.css', 'DateField.css'];
+const FONT_SIZE_CHECKED_UI_CSS = ['HelpTip.css', 'Callout.css', 'ActionCard.css', 'StatTile.css', 'DateField.css', 'StudentSearchBox.css'];
 const FONT_SIZE_CHECKED_CLOUD_CSS: string[] = ['CloudBackupPage.css', 'CloudFaceBridgePage.css', 'CloudOrdersPage.css', 'CloudReportPage.css', 'CloudDayClosePage.css', 'CloudDayVendorsPage.css', 'CloudDayVendorForms.css', 'CloudDiagnosticsPage.css', 'CloudStudentsPage.css', 'CloudAccountHistoryPage.css', 'CloudLedgerAnomaliesPage.css', 'CloudPendingRecoveryBoundary.css', 'LedgerUnclosedBanner.css', 'DataUpdatedNotice.css'];
 const FONT_SIZE_CHECKED_STYLES_CSS = ['data-table.css'];
 
