@@ -415,11 +415,18 @@ function editDraftFor(tx: CloudOrderTransactionRecord, action: EditAction): Edit
 }
 
 /** Builds the mutation the edit form describes; amounts are checked here, the reason only on submit. */
+/** Cancelling an order is routine, so its reason is optional; the ledger command still needs a non-empty one. */
+const CANCEL_DEFAULT_REASON = '取消訂餐';
+
+function isCancelAction(action: EditDraft['action']): boolean {
+  return action === 'cancel-keep' || action === 'cancel-refund';
+}
+
 function editMutation(tx: CloudOrderTransactionRecord, edit: EditDraft): TransactionMutationPayload | { error: string } {
   const reason = edit.reason.trim();
   if (edit.action === 'void') return { kind: 'VoidTransaction', payload: { reason } };
-  if (edit.action === 'cancel-keep') return { kind: 'CancelKeepDeposit', payload: { reason } };
-  if (edit.action === 'cancel-refund') return { kind: 'CancelRefund', payload: { reason } };
+  if (edit.action === 'cancel-keep') return { kind: 'CancelKeepDeposit', payload: { reason: reason || CANCEL_DEFAULT_REASON } };
+  if (edit.action === 'cancel-refund') return { kind: 'CancelRefund', payload: { reason: reason || CANCEL_DEFAULT_REASON } };
   const note = edit.note.trim();
   // Expense and refund rows keep a non-empty note (their reason); Rules refuse an empty one.
   if (!note && (tx.type === 'expense' || tx.type === 'refund')) {
@@ -1587,8 +1594,11 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
       return;
     }
     const reason = page.edit.reason.trim();
-    if (!reason || reason.length > 500) {
-      setPageStateRaw(previous => ({ ...previous, actionError: '理由必填，且不能超過 500 字' }));
+    if ((!reason && !isCancelAction(page.edit.action)) || reason.length > 500) {
+      setPageStateRaw(previous => ({
+        ...previous,
+        actionError: isCancelAction(page.edit?.action ?? 'correct') ? '理由不能超過 500 字' : '理由必填，且不能超過 500 字',
+      }));
       return;
     }
     const label = editTransaction.studentId === CASHIER_ID
@@ -2660,11 +2670,13 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
               )}
 
               <div className="cloud-orders__field">
-                <label htmlFor="edit-reason">修改理由（必填，會留在稽核紀錄）</label>
+                <label htmlFor="edit-reason">
+                  {isCancelAction(page.edit.action) ? '修改理由（選填，會留在稽核紀錄）' : '修改理由（必填，會留在稽核紀錄）'}
+                </label>
                 <input
                   id="edit-reason"
                   type="text"
-                  placeholder="例如：收款金額記錯"
+                  placeholder={isCancelAction(page.edit.action) ? `不填會記為「${CANCEL_DEFAULT_REASON}」` : '例如：收款金額記錯'}
                   value={page.edit.reason}
                   onChange={event => updateEdit({ reason: event.target.value })}
                   maxLength={500}
@@ -2693,7 +2705,7 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
               <div className="cloud-orders__actions">
                 <Button
                   type="submit"
-                  disabled={!page.edit.reason.trim() || Boolean(orderingBlocked) || (editPreview !== null && 'error' in editPreview)}
+                  disabled={(!page.edit.reason.trim() && !isCancelAction(page.edit.action)) || Boolean(orderingBlocked) || (editPreview !== null && 'error' in editPreview)}
                   data-testid="submit-edit-button"
                 >
                   {page.edit.action === 'correct' ? '確認更正' : page.edit.action === 'void' ? '確認作廢' : '確認取消'}
