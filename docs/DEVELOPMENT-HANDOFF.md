@@ -1,5 +1,9 @@
 # 正式後端逐 PR 開發交接
 
+## 2026-12-08 刷臉綁定生命週期（契約 v2）接手點
+
+Owner 2026-12-08 決定：#751「停用綁定」併入「取消綁定」、#752 櫃台移除須連帶刪除平板本機註冊、#753 平板等待與櫃台接手期限都改 10 秒。依計畫分支 `claude/project-thread-frsm97` 的 `docs/superpowers/plans/2026-12-08-face-binding-lifecycle-plan.md` 分四階段；**Phase 1（本次 Docs PR）只修訂[串接契約](superpowers/specs/faceorder-handoff-spec.md)為 v2，未改 Rules、程式或平板。** Phase 2（EasyOrder Rules／UI，High-Risk）須待 #754 與 Phase 1 合併後另案進行；Phase 3（FaceOrder）、Phase 4（`firebase-test` 實機驗收）各自需要新的指示。未授權 `firebase-production`、P8、P9。
+
 ## 2026-12-08 FaceOrder 實體平板驗收（firebase-test）
 
 串接 P0a–P7 已實作。依整合計畫 `plan/faceorder-easyorder-integration` @ `7329bdc55145458e759e4c3365c28996f4ea457c` §5.4，已於 `firebase-test` 完成下列實體 Android 平板端到端驗收情境。此節為 FaceOrder 最新接手點；下方各階段接手點保留為歷史紀錄。行為契約見[刷臉訂餐串接契約](superpowers/specs/faceorder-handoff-spec.md)。
