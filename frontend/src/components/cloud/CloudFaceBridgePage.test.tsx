@@ -695,6 +695,32 @@ describe('CloudFaceBridgePage', () => {
       expect(screen.getByRole('button', { name: '綁定帳戶' })).toBeDisabled();
     });
 
+    it('starts a bound row on its current account; rebinding needs a different pick and can be undone', async () => {
+      const user = userEvent.setup();
+      mocks.listBindings.mockResolvedValue([makeBinding({
+        label: '已綁甲',
+        state: 'bound',
+        studentId: STUDENT_1.studentId,
+        bindingRevision: 2,
+        decisionLeaseEpoch: 7,
+      })]);
+      render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+
+      const input = await screen.findByRole('combobox', { name: /已綁甲/ });
+      expect(screen.getByRole('button', { name: '改綁帳戶' })).toBeDisabled();
+      expect(document.querySelector('.cloud-face-bridge__chosen')).toBeNull();
+
+      await user.type(input, '001');
+      await user.click(within(rowOf(/已綁甲/)).getByRole('option', { name: /001/ }));
+      expect(screen.getByRole('button', { name: '改綁帳戶' })).toBeDisabled();
+
+      const row = await pickAccount(user, /已綁甲/, STUDENT_2);
+      expect(within(row).getByRole('button', { name: '改綁帳戶' })).toBeEnabled();
+      await user.click(within(row).getByRole('button', { name: /重新選擇帳戶/ }));
+      expect(await screen.findByRole('combobox', { name: /已綁甲/ })).toBeVisible();
+      expect(screen.getByRole('button', { name: '改綁帳戶' })).toBeDisabled();
+    });
+
     it('says when nothing matches and keeps binding disabled', async () => {
       const user = userEvent.setup();
       mocks.listBindings.mockResolvedValue([makeBinding({ label: '待綁甲' })]);

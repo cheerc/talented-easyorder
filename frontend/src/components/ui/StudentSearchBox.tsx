@@ -35,11 +35,16 @@ export function StudentSearchBox<T extends SearchableStudent>({
   students, query, onQueryChange, onSelect, idPrefix, inputId, inputRef, ariaLabel, placeholder, disabled,
   renderMeta, testIdPrefix, fieldPrefix, fieldSuffix, fieldClassName = '', inputClassName = '',
 }: StudentSearchBoxProps<T>) {
-  // The highlight belongs to one query: any new text (typed here or appended by a page shortcut) starts at the top.
-  const [highlight, setHighlight] = useState({ query, index: 0 });
+  // Any change of the query (typed here, or set or cleared by a page shortcut) puts the highlight back on the first result.
+  const [highlight, setHighlight] = useState(0);
+  const [highlightedQuery, setHighlightedQuery] = useState(query);
+  if (highlightedQuery !== query) {
+    setHighlightedQuery(query);
+    setHighlight(0);
+  }
   const filtered = filterStudents(students, query);
   const visible = filtered.slice(0, STUDENT_SEARCH_LIMIT);
-  const activeIndex = Math.min(highlight.query === query ? highlight.index : 0, Math.max(visible.length - 1, 0));
+  const activeIndex = Math.min(highlight, Math.max(visible.length - 1, 0));
   const listboxId = `${idPrefix}-results`;
 
   useEffect(() => {
@@ -70,7 +75,7 @@ export function StudentSearchBox<T extends SearchableStudent>({
             if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && visible.length) {
               event.preventDefault();
               const next = Math.max(0, Math.min(visible.length - 1, activeIndex + (event.key === 'ArrowDown' ? 1 : -1)));
-              setHighlight({ query, index: next });
+              setHighlight(next);
             } else if (event.key === 'Enter' && visible.length) {
               event.preventDefault(); event.stopPropagation(); onSelect(visible[activeIndex]);
             }

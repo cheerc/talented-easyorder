@@ -391,6 +391,21 @@ describe('CloudOrdersPage', () => {
     expect(repositoryMock.createPayment).not.toHaveBeenCalled();
   });
 
+  it('puts the highlight back on the first result when the same query is typed again', async () => {
+    repositoryMock.loadSnapshot.mockResolvedValue(snapshot({
+      students: Array.from({ length: 3 }, (_, i) => mockStudent(`s${i}`, `${101 + i}`, `測試${i}`)),
+      transactions: [],
+    }));
+    renderComponent();
+    const search = await screen.findByLabelText('搜尋編號、姓名或別名');
+    fireEvent.change(search, { target: { value: '10' } });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(screen.getAllByRole('option')[1]).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(search, { key: 'Escape' });
+    fireEvent.change(search, { target: { value: '10' } });
+    expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('supports numeric-field shortcuts while protecting text, modifiers and composition', async () => {
     renderComponent();
     await selectStudent('001');

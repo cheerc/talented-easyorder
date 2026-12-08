@@ -220,6 +220,7 @@ export function CloudFaceBridgePage({
         setBindings([]);
         setStudents([]);
         setSelections({});
+      setQueries({});
         setLoadedOnce(false);
         setEventsLoadedOnce(false);
         setEventsError(message);
@@ -247,6 +248,7 @@ export function CloudFaceBridgePage({
         }
         return next;
       });
+      setQueries({});
       setLoadedOnce(true);
       setLoading(false);
     } catch (error) {
@@ -255,6 +257,7 @@ export function CloudFaceBridgePage({
       setBindings([]);
       setStudents([]);
       setSelections({});
+        setQueries({});
       setLoadedOnce(false);
       setLoading(false);
       if (isAuthOrLeaseError(error)) {
@@ -369,6 +372,7 @@ export function CloudFaceBridgePage({
         setBindings([]);
         setStudents([]);
         setSelections({});
+        setQueries({});
         setLoadedOnce(false);
         onNavigationStateChange?.(scope, 'revoked');
       } else {
