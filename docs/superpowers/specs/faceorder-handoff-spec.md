@@ -23,7 +23,7 @@
 
 ## 3. 串接契約
 
-契約版本 `contractVersion = 2`（2026-12-08 修訂，對應 EasyOrder #751、#752、#753；執行計畫在遠端分支 `claude/project-thread-frsm97` 的 `docs/superpowers/plans/2026-12-08-face-binding-lifecycle-plan.md`，不進 `main`）。相對 v1 只有三項差異：(1) 櫃台「停用綁定」改為「取消綁定」（`bound → pending`），`revoked` 不再寫入；(2) 櫃台「移除」現在會連帶刪除平板上的本機註冊（平板同步時看到自己的 `removed` 即刪除）；(3) `FACE_EVENT_TTL_MS` 與 `FACE_RESULT_WAIT_MS` 都改為 10 秒。文件 `schemaVersion` 不變（仍為 1）。以下集合名稱、欄位與常數都是本契約定義的新項目，並非現有環境功能。四個集合都**不屬於 command 鏈與 P14 備份**（和 `accessEvents` 同性質）：它們不帶帳務，帳務效果只來自既有 `CreateOrder` 命令。
+契約版本 `contractVersion = 2`（2026-12-08 修訂，對應 EasyOrder #751、#752、#753；執行計畫在遠端分支 `claude/project-thread-frsm97` 的 `docs/superpowers/plans/2026-12-08-face-binding-lifecycle-plan.md`，不進 `main`）。相對 v1 只有三項差異：(1) 櫃台「停用綁定」改為「取消綁定」（`bound → pending`），`revoked` 不再寫入；(2) 櫃台「移除」現在會連帶刪除平板上的本機註冊（平板同步時看到自己的 `removed` 即刪除）；(3) `FACE_EVENT_TTL_MS` 與 `FACE_RESULT_WAIT_MS` 都改為 10 秒。文件 `schemaVersion` 不變（仍為 1）。**v2 尚未實作；已實作並於 `firebase-test` 驗收的是 v1。**以下集合名稱、欄位與常數都是本契約定義的新項目，並非現有環境功能。四個集合都**不屬於 command 鏈與 P14 備份**（和 `accessEvents` 同性質）：它們不帶帳務，帳務效果只來自既有 `CreateOrder` 命令。
 
 ### 3.1 角色與身分
 
@@ -130,7 +130,7 @@
 | `FACE_EVENT_SETTLE_MS` | 25,000 | 已 claim 且尚無相符 receipt，可轉為非終態 `uncertain`；不是沒扣款的證據 |
 | `FACE_HEARTBEAT_INTERVAL_MS` | 20,000 | consumer 持有 Web Lock 時的心跳間隔 |
 | `FACE_STATION_FRESH_MS` | 45,000 | 心跳偵測窗（容許漏一次）；不是分頁仍活著的保證 |
-| `FACE_RESULT_WAIT_MS` | 10,000 | 平板等結果的上限（v1 為 25,000）；從送出前檢查開始計，事件建立較晚，故平板放棄等待時，櫃台最多只剩前置讀取那一小段可接手 |
+| `FACE_RESULT_WAIT_MS` | 10,000 | 平板等結果的上限（v1 為 25,000）；從送出前檢查開始計，事件建立時間晚於這個起點（前置讀取、建立延遲、至多一次重試），故平板放棄等待後，櫃台仍可能在該事件剩餘的 TTL 內接手入帳；逾時只能提示到櫃台確認，不是沒訂到的證據 |
 
 **平板送出**
 
