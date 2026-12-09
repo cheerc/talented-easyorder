@@ -109,7 +109,7 @@ function describeConsumerMode(status: FaceOrderConsumerStatus | undefined): {
 
 type PendingAction =
   | { kind: 'bind' | 'rebind'; binding: FaceBindingRecord; student: CloudStudentRecord }
-  | { kind: 'revoke' | 'remove'; binding: FaceBindingRecord };
+  | { kind: 'unbind' | 'remove'; binding: FaceBindingRecord };
 
 function isAuthOrLeaseError(error: unknown): boolean {
   if (error instanceof FaceBridgeRepositoryError) {
@@ -220,7 +220,7 @@ export function CloudFaceBridgePage({
         setBindings([]);
         setStudents([]);
         setSelections({});
-      setQueries({});
+        setQueries({});
         setLoadedOnce(false);
         setEventsLoadedOnce(false);
         setEventsError(message);
@@ -257,7 +257,7 @@ export function CloudFaceBridgePage({
       setBindings([]);
       setStudents([]);
       setSelections({});
-        setQueries({});
+      setQueries({});
       setLoadedOnce(false);
       setLoading(false);
       if (isAuthOrLeaseError(error)) {
@@ -287,9 +287,9 @@ export function CloudFaceBridgePage({
     };
   }, [fetchData, identityKey]);
 
-  const pendingBindings = useMemo(() => bindings.filter(b => b.state === 'pending'), [bindings]);
+  // Contract v2 has no 已停用 state: a legacy v1 `revoked` row is read-only history and is listed as 待綁定.
+  const pendingBindings = useMemo(() => bindings.filter(b => b.state === 'pending' || b.state === 'revoked'), [bindings]);
   const boundBindings = useMemo(() => bindings.filter(b => b.state === 'bound'), [bindings]);
-  const revokedBindings = useMemo(() => bindings.filter(b => b.state === 'revoked'), [bindings]);
 
   const openBindDialog = (binding: FaceBindingRecord, kind: 'bind' | 'rebind') => {
     const selectedId = selections[binding.enrollmentId] ?? '';
@@ -299,7 +299,7 @@ export function CloudFaceBridgePage({
     setPendingAction({ kind, binding, student });
   };
 
-  const openStatusDialog = (binding: FaceBindingRecord, kind: 'revoke' | 'remove') => {
+  const openStatusDialog = (binding: FaceBindingRecord, kind: 'unbind' | 'remove') => {
     setActionError('');
     setPendingAction({ kind, binding });
   };
@@ -326,8 +326,8 @@ export function CloudFaceBridgePage({
           expectedBindingRevision: action.binding.bindingRevision,
           leaseEpoch,
         });
-      } else if (action.kind === 'revoke') {
-        await repo.revokeBinding({
+      } else if (action.kind === 'unbind') {
+        await repo.unbindBinding({
           enrollmentId: action.binding.enrollmentId,
           expectedBindingRevision: action.binding.bindingRevision,
           leaseEpoch,
@@ -351,8 +351,8 @@ export function CloudFaceBridgePage({
         setToast(`已完成綁定：${action.binding.label} → ${action.student.studentCode} ${action.student.displayName}`);
       } else if (action.kind === 'rebind') {
         setToast(`已改綁帳戶：${action.binding.label} → ${action.student.studentCode} ${action.student.displayName}`);
-      } else if (action.kind === 'revoke') {
-        setToast(`已停用「${action.binding.label}」的刷臉綁定`);
+      } else if (action.kind === 'unbind') {
+        setToast(`已取消「${action.binding.label}」的刷臉綁定，已回到待綁定清單`);
       } else {
         setToast(`已移除「${action.binding.label}」的刷臉註冊`);
       }
@@ -382,7 +382,7 @@ export function CloudFaceBridgePage({
     }
   };
 
-  const renderSection = (title: string, items: FaceBindingRecord[], sectionKey: 'pending' | 'bound' | 'revoked') => {
+  const renderSection = (title: string, items: FaceBindingRecord[], sectionKey: 'pending' | 'bound') => {
     if (items.length === 0) return null;
     return (
       <section className="cloud-face-bridge__section" aria-label={title}>
@@ -408,8 +408,8 @@ export function CloudFaceBridgePage({
                     {binding.codeHint !== '' && (
                       <span className="cloud-face-bridge__hint">編號提示：{binding.codeHint}</span>
                     )}
-                    <StatusBadge variant={sectionKey === 'bound' ? 'ok' : sectionKey === 'pending' ? 'warn' : 'neutral'}>
-                      {sectionKey === 'bound' ? '已綁定' : sectionKey === 'pending' ? '待綁定' : '已停用'}
+                    <StatusBadge variant={sectionKey === 'bound' ? 'ok' : 'warn'}>
+                      {sectionKey === 'bound' ? '已綁定' : '待綁定'}
                     </StatusBadge>
                   </div>
                   {binding.state === 'bound' && (
@@ -485,14 +485,14 @@ export function CloudFaceBridgePage({
                       綁定帳戶
                     </Button>
                   )}
-                  {binding.state !== 'revoked' && (
+                  {binding.state === 'bound' && (
                     <Button
                       variant="ghost"
                       size="sm"
                       disabled={submitting}
-                      onClick={() => openStatusDialog(binding, 'revoke')}
+                      onClick={() => openStatusDialog(binding, 'unbind')}
                     >
-                      停用綁定
+                      取消綁定
                     </Button>
                   )}
                   <Button
@@ -517,8 +517,8 @@ export function CloudFaceBridgePage({
       ? '確認刷臉綁定'
       : pendingAction.kind === 'rebind'
         ? '確認改綁帳戶'
-        : pendingAction.kind === 'revoke'
-          ? '確認停用綁定'
+        : pendingAction.kind === 'unbind'
+          ? '確認取消綁定'
           : '確認移除刷臉註冊'
     : '';
 
@@ -527,8 +527,8 @@ export function CloudFaceBridgePage({
       ? '確認綁定'
       : pendingAction.kind === 'rebind'
         ? '確認改綁'
-        : pendingAction.kind === 'revoke'
-          ? '確認停用'
+        : pendingAction.kind === 'unbind'
+          ? '確認取消綁定'
           : '確認移除'
     : '';
 
@@ -549,7 +549,7 @@ export function CloudFaceBridgePage({
           </h1>
           {loadedOnce && !authorizationRevoked && !loadError && (
             <p className="cloud-face-bridge__summary">
-              待綁定 {pendingBindings.length} · 已綁定 {boundBindings.length} · 已停用 {revokedBindings.length}
+              待綁定 {pendingBindings.length} · 已綁定 {boundBindings.length}
             </p>
           )}
         </div>
@@ -616,7 +616,6 @@ export function CloudFaceBridgePage({
         <div className="cloud-face-bridge__sections">
           {renderSection('待綁定', pendingBindings, 'pending')}
           {renderSection('已綁定', boundBindings, 'bound')}
-          {renderSection('已停用', revokedBindings, 'revoked')}
         </div>
       )}
 
@@ -713,9 +712,9 @@ export function CloudFaceBridgePage({
                 )}
               </>
             )}
-            {pendingAction.kind === 'revoke' && (
+            {pendingAction.kind === 'unbind' && (
               <p className="cloud-face-bridge__modal-text">
-                確定要停用「{pendingAction.binding.label}」的刷臉綁定嗎？停用後將無法使用刷臉訂餐，日後仍可重新綁定。
+                確定要取消「{pendingAction.binding.label}」的刷臉綁定嗎？取消後會回到待綁定清單，需重新選取帳戶綁定後才能刷臉訂餐。
               </p>
             )}
             {pendingAction.kind === 'remove' && (
@@ -724,7 +723,7 @@ export function CloudFaceBridgePage({
                   確定要移除「{pendingAction.binding.label}」的刷臉註冊嗎？
                 </p>
                 <Callout variant="warn" className="cloud-face-bridge__callout">
-                  移除後無法復原；若平板仍需使用，必須在平板重新註冊。
+                  平板下次同步時會一併刪除這個人的照片與註冊資料，無法復原；要再刷臉須在平板重新註冊。
                 </Callout>
               </>
             )}

@@ -1,15 +1,15 @@
 import { Timestamp } from 'firebase/firestore';
 import type { CommandReceipt } from './cloudCommands';
 
-export const FACE_CONTRACT_VERSION = 1 as const;
+export const FACE_CONTRACT_VERSION = 2 as const;
 export const FACE_SCHEMA_VERSION = 1 as const;
 export const NS_FACE_COMMAND = 'b9f6ac62-94f8-4563-983c-6800d6635016' as const;
 export const NS_FACE_TRANSACTION = '8ccc0676-05ee-4387-97e9-976273878043' as const;
-export const FACE_EVENT_TTL_MS = 15_000 as const;
+export const FACE_EVENT_TTL_MS = 10_000 as const;
 export const FACE_EVENT_SETTLE_MS = 25_000 as const;
 export const FACE_HEARTBEAT_INTERVAL_MS = 20_000 as const;
 export const FACE_STATION_FRESH_MS = 45_000 as const;
-export const FACE_RESULT_WAIT_MS = 25_000 as const;
+export const FACE_RESULT_WAIT_MS = 10_000 as const;
 export const FACE_LIST_LIMIT_MAX = 500 as const;
 export const FACE_STAFF_BINDING_BUSINESS_LIMIT = 100 as const;
 export const FACE_STAFF_BINDING_PROBE_LIMIT = 101 as const;
@@ -289,19 +289,27 @@ export function decodeFaceBinding(id: string, value: unknown): FaceBindingRecord
   let decidedAtMs: number | null;
 
   if (state === 'pending') {
+    // A pending row is either device-written (no decision) or unbound by staff (v2: epoch + decidedAt, studentId cleared).
+    const staffDecided = value.decisionLeaseEpoch !== null || value.decidedAt !== null;
     if (!isNonEmptyString(value.label, 20)
       || typeof value.codeHint !== 'string' || value.codeHint.length > 32
-      || value.decisionLeaseEpoch !== null
       || value.studentId !== null
-      || value.decidedAt !== null) {
+      || (staffDecided && (!isSafeInt(value.decisionLeaseEpoch, 0) || value.decidedAt === null))) {
       throw new FaceBridgeDecodeError('待綁定資料欄位不符合契約');
     }
     label = value.label;
     codeHint = value.codeHint;
-    decisionLeaseEpoch = null;
+    if (staffDecided) {
+      const decided = decodeTimestamp(value.decidedAt, 'decidedAt');
+      decisionLeaseEpoch = value.decisionLeaseEpoch as number;
+      decidedAtIso = decided.iso;
+      decidedAtMs = decided.ms;
+    } else {
+      decisionLeaseEpoch = null;
+      decidedAtIso = null;
+      decidedAtMs = null;
+    }
     studentId = null;
-    decidedAtIso = null;
-    decidedAtMs = null;
   } else if (state === 'bound') {
     if (!isNonEmptyString(value.label, 20)
       || typeof value.codeHint !== 'string' || value.codeHint.length > 32
@@ -787,7 +795,7 @@ export function decideFaceOrder(input: DecideFaceOrderInput): FaceOrderDecision 
 
   const eventTaipeiDate = formatTaipeiDate(event.createdAtMs);
   if (eventTaipeiDate !== serverTime.taipeiDate) {
-    // Spec §3.5 step 2: do not dispatch cross-day events; wait until server time > createdAt + 15s to write EXPIRED.
+    // Spec §3.5 step 2: do not dispatch cross-day events; wait until server time > createdAt + 10s to write EXPIRED.
     return { kind: 'wait', reason: 'EVENT_TOO_OLD_PENDING_SERVER_EXPIRY' };
   }
 

@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => {
     db,
     listBindings: vi.fn(),
     bindEnrollment: vi.fn(),
-    revokeBinding: vi.fn(),
+    unbindBinding: vi.fn(),
     removeBinding: vi.fn(),
     readStation: vi.fn(),
     listTodayRecentEvents: vi.fn(),
@@ -34,14 +34,14 @@ vi.mock('../../firebase/faceBridgeRepository', async importOriginal => {
     ...actual,
     listBindings: mocks.listBindings,
     bindEnrollment: mocks.bindEnrollment,
-    revokeBinding: mocks.revokeBinding,
+    unbindBinding: mocks.unbindBinding,
     removeBinding: mocks.removeBinding,
     readStation: mocks.readStation,
     listTodayRecentEvents: mocks.listTodayRecentEvents,
     createFaceBridgeRepository: () => ({
       listBindings: mocks.listBindings,
       bindEnrollment: mocks.bindEnrollment,
-      revokeBinding: mocks.revokeBinding,
+      unbindBinding: mocks.unbindBinding,
       removeBinding: mocks.removeBinding,
       readStation: mocks.readStation,
       listTodayRecentEvents: mocks.listTodayRecentEvents,
@@ -157,7 +157,7 @@ describe('CloudFaceBridgePage', () => {
     mocks.listTodayRecentEvents.mockResolvedValue([]);
   });
 
-  it('displays pending, bound (including inactive account badge), and revoked lists and confirms binding with arrow preview and button lock', async () => {
+  it('displays pending, bound (including inactive account badge) lists, folds legacy revoked into pending, and confirms binding with arrow preview and button lock', async () => {
     const user = userEvent.setup();
     const pending = makeBinding({ enrollmentId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d', label: '待綁甲', codeHint: '001', state: 'pending', bindingRevision: 1 });
     const boundInactive = makeBinding({
@@ -173,7 +173,7 @@ describe('CloudFaceBridgePage', () => {
     });
     const revoked = makeBinding({
       enrollmentId: 'c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f',
-      label: '已停用丙',
+      label: '舊版停用丙',
       codeHint: '',
       state: 'revoked',
       bindingRevision: 3,
@@ -198,7 +198,15 @@ describe('CloudFaceBridgePage', () => {
     expect(screen.getByText('待綁甲')).toBeVisible();
     expect(screen.getByText('已綁停用')).toBeVisible();
     expect(screen.getByText('帳戶已停用')).toBeVisible();
-    expect(screen.getByText('已停用丙')).toBeVisible();
+    // Contract v2: no 已停用 section or count; a legacy `revoked` row is listed under 待綁定 and can only be bound or removed
+    expect(screen.queryByRole('region', { name: '已停用' })).toBeNull();
+    const pendingSection = screen.getByRole('region', { name: '待綁定' });
+    const legacyRow = within(pendingSection).getByText('舊版停用丙').closest('li') as HTMLElement;
+    expect(within(legacyRow).getByText('待綁定')).toBeVisible();
+    expect(within(legacyRow).queryByRole('button', { name: '取消綁定' })).toBeNull();
+    expect(within(legacyRow).getByRole('button', { name: '移除綁定' })).toBeVisible();
+    expect(screen.getByText(/待綁定 2 · 已綁定 1/)).toBeVisible();
+    expect(screen.queryByText(/已停用 \d/)).toBeNull();
 
     // Select student and open confirm dialog
     const pendingRow = await pickAccount(user, /待綁甲/, STUDENT_1);
@@ -298,7 +306,7 @@ describe('CloudFaceBridgePage', () => {
     expect(screen.queryByText('舊平板名')).toBeNull();
   });
 
-  it('supports rebind, revoke, and remove flows with confirmation dialogs', async () => {
+  it('supports rebind, unbind (back to pending), and remove flows with confirmation dialogs', async () => {
     const user = userEvent.setup();
     const bound = makeBinding({
       label: '已綁甲',
@@ -310,15 +318,15 @@ describe('CloudFaceBridgePage', () => {
       decidedAtMs: Date.parse('2026-12-03T01:00:00.000Z'),
     });
     const rebound = { ...bound, studentId: STUDENT_2.studentId, bindingRevision: 3 };
-    const revoked = { ...rebound, state: 'revoked' as const, studentId: null, bindingRevision: 4 };
+    const unbound = { ...rebound, state: 'pending' as const, studentId: null, bindingRevision: 4 };
 
     mocks.listBindings
       .mockResolvedValueOnce([bound])
       .mockResolvedValueOnce([rebound])
-      .mockResolvedValueOnce([revoked])
+      .mockResolvedValueOnce([unbound])
       .mockResolvedValueOnce([]);
     mocks.bindEnrollment.mockResolvedValue({ enrollmentId: bound.enrollmentId, state: 'bound', studentId: STUDENT_2.studentId, bindingRevision: 3 });
-    mocks.revokeBinding.mockResolvedValue({ enrollmentId: bound.enrollmentId, state: 'revoked', studentId: null, bindingRevision: 4 });
+    mocks.unbindBinding.mockResolvedValue({ enrollmentId: bound.enrollmentId, state: 'pending', studentId: null, bindingRevision: 4 });
     mocks.removeBinding.mockResolvedValue({ enrollmentId: bound.enrollmentId, state: 'removed', studentId: null, bindingRevision: 5 });
 
     render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
@@ -335,19 +343,24 @@ describe('CloudFaceBridgePage', () => {
       leaseEpoch: 7,
     }));
 
-    // Revoke
+    // Unbind: bound -> pending, the row moves to 待綁定 and no 已停用 section appears
     const rowAfterRebind = (await screen.findByRole('combobox', { name: /已綁甲/ })).closest('li, tr') as HTMLElement;
-    await user.click(within(rowAfterRebind).getByRole('button', { name: '停用綁定' }));
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認停用' }));
-    await waitFor(() => expect(mocks.revokeBinding).toHaveBeenCalledWith({
+    await user.click(within(rowAfterRebind).getByRole('button', { name: '取消綁定' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認取消綁定' }));
+    await waitFor(() => expect(mocks.unbindBinding).toHaveBeenCalledWith({
       enrollmentId: bound.enrollmentId,
       expectedBindingRevision: 3,
       leaseEpoch: 7,
     }));
 
-    // Remove
-    const rowAfterRevoke = (await screen.findByRole('combobox', { name: /已綁甲/ })).closest('li, tr') as HTMLElement;
-    await user.click(within(rowAfterRevoke).getByRole('button', { name: '移除綁定' }));
+    const rowAfterUnbind = (await screen.findByRole('combobox', { name: /已綁甲/ })).closest('li, tr') as HTMLElement;
+    expect(within(screen.getByRole('region', { name: '待綁定' })).getByText('已綁甲')).toBeVisible();
+    expect(screen.queryByRole('region', { name: '已停用' })).toBeNull();
+    expect(within(rowAfterUnbind).queryByRole('button', { name: '取消綁定' })).toBeNull();
+
+    // Remove: the confirmation says the tablet data is deleted on its next sync and cannot be undone
+    await user.click(within(rowAfterUnbind).getByRole('button', { name: '移除綁定' }));
+    expect(within(screen.getByRole('dialog')).getByText('平板下次同步時會一併刪除這個人的照片與註冊資料，無法復原；要再刷臉須在平板重新註冊。')).toBeVisible();
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認移除' }));
     await waitFor(() => expect(mocks.removeBinding).toHaveBeenCalledWith({
       enrollmentId: bound.enrollmentId,

@@ -2,7 +2,7 @@
 
 ## 2026-12-08 刷臉綁定生命週期（契約 v2）接手點
 
-Owner 2026-12-08 決定：#751「停用綁定」併入「取消綁定」、#752 櫃台移除須連帶刪除平板本機註冊、#753 平板等待與櫃台接手期限都改 10 秒。依計畫分支 `claude/project-thread-frsm97` 的 `docs/superpowers/plans/2026-12-08-face-binding-lifecycle-plan.md` 分四階段；**Phase 1（本次 Docs PR）只修訂[串接契約](superpowers/specs/faceorder-handoff-spec.md)為 v2，未改 Rules、程式或平板。** Phase 2（EasyOrder Rules／UI，High-Risk）須待 #754 與 Phase 1 合併後另案進行；Phase 3（FaceOrder）、Phase 4（`firebase-test` 實機驗收）各自需要新的指示。未授權 `firebase-production`、P8、P9。
+Owner 2026-12-08 決定：#751「停用綁定」併入「取消綁定」、#752 櫃台移除須連帶刪除平板本機註冊、#753 平板等待與櫃台接手期限都改 10 秒。依計畫分支 `claude/project-thread-frsm97` 的 `docs/superpowers/plans/2026-12-08-face-binding-lifecycle-plan.md` 分四階段；Phase 1（Docs PR #758）已把[串接契約](superpowers/specs/faceorder-handoff-spec.md)修訂為 v2；FaceOrder 端 Phase 3（faceorder #15）已合併。**Phase 2（EasyOrder，High-Risk）由本 PR 實作：** `firestore.rules` 櫃台不再寫 `revoked`、新增 `bound → pending`（取消綁定），claim／`EXPIRED` 期限 10 秒；`FACE_CONTRACT_VERSION = 2`、`FACE_EVENT_TTL_MS`／`FACE_RESULT_WAIT_MS` 10 秒；`revokeBinding` 改 `unbindBinding`；「刷臉平板」頁「停用綁定」改「取消綁定」、取消「已停用」區塊（舊 `revoked` 併入待綁定）、移除確認文案改為平板同步時會一併刪除資料；fixture 改為 `contract-v2.json`（與 FaceOrder 逐位元相同）。**尚未部署 `firebase-test`**，Phase 4 實機驗收仍待 Owner 安裝新 APK 並要求部署；未授權 `firebase-production`、P8、P9。
 
 ## 2026-12-08 FaceOrder 實體平板驗收（firebase-test）
 
