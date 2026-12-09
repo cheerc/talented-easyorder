@@ -514,6 +514,7 @@ describe('P4 faceOrderConsumer production App mount, Web Lock, timers, paginatio
       state: 'bound',
       decisionLeaseEpoch: 1,
       studentId: STUDENT_ID,
+      studentCode: null,
       decidedAtIso: '2026-12-06T01:05:00.000Z',
       decidedAtMs: Date.parse('2026-12-06T01:05:00.000Z'),
     };

@@ -33,6 +33,7 @@ import {
   listBindings,
   listTodayRecentEvents,
   readBinding,
+  readStudentBindings,
   removeBinding,
   unbindBinding,
   type FaceBridgeCurrentUser,
@@ -53,8 +54,8 @@ const rulesPath = process.env.EASYORDER_TEST_RULES_PATH ?? defaultRulesPath;
 const fixturePath = path.resolve(
   process.cwd(),
   process.cwd().endsWith('frontend')
-    ? 'src/firebase/__tests__/fixtures/faceBridge/contract-v2.json'
-    : 'frontend/src/firebase/__tests__/fixtures/faceBridge/contract-v2.json',
+    ? 'src/firebase/__tests__/fixtures/faceBridge/contract-v3.json'
+    : 'frontend/src/firebase/__tests__/fixtures/faceBridge/contract-v3.json',
 );
 
 interface ContractFixture {
@@ -111,8 +112,8 @@ function materializeSample(sample: Record<string, unknown>, ts: Timestamp): Reco
   return out;
 }
 
-describe('FaceOrder bridge domain strict decoders (contract-v2 fixture)', () => {
-  it('accepts every valid sample in contract-v2.json and rejects unknown fields or invalid values', () => {
+describe('FaceOrder bridge domain strict decoders (contract-v3 fixture)', () => {
+  it('accepts every valid sample in contract-v3.json and rejects unknown fields or invalid values', () => {
     const device = decodeFaceDevice(DEVICE_A.uid, fixture.samples.faceDevice);
     expect(device).toEqual({
       uid: DEVICE_A.uid,
@@ -132,7 +133,7 @@ describe('FaceOrder bridge domain strict decoders (contract-v2 fixture)', () => 
     });
     expect(() => decodeFaceStation({ ...materializeSample(fixture.samples.faceStation, SYNTHETIC_TS), extra: 1 })).toThrow(FaceBridgeDecodeError);
 
-    for (const key of ['pending', 'bound', 'unboundByStaff', 'removedByStaff', 'removedByDevice'] as const) {
+    for (const key of ['pending', 'bound', 'boundWithoutStudentCode', 'unboundByStaff', 'removedByStaff', 'removedByDevice'] as const) {
       const sample = materializeSample(fixture.samples.faceBinding[key]!, SYNTHETIC_TS);
       const decoded = decodeFaceBinding(ENROLLMENT_A, sample);
       expect(decoded.enrollmentId).toBe(ENROLLMENT_A);
@@ -145,6 +146,20 @@ describe('FaceOrder bridge domain strict decoders (contract-v2 fixture)', () => 
     expect(() => decodeFaceBinding(ENROLLMENT_A, { ...unbound, decidedAt: null })).toThrow(FaceBridgeDecodeError);
     expect(() => decodeFaceBinding(ENROLLMENT_A, { ...unbound, studentId: STUDENT_ACTIVE_1 })).toThrow(FaceBridgeDecodeError);
     // Invalid binding invariants fail closed
+    const v3 = materializeSample(fixture.samples.faceBinding.bound!, SYNTHETIC_TS);
+    const legacy = materializeSample(fixture.samples.faceBinding.boundWithoutStudentCode!, SYNTHETIC_TS);
+    expect(decodeFaceBinding(ENROLLMENT_A, v3)).toMatchObject({ studentCode: '012' });
+    expect(decodeFaceBinding(ENROLLMENT_A, legacy)).toMatchObject({ studentCode: null });
+    for (const studentCode of ['1', '', null, 12, '0001']) {
+      expect(() => decodeFaceBinding(ENROLLMENT_A, { ...v3, studentCode })).toThrow(FaceBridgeDecodeError);
+    }
+    for (const key of ['pending', 'unboundByStaff', 'removedByStaff', 'removedByDevice'] as const) {
+      const sample = materializeSample(fixture.samples.faceBinding[key]!, SYNTHETIC_TS);
+      expect(() => decodeFaceBinding(ENROLLMENT_A, { ...sample, studentCode: '012' })).toThrow(FaceBridgeDecodeError);
+    }
+    expect(() => decodeFaceBinding(ENROLLMENT_A, { ...unbound, state: 'revoked', studentCode: '012' })).toThrow(FaceBridgeDecodeError);
+    expect(() => decodeFaceBinding(ENROLLMENT_A, { ...v3, unexpected: true })).toThrow(FaceBridgeDecodeError);
+
     const badBound = materializeSample(fixture.samples.faceBinding.bound!, SYNTHETIC_TS);
     expect(() => decodeFaceBinding(ENROLLMENT_A, { ...badBound, studentId: null })).toThrow(FaceBridgeDecodeError);
     expect(() => decodeFaceBinding(ENROLLMENT_A, { ...badBound, state: 'unknown' })).toThrow(FaceBridgeDecodeError);
@@ -282,6 +297,33 @@ describeWithEmulator('P2 faceBridgeRepository (demo-easyorder Firestore Emulator
     });
   });
 
+  it('reads mixed bindings, refreshes a stale snapshot and clears it on remove', async () => {
+    const first = `faceBindings/${ENROLLMENT_A}`;
+    const second = `faceBindings/${ENROLLMENT_B}`;
+    const bound = { state: 'bound', studentId: STUDENT_ACTIVE_1, bindingRevision: 2,
+      decisionLeaseEpoch: EPOCH, decidedAt: SYNTHETIC_TS };
+    await admin(async db => {
+      await setDoc(doc(db, first), makeBindingDoc(bound));
+      await setDoc(doc(db, second), makeBindingDoc({ ...bound, enrollmentId: ENROLLMENT_B, studentCode: '001' }));
+      await updateDoc(doc(db, `students/${STUDENT_ACTIVE_1}`), { studentCode: '012' });
+    });
+    const db = staffDb(STAFF_A);
+    const opts = { currentUser: () => fakeGoogleUser(STAFF_A) };
+    const repo = createFaceBridgeRepository(db, opts);
+    expect(await repo.listBindings()).toHaveLength(2);
+    expect(await repo.readBinding(ENROLLMENT_A)).toMatchObject({ studentCode: null });
+    expect(await repo.readBinding(ENROLLMENT_B)).toMatchObject({ studentCode: '001' });
+    const siblings = await readStudentBindings(db, STUDENT_ACTIVE_1, opts);
+    expect(siblings.overflow).toBe(false);
+    expect(siblings.bindings).toHaveLength(2);
+    expect(siblings.bindings.map(binding => binding.studentCode)).toEqual(expect.arrayContaining([null, '001']));
+    await repo.bindEnrollment({ enrollmentId: ENROLLMENT_B, studentId: STUDENT_ACTIVE_1,
+      expectedBindingRevision: 2, leaseEpoch: EPOCH });
+    expect(await repo.readBinding(ENROLLMENT_B)).toMatchObject({ studentCode: '012' });
+    await repo.removeBinding({ enrollmentId: ENROLLMENT_B, expectedBindingRevision: 3, leaseEpoch: EPOCH });
+    expect(await admin(async db => (await getDoc(doc(db, second))).data())).not.toHaveProperty('studentCode');
+  });
+
   it('lists device-created pending bindings and completes bind, rebind, unbind, and remove lifecycle under real Rules', async () => {
     // Device creates a pending binding under real Rules
     const dDb = deviceDb(DEVICE_A);
@@ -338,6 +380,7 @@ describeWithEmulator('P2 faceBridgeRepository (demo-easyorder Firestore Emulator
       label: '平板甲',
       codeHint: '001',
     });
+    expect(await admin(async db => (await getDoc(doc(db, `faceBindings/${ENROLLMENT_A}`))).data()?.studentCode)).toBe('001');
     expect(afterBind?.decidedAtIso).not.toBeNull();
 
     // Rebind to another active student (rev 2 -> 3)
@@ -347,7 +390,7 @@ describeWithEmulator('P2 faceBridgeRepository (demo-easyorder Firestore Emulator
       expectedBindingRevision: 2,
       leaseEpoch: EPOCH,
     });
-    expect((await repo.readBinding(ENROLLMENT_A))?.studentId).toBe(STUDENT_ACTIVE_2);
+    expect(await repo.readBinding(ENROLLMENT_A)).toMatchObject({ studentId: STUDENT_ACTIVE_2, studentCode: '002' });
 
     // Unbind (rev 3 -> 4): back to pending, studentId cleared, staff decision recorded
     const unbound = await repo.unbindBinding({
@@ -367,6 +410,8 @@ describeWithEmulator('P2 faceBridgeRepository (demo-easyorder Firestore Emulator
         label: '平板甲', codeHint: '001', decisionLeaseEpoch: EPOCH,
       }),
     ]);
+
+    expect(await admin(async db => (await getDoc(doc(db, `faceBindings/${ENROLLMENT_A}`))).data())).not.toHaveProperty('studentCode');
 
     // Remove writes tombstone (rev 4 -> 5) and disappears from listBindings
     const removed = await repo.removeBinding({

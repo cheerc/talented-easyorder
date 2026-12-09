@@ -133,6 +133,7 @@ function makeBinding(overrides: Partial<FaceBindingRecord> = {}): FaceBindingRec
     state: 'pending',
     decisionLeaseEpoch: null,
     studentId: null,
+    studentCode: null,
     decidedAtIso: null,
     decidedAtMs: null,
     ...overrides,
@@ -716,6 +717,7 @@ describe('CloudFaceBridgePage', () => {
         studentId: STUDENT_1.studentId,
         bindingRevision: 2,
         decisionLeaseEpoch: 7,
+        studentCode: STUDENT_1.studentCode,
       })]);
       render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
 
@@ -732,6 +734,24 @@ describe('CloudFaceBridgePage', () => {
       await user.click(within(row).getByRole('button', { name: /重新選擇帳戶/ }));
       expect(await screen.findByRole('combobox', { name: /已綁甲/ })).toBeVisible();
       expect(screen.getByRole('button', { name: '改綁帳戶' })).toBeDisabled();
+    });
+
+    it.each([null, '099'])('refreshes the same account when its snapshot is %s', async (studentCode) => {
+      const user = userEvent.setup();
+      const bound = { ...makeBinding({ label: '已綁甲', state: 'bound', studentId: STUDENT_1.studentId,
+        bindingRevision: 2, decisionLeaseEpoch: 7 }), studentCode };
+      mocks.listBindings.mockResolvedValue([bound]);
+      mocks.bindEnrollment.mockResolvedValue({ enrollmentId: bound.enrollmentId, state: 'bound',
+        studentId: STUDENT_1.studentId, bindingRevision: 3 });
+      render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+      const row = await pickAccount(user, /已綁甲/, STUDENT_1);
+      const button = within(row).getByRole('button', { name: '改綁帳戶' });
+      expect(button).toBeEnabled();
+      await user.click(button);
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確認改綁' }));
+      await waitFor(() => expect(mocks.bindEnrollment).toHaveBeenCalledExactlyOnceWith({
+        enrollmentId: bound.enrollmentId, studentId: STUDENT_1.studentId, expectedBindingRevision: 2, leaseEpoch: 7,
+      }));
     });
 
     it('says when nothing matches and keeps binding disabled', async () => {
