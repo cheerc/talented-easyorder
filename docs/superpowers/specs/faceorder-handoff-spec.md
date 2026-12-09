@@ -1,6 +1,6 @@
 # FaceOrder → EasyOrder 刷臉訂餐串接契約
 
-日期：2026-12-03。**設計已定案；P0a–P7 已實作，2026-12-08 完成 `firebase-test` 實體 Android 平板端到端驗收。`firebase-production` 尚未部署或驗收。2026-12-09 修訂為契約 v3（§3 開頭），v3 尚未實作。** 驗收證據與後續追蹤見[開發交接](../../DEVELOPMENT-HANDOFF.md#2026-12-08-faceorder-實體平板驗收firebase-test)。
+日期：2026-12-03。**設計已定案；P0a–P7 已實作，2026-12-08 完成 `firebase-test` 實體 Android 平板端到端驗收。`firebase-production` 尚未部署或驗收。2026-12-09 修訂為契約 v3（§3 開頭），EasyOrder v3 的每人一份（#763／#765）及綁定帳號編號（#762）已實作；v3 的部署與實機驗收另依 §3.11。** 驗收證據與後續追蹤見[開發交接](../../DEVELOPMENT-HANDOFF.md#2026-12-08-faceorder-實體平板驗收firebase-test)。
 
 適用於單一 Android 平板、自用研究、非商業、不上架；不刷臉的人仍到櫃台點餐。櫃台先開啟 EasyOrder 並持有租約，平板才能透過事件 inbox 訂一份今日餐點；既有帳務仍由櫃台端受 Rules 保護的命令寫入，不需逐筆由櫃台人員確認。辨識只用來提出候選人，不是身分驗證；註冊與帳戶綁定是不同操作。
 
@@ -23,7 +23,7 @@
 
 ## 3. 串接契約
 
-契約版本 `contractVersion = 3`（2026-12-09 修訂，對應 EasyOrder #761、#762、#763 與 FaceOrder talented-faceorder#16；Owner 2026-12-09 決定）。相對 v2 只有三項差異：(1) 平板註冊與編輯不再輸入本機編號，`codeHint` 一律寫空字串（欄位保留，舊文件可能仍有舊值）；既有註冊升級後全部回到 `pending`，由櫃台重綁（§3.7 第 6 點）；(2) `faceBindings` 新增唯一的選用欄位 `studentCode`，櫃台綁定時寫入，平板只用來顯示帳號編號（§3.3、§3.4、§3.7 第 8 點）；(3) 共用帳戶改為每個已綁定的人每天一份（§3.5 consumer 第 3 步、§3.7 第 3 點）。三項的部署有硬性順序（§3.11）。文件 `schemaVersion` 不變（仍為 1）。**v3 尚未實作。**
+契約版本 `contractVersion = 3`（2026-12-09 修訂，對應 EasyOrder #761、#762、#763 與 FaceOrder talented-faceorder#16；Owner 2026-12-09 決定）。相對 v2 只有三項差異：(1) 平板註冊與編輯不再輸入本機編號，`codeHint` 一律寫空字串（欄位保留，舊文件可能仍有舊值）；既有註冊升級後全部回到 `pending`，由櫃台重綁（§3.7 第 6 點）；(2) `faceBindings` 新增唯一的選用欄位 `studentCode`，櫃台綁定時寫入，平板只用來顯示帳號編號（§3.3、§3.4、§3.7 第 8 點）；(3) 共用帳戶改為每個已綁定的人每天一份（§3.5 consumer 第 3 步、§3.7 第 3 點）。三項的部署有硬性順序（§3.11）。文件 `schemaVersion` 不變（仍為 1）。**EasyOrder v3 的每人一份（#763／#765）及綁定帳號編號（#762）已實作；v3 的部署與實機驗收另依 §3.11。**
 
 v2（2026-12-08，EasyOrder #751、#752、#753）相對 v1：(1) 櫃台「停用綁定」改為「取消綁定」（`bound → pending`），`revoked` 不再寫入；(2) 櫃台「移除」會連帶刪除平板上的本機註冊（平板同步時看到自己的 `removed` 即刪除）；(3) `FACE_EVENT_TTL_MS` 與 `FACE_RESULT_WAIT_MS` 都改為 10 秒。v2 的 EasyOrder 端與 FaceOrder 端已實作並合併，但尚未部署 `firebase-test` 或實機驗收；已於 `firebase-test` 驗收的是 v1。以下集合名稱、欄位與常數都是本契約定義的新項目，並非現有環境功能。四個集合都**不屬於 command 鏈與 P14 備份**（和 `accessEvents` 同性質）：它們不帶帳務，帳務效果只來自既有 `CreateOrder` 命令。
 

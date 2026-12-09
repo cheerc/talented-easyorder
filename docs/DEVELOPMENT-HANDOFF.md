@@ -1,5 +1,11 @@
 # 正式後端逐 PR 開發交接
 
+## 2026-12-09 刷臉綁定帳號編號（#762）接手點
+
+EasyOrder 櫃台綁定依[串接契約 §3.3–§3.7](superpowers/specs/faceorder-handoff-spec.md#33-文件結構)寫入帳號編號快照，舊綁定不用遷移；快照缺漏或過時可用同一帳戶改綁。共用帳戶份數仍按 #765 的規則計算。本 PR 未部署、未做實機驗收；合併與部署依[契約 §3.11](superpowers/specs/faceorder-handoff-spec.md#311-v3-部署順序硬性-gate)。已確認 `firebase-test` 使用中的平板安裝相容版本，不代表已核實線上後端版本、驗收 v3 或授權 `firebase-production`。
+
+切換後先重新整理櫃台分頁；舊 bundle 不能讀取 v3 寫入的綁定，也不能送出符合新 Rules 的綁定。若已產生帶帳號編號的文件，直接回退舊版仍會造成讀取問題；優先向前修復，任何環境資料修復另行核准。部署及平板對帳不是本 PR 的驗證項目。
+
 ## 2026-12-09 刷臉契約 v3 接手點（Docs only）
 
 Owner 2026-12-09 決定：平板註冊免輸入編號、既有註冊全部回待綁定由櫃台重綁、綁定後平板顯示帳戶編號、共用帳戶每個已綁定的人每天一份。本 Docs PR（Issue #761）只把[串接契約](superpowers/specs/faceorder-handoff-spec.md)修訂為 v3，未改 Rules、程式、fixture、索引或備份格式，未部署。實作：EasyOrder #763（每人一份，只依賴本契約）、FaceOrder talented-faceorder#16（免編號、顯示帳戶編號、解碼容忍 `studentCode`）、EasyOrder #762（Rules 與櫃台寫入 `studentCode`）；#762 的合併與部署須等 #16 的 APK 已安裝到平板，櫃台再於 #762 部署後重綁既有註冊（契約 §3.11 硬性順序與切換作業）。v2 仍未部署 `firebase-test`；未授權 `firebase-production`。
