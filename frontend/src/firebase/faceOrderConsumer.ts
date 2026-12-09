@@ -645,6 +645,7 @@ export function createFaceOrderConsumer(
         ? { studentId: binding.studentId, status: 'active', revision: 1, openingBalance: { asOfDate: serverTime.taipeiDate } }
         : null,
       studentDayTransactions: [],
+      studentBindings: binding ? [binding] : [],
       serverTime,
     });
     if (earlyDeviceBindingCheck.kind === 'reject') {
@@ -686,6 +687,7 @@ export function createFaceOrderConsumer(
       day,
       student,
       studentDayTransactions: null,
+      studentBindings: null,
       serverTime,
       goLiveDate: head.goLiveDate,
     });
@@ -693,10 +695,15 @@ export function createFaceOrderConsumer(
       return rejectUnclaimedEvent(initialEvent, preOrdersDecision.code, commandId, transactionId);
     }
 
-    // Spec §3.5 step 3: Query today's student transactions ONLY AFTER reading student revision.
+    // Spec §3.5 step 3: Query today's student transactions ONLY AFTER reading student revision,
+    // and in the same step query server-side faceBindings for this student (limit 101, contract v3).
     let studentOrders;
+    let studentBindingsResult;
     try {
-      studentOrders = await bridgeRepo.readStudentDayOrders(student!.studentId, serverTime.taipeiDate);
+      [studentOrders, studentBindingsResult] = await Promise.all([
+        bridgeRepo.readStudentDayOrders(student!.studentId, serverTime.taipeiDate),
+        bridgeRepo.readStudentBindings(student!.studentId),
+      ]);
     } catch (error) {
       return {
         status: 'deferred',
@@ -714,6 +721,8 @@ export function createFaceOrderConsumer(
       student,
       studentDayTransactions: studentOrders.transactions,
       studentDayTransactionsOverflow: studentOrders.overflow,
+      studentBindings: studentBindingsResult.bindings,
+      studentBindingsOverflow: studentBindingsResult.overflow,
       serverTime,
       goLiveDate: head.goLiveDate,
     });

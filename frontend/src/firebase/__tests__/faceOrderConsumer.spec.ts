@@ -1938,22 +1938,23 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
 
     const consumerOverheadReads = priorReads + postMeasured.report.billedReads;
     const consumerOverheadWrites = priorWrites + postMeasured.report.billedWrites;
-    // Calibrated regression bounds from firestoreMeter on 0 matching student daily orders (Plan §P3 Case 11 / Spec §3.10):
+    // Calibrated regression bounds from firestoreMeter on 0 matching student daily orders and 1 bound face (Plan §P3 Case 11 / Spec §3.10 v3):
     // - Consumer overhead (excluding createOrder):
-    //   * Pre-createOrder = 14 billed reads (readCommand[1] + binding[1] + device[1] + dataHead[1] + day[1] + student[1]
-    //     + readStudentDayOrders query[max(1, matchedDocs), cap 51; 1 at 0 prior orders] + claimOrderEvent preflight+tx.get[2]
+    //   * Pre-createOrder = 15 billed reads (readCommand[1] + binding[1] + device[1] + dataHead[1] + day[1] + student[1]
+    //     + readStudentDayOrders query[max(1, matchedDocs), cap 51; 1 at 0 prior orders]
+    //     + readStudentBindings query[max(1, matchedDocs), cap 101; 1 at 1 bound face] + claimOrderEvent preflight+tx.get[2]
     //     + final parallel device[1]+binding[1]+getPendingRecoveryContext[3]) and 1 bridge write (claim).
     //   * Post-createOrder = 6 billed reads (readCommand[1] + reconcile getPendingRecoveryContext[3]
     //     + writeEventResult preflight+tx.get[2]) and 1 bridge write (accepted result).
-    //   * Total consumer overhead at 0 prior orders = 20 reads, 2 bridge writes (with +0..+50 additional query reads
-    //     if student already has non-bento/voided daily transactions up to probe cap 51).
+    //   * Total consumer overhead at 0 prior orders & 1 bound face = 21 reads, 2 bridge writes (with +0..+50 additional
+    //     order query reads and +0..+100 additional binding query reads up to probe caps 51 / 101).
     // - Ledger createOrder (existing commitCommand path, measured separately): 17 billed reads
     //   (preflight recoveryCtx[3] + tx.get[7] + post-commit confirmPendingBatch[7]), 5 billed writes.
     // - Dependent Rules reads (accounted separately per Spec §3.4, not metered by client SDK):
     //   heartbeat 2 + claim 6 + result 3 (+ existing CreateOrder 19/20 budget untouched).
-    expect(priorReads).toBe(14);
+    expect(priorReads).toBe(15);
     expect(postMeasured.report.billedReads).toBe(6);
-    expect(consumerOverheadReads).toBe(20);
+    expect(consumerOverheadReads).toBe(21);
     expect(consumerOverheadWrites).toBe(2);
     expect(createOrderWrites).toBe(5);
     expect(createOrderReads).toBe(17);

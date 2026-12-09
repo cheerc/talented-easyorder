@@ -162,6 +162,7 @@ const mocks = vi.hoisted(() => {
     readStudentForFaceOrder: vi.fn(),
     readDataHeadForFaceOrder: vi.fn(),
     readStudentDayOrders: vi.fn(),
+    readStudentBindings: vi.fn(),
     writeHeartbeat: vi.fn(),
     claimOrderEvent: vi.fn(),
     writeEventResult: vi.fn(),
@@ -320,6 +321,7 @@ vi.mock('../faceBridgeRepository', async importOriginal => {
       claimOrderEvent: mocks.claimOrderEvent,
       writeEventResult: mocks.writeEventResult,
       readStudentDayOrders: mocks.readStudentDayOrders,
+      readStudentBindings: mocks.readStudentBindings,
       readDayForFaceOrder: mocks.readDayForFaceOrder,
       readStudentForFaceOrder: mocks.readStudentForFaceOrder,
       readDataHeadForFaceOrder: mocks.readDataHeadForFaceOrder,
@@ -527,6 +529,7 @@ describe('P4 faceOrderConsumer production App mount, Web Lock, timers, paginatio
     mocks.readDayForFaceOrder.mockResolvedValue(makeOrderSnapshot(0).day);
     mocks.readStudentForFaceOrder.mockResolvedValue(makeOrderSnapshot(0).students[0]);
     mocks.readStudentDayOrders.mockResolvedValue({ transactions: [], overflow: false });
+    mocks.readStudentBindings.mockResolvedValue({ bindings: [boundRecord], overflow: false });
     mocks.writeHeartbeat.mockImplementation(async (leaseEpoch: number): Promise<FaceStationRecord> => {
       const now = mocks.serverNowMs;
       return {

@@ -25,6 +25,8 @@ import {
   FACE_SHA256_HEX_REGEX,
   FACE_STAFF_BINDING_BUSINESS_LIMIT,
   FACE_STAFF_BINDING_PROBE_LIMIT,
+  FACE_STUDENT_BINDINGS_LIMIT,
+  FACE_STUDENT_BINDINGS_PROBE_LIMIT,
   FACE_STUDENT_DAY_ORDERS_LIMIT,
   FACE_STUDENT_DAY_ORDERS_PROBE_LIMIT,
   FACE_SWEEP_PAGE_LIMIT,
@@ -172,6 +174,11 @@ export type WriteEventResultOutcome =
 
 export interface FaceStudentDayOrdersResult {
   transactions: CloudOrderTransactionRecord[];
+  overflow: boolean;
+}
+
+export interface FaceStudentBindingsResult {
+  bindings: FaceBindingRecord[];
   overflow: boolean;
 }
 
@@ -1005,6 +1012,43 @@ export async function readStudentDayOrders(
   }
 }
 
+/**
+ * Reads face bindings for a single student from the server using the single-field equality query
+ * `where('studentId', '==', studentId)` with `limit(101)` (Spec §3.5 step 3, contract v3).
+ * Returning 101 rows sets `overflow: true` so the consumer fails closed (`REJECTED_OTHER`).
+ */
+export async function readStudentBindings(
+  db: Firestore,
+  studentId: string,
+  options: FaceBridgeRepositoryOptions = {},
+): Promise<FaceStudentBindingsResult> {
+  try {
+    assertAuthenticated(options);
+    if (!isValidStudentUuid(studentId)) {
+      throw new FaceBridgeRepositoryError('INVALID_INPUT', '學生帳戶識別格式不正確');
+    }
+    const snapshot = await getDocsFromServer(
+      query(
+        collection(db, 'faceBindings'),
+        where('studentId', '==', studentId),
+        limit(FACE_STUDENT_BINDINGS_PROBE_LIMIT),
+      ),
+    );
+    assertServerConfirmed(snapshot);
+    for (const docSnap of snapshot.docs) assertServerConfirmed(docSnap);
+    if (snapshot.size > FACE_STUDENT_BINDINGS_LIMIT) {
+      return { bindings: [], overflow: true };
+    }
+    const bindings: FaceBindingRecord[] = [];
+    for (const docSnap of snapshot.docs) {
+      bindings.push(decodeFaceBinding(docSnap.id, docSnap.data()));
+    }
+    return { bindings, overflow: false };
+  } catch (error) {
+    throw classifyReadError(error);
+  }
+}
+
 export async function readDayForFaceOrder(
   db: Firestore,
   dayId: string,
@@ -1260,6 +1304,7 @@ export function createFaceBridgeRepository(
     claimOrderEvent: (input: ClaimOrderEventInput) => claimOrderEvent(db, input, options),
     writeEventResult: (input: WriteEventResultInput) => writeEventResult(db, input, options),
     readStudentDayOrders: (studentId: string, businessDate: string) => readStudentDayOrders(db, studentId, businessDate, options),
+    readStudentBindings: (studentId: string) => readStudentBindings(db, studentId, options),
     readDayForFaceOrder: (dayId: string) => readDayForFaceOrder(db, dayId, options),
     readStudentForFaceOrder: (studentId: string) => readStudentForFaceOrder(db, studentId, options),
     readDataHeadForFaceOrder: () => readDataHeadForFaceOrder(db, options),

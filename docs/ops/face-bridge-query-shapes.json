@@ -12,6 +12,16 @@
       ]
     },
     {
+      "collection": "faceBindings",
+      "where": [
+        "studentId =="
+      ],
+      "orderBy": [],
+      "operations": [
+        "faceBridge.readStudentBindings"
+      ]
+    },
+    {
       "collection": "faceOrderEvents",
       "where": [
         "state ==",

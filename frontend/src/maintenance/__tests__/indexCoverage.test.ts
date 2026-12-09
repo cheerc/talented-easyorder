@@ -101,6 +101,7 @@ describe('P16e index coverage', () => {
       'load.dayVendors',
       'load.students',
       'faceBridge.listBindings',
+      'faceBridge.readStudentBindings',
       'faceBridge.subscribePendingEvents',
       'faceBridge.listPendingEventsPage',
       'faceBridge.listSweepEventsPage',
