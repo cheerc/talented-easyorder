@@ -54,11 +54,14 @@ import { createFaceOrderConsumer, type FaceOrderConsumerOptions } from '../faceO
 import { meter } from './helpers/firestoreMeter';
 
 type ServerGetDoc = typeof import('firebase/firestore').getDocFromServer;
+type ServerGetDocs = typeof import('firebase/firestore').getDocsFromServer;
 type RunTx = typeof import('firebase/firestore').runTransaction;
 
 const firestoreHooks = vi.hoisted(() => ({
   getDocFromServer: vi.fn(),
   realGetDocFromServer: undefined as unknown as ServerGetDoc,
+  getDocsFromServer: vi.fn(),
+  realGetDocsFromServer: undefined as unknown as ServerGetDocs,
   runTransaction: vi.fn(),
   realRunTransaction: undefined as unknown as RunTx,
 }));
@@ -68,15 +71,23 @@ vi.mock('firebase/firestore', async importOriginal => {
   const { wrapFirestoreMeterModule } = await import('./helpers/firestoreMeter');
   const metered = wrapFirestoreMeterModule(actual);
   firestoreHooks.realGetDocFromServer = metered.getDocFromServer;
+  firestoreHooks.realGetDocsFromServer = metered.getDocsFromServer;
   firestoreHooks.realRunTransaction = metered.runTransaction;
   firestoreHooks.getDocFromServer.mockImplementation((...args) => firestoreHooks.realGetDocFromServer(...(args as Parameters<ServerGetDoc>)));
+  firestoreHooks.getDocsFromServer.mockImplementation((...args) => firestoreHooks.realGetDocsFromServer(...(args as Parameters<ServerGetDocs>)));
   firestoreHooks.runTransaction.mockImplementation((...args) => firestoreHooks.realRunTransaction(...(args as Parameters<RunTx>)));
   return {
     ...metered,
     getDocFromServer: firestoreHooks.getDocFromServer,
+    getDocsFromServer: firestoreHooks.getDocsFromServer,
     runTransaction: firestoreHooks.runTransaction,
   };
 });
+
+function isFaceBindingsQuery(target: unknown): boolean {
+  const path = (target as { _query?: { path?: { canonicalString?: () => string; segments?: string[] } } } | null)?._query?.path;
+  return path?.canonicalString?.() === 'faceBindings' || path?.segments?.join('/') === 'faceBindings';
+}
 
 declare const process: { env: Record<string, string | undefined>; cwd: () => string };
 
@@ -431,6 +442,8 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
     window.localStorage.clear();
     firestoreHooks.getDocFromServer.mockReset();
     firestoreHooks.getDocFromServer.mockImplementation((...args) => firestoreHooks.realGetDocFromServer(...(args as Parameters<ServerGetDoc>)));
+    firestoreHooks.getDocsFromServer.mockReset();
+    firestoreHooks.getDocsFromServer.mockImplementation((...args) => firestoreHooks.realGetDocsFromServer(...(args as Parameters<ServerGetDocs>)));
     firestoreHooks.runTransaction.mockReset();
     firestoreHooks.runTransaction.mockImplementation((...args) => firestoreHooks.realRunTransaction(...(args as Parameters<RunTx>)));
   });
@@ -1250,7 +1263,7 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
     expect((await readAdminEvent(inFlightEv.eventId)).state).toBe('accepted');
   }, 60_000);
 
-  it('Case 6: ALREADY_ORDERED blocks active bento (counter or shared account), allows after void/cancel, and ignores other meals or payments', async () => {
+  it('Case 6: Spec v3 D1 allows one active bento per bound face on a shared account, counts counter bentos, allows after void/cancel, and ignores other meals or payments', async () => {
     const { today } = await seedStandardEnvironment();
     const sDb = staffDb(STAFF_A);
     const opts = { currentUser: () => fakeGoogleUser(STAFF_A), pendingJournal: createCloudPendingJournal(sDb, directStorageWithTestLock) };
@@ -1261,7 +1274,7 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
     });
     await consumer.sendHeartbeat();
 
-    // Bind ENROLLMENT_B also to STUDENT_ACTIVE_1 (shared account)
+    // Bind ENROLLMENT_B also to STUDENT_ACTIVE_1 (shared account: 2 bound faces)
     await admin(db => setDoc(doc(db, `faceBindings/${ENROLLMENT_B}`), {
       schemaVersion: 1,
       enrollmentId: ENROLLMENT_B,
@@ -1277,18 +1290,24 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
       decidedAt: Timestamp.now(),
     }));
 
-    // 1. ENROLLMENT_A orders -> accepted
+    // 1. ENROLLMENT_A orders (0 < 2 bound faces) -> accepted
     const ev1 = await createDeviceEvent(nextEventId(), { enrollmentId: ENROLLMENT_A });
     const out1 = await consumer.processEvent(ev1);
     expect(out1.status).toBe('accepted');
     const firstTxId = out1.status === 'accepted' ? out1.transactionId : '';
 
-    // 2. Shared account ENROLLMENT_B tries to order -> ALREADY_ORDERED
+    // 2. Shared account ENROLLMENT_B orders (1 < 2 bound faces) -> accepted
     const ev2 = await createDeviceEvent(nextEventId(), { enrollmentId: ENROLLMENT_B });
     const out2 = await consumer.processEvent(ev2);
-    expect(out2).toEqual({ status: 'rejected', eventId: ev2.eventId, code: 'ALREADY_ORDERED', wroteResult: true });
+    expect(out2.status).toBe('accepted');
 
-    // 3. Counter voids/cancels first bento order -> face can order again!
+    // 3. Third bento attempt on shared account (2 >= 2 bound faces) -> ALREADY_ORDERED (no claim)
+    const ev3 = await createDeviceEvent(nextEventId(), { enrollmentId: ENROLLMENT_A });
+    const out3 = await consumer.processEvent(ev3);
+    expect(out3).toEqual({ status: 'rejected', eventId: ev3.eventId, code: 'ALREADY_ORDERED', wroteResult: true });
+    expect((await readAdminEvent(ev3.eventId)).claim).toBeNull();
+
+    // 4. Counter voids/cancels first bento order (active bentos 2 -> 1 < 2) -> face can order again!
     const voidRes = await orderRepo.mutateTransaction({
       commandId: nextUuid('d1111111'),
       leaseEpoch: EPOCH,
@@ -1296,17 +1315,17 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
       studentId: STUDENT_ACTIVE_1,
       dayId: today,
       expectedTransactionRevision: 1,
-      expectedStudentRevision: 2,
-      expectedDayRevision: 2,
+      expectedStudentRevision: 3,
+      expectedDayRevision: 3,
       kind: 'VoidTransaction',
       payload: { reason: '合成取消測試' },
     });
     expect(voidRes.ok).toBe(true);
 
-    const ev3 = await createDeviceEvent(nextEventId(), { enrollmentId: ENROLLMENT_A });
-    expect((await consumer.processEvent(ev3)).status).toBe('accepted');
+    const ev4 = await createDeviceEvent(nextEventId(), { enrollmentId: ENROLLMENT_A });
+    expect((await consumer.processEvent(ev4)).status).toBe('accepted');
 
-    // 4. Other meal + payment on STUDENT_ACTIVE_2 do NOT block bento order
+    // 5. Other meal + payment on STUDENT_ACTIVE_2 do NOT count as bentos, while a counter bento DOES count
     const otherRes = await orderRepo.createOrder({
       commandId: nextUuid('d2222222'),
       transactionId: nextUuid('d3333333'),
@@ -1314,7 +1333,7 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
       studentId: STUDENT_ACTIVE_2,
       dayId: today,
       expectedStudentRevision: 1,
-      expectedDayRevision: 4,
+      expectedDayRevision: 5,
       mealKind: 'other',
       mealPrice: 60,
       paidAmount: 0,
@@ -1331,30 +1350,61 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
       studentId: STUDENT_ACTIVE_2,
       dayId: today,
       expectedStudentRevision: 2,
-      expectedDayRevision: 5,
+      expectedDayRevision: 6,
       paidAmount: 100,
       note: '',
     });
     expect(payRes.ok).toBe(true);
 
-    const enrollmentS2 = nextUuid('e2222222');
-    await admin(db => setDoc(doc(db, `faceBindings/${enrollmentS2}`), {
-      schemaVersion: 1,
-      enrollmentId: enrollmentS2,
-      deviceUid: DEVICE_A.uid,
-      label: '合成學生乙臉',
-      codeHint: '002',
-      requestedAt: Timestamp.now(),
-      faceRevision: 1,
-      bindingRevision: 2,
-      state: 'bound',
-      decisionLeaseEpoch: EPOCH,
+    const counterBentoRes = await orderRepo.createOrder({
+      commandId: nextUuid('d6666666'),
+      transactionId: nextUuid('d7777777'),
+      leaseEpoch: EPOCH,
       studentId: STUDENT_ACTIVE_2,
-      decidedAt: Timestamp.now(),
-    }));
+      dayId: today,
+      expectedStudentRevision: 3,
+      expectedDayRevision: 7,
+      mealKind: 'bento',
+      mealPrice: 100,
+      paidAmount: 0,
+      menuRevision: 1,
+      otherItemName: null,
+      note: '櫃台先點一份',
+    });
+    expect(counterBentoRes.ok).toBe(true);
 
-    const ev4 = await createDeviceEvent(nextEventId(), { enrollmentId: enrollmentS2 });
-    expect((await consumer.processEvent(ev4)).status).toBe('accepted');
+    const enrollmentS2A = nextUuid('e2222222');
+    const enrollmentS2B = nextUuid('e2222223');
+    await admin(async db => {
+      for (const [id, label] of [[enrollmentS2A, '合成學生乙臉甲'], [enrollmentS2B, '合成學生乙臉乙']] as const) {
+        await setDoc(doc(db, `faceBindings/${id}`), {
+          schemaVersion: 1,
+          enrollmentId: id,
+          deviceUid: DEVICE_A.uid,
+          label,
+          codeHint: '002',
+          requestedAt: Timestamp.now(),
+          faceRevision: 1,
+          bindingRevision: 2,
+          state: 'bound',
+          decisionLeaseEpoch: EPOCH,
+          studentId: STUDENT_ACTIVE_2,
+          decidedAt: Timestamp.now(),
+        });
+      }
+    });
+
+    // 1 counter bento + 2 bound faces -> 1 face order accepted (1 < 2), next face order rejected (2 >= 2)
+    const ev5 = await createDeviceEvent(nextEventId(), { enrollmentId: enrollmentS2A });
+    expect((await consumer.processEvent(ev5)).status).toBe('accepted');
+
+    const ev6 = await createDeviceEvent(nextEventId(), { enrollmentId: enrollmentS2B });
+    expect(await consumer.processEvent(ev6)).toEqual({
+      status: 'rejected',
+      eventId: ev6.eventId,
+      code: 'ALREADY_ORDERED',
+      wroteResult: true,
+    });
   });
 
   it('Case 7: counter vs consumer race leaves exactly one order (ALREADY_ORDERED before claim; uncertain after claim conflict without retry)', async () => {
@@ -1888,22 +1938,23 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
 
     const consumerOverheadReads = priorReads + postMeasured.report.billedReads;
     const consumerOverheadWrites = priorWrites + postMeasured.report.billedWrites;
-    // Calibrated regression bounds from firestoreMeter on 0 matching student daily orders (Plan §P3 Case 11 / Spec §3.10):
+    // Calibrated regression bounds from firestoreMeter on 0 matching student daily orders and 1 bound face (Plan §P3 Case 11 / Spec §3.10 v3):
     // - Consumer overhead (excluding createOrder):
-    //   * Pre-createOrder = 14 billed reads (readCommand[1] + binding[1] + device[1] + dataHead[1] + day[1] + student[1]
-    //     + readStudentDayOrders query[max(1, matchedDocs), cap 51; 1 at 0 prior orders] + claimOrderEvent preflight+tx.get[2]
+    //   * Pre-createOrder = 15 billed reads (readCommand[1] + binding[1] + device[1] + dataHead[1] + day[1] + student[1]
+    //     + readStudentDayOrders query[max(1, matchedDocs), cap 51; 1 at 0 prior orders]
+    //     + readStudentBindings query[max(1, matchedDocs), cap 101; 1 at 1 bound face] + claimOrderEvent preflight+tx.get[2]
     //     + final parallel device[1]+binding[1]+getPendingRecoveryContext[3]) and 1 bridge write (claim).
     //   * Post-createOrder = 6 billed reads (readCommand[1] + reconcile getPendingRecoveryContext[3]
     //     + writeEventResult preflight+tx.get[2]) and 1 bridge write (accepted result).
-    //   * Total consumer overhead at 0 prior orders = 20 reads, 2 bridge writes (with +0..+50 additional query reads
-    //     if student already has non-bento/voided daily transactions up to probe cap 51).
+    //   * Total consumer overhead at 0 prior orders & 1 bound face = 21 reads, 2 bridge writes (with +0..+50 additional
+    //     order query reads and +0..+100 additional binding query reads up to probe caps 51 / 101).
     // - Ledger createOrder (existing commitCommand path, measured separately): 17 billed reads
     //   (preflight recoveryCtx[3] + tx.get[7] + post-commit confirmPendingBatch[7]), 5 billed writes.
     // - Dependent Rules reads (accounted separately per Spec §3.4, not metered by client SDK):
     //   heartbeat 2 + claim 6 + result 3 (+ existing CreateOrder 19/20 budget untouched).
-    expect(priorReads).toBe(14);
+    expect(priorReads).toBe(15);
     expect(postMeasured.report.billedReads).toBe(6);
-    expect(consumerOverheadReads).toBe(20);
+    expect(consumerOverheadReads).toBe(21);
     expect(consumerOverheadWrites).toBe(2);
     expect(createOrderWrites).toBe(5);
     expect(createOrderReads).toBe(17);
@@ -2354,6 +2405,162 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
     });
     expect((await readAdminEvent(evReconcileId)).state).toBe('accepted');
   });
+
+  it('Case 14: Spec v3 step 3 & step 5 per-bound-face boundaries (unloaded waits, absent own binding rejects BINDING_NOT_BOUND, 101 overflow fails closed REJECTED_OTHER, step 5 does not re-read count)', async () => {
+    const { today } = await seedStandardEnvironment();
+    const sDb = staffDb(STAFF_A);
+    const opts = { currentUser: () => fakeGoogleUser(STAFF_A), pendingJournal: createCloudPendingJournal(sDb, directStorageWithTestLock) };
+    const consumer = createActiveConsumer(sDb, {
+      scope: { uid: STAFF_A.uid, leaseEpoch: EPOCH, datasetId: DATASET_ID },
+      ...opts,
+    });
+    await consumer.sendHeartbeat();
+
+    // 1. Unloaded student bindings (server faceBindings query fails) -> waits (deferred), no claim, no order, no reject
+    let unloadedQueryIntercepted = false;
+    firestoreHooks.getDocsFromServer.mockImplementation(async (...args) => {
+      if (isFaceBindingsQuery(args[0])) {
+        unloadedQueryIntercepted = true;
+        throw Object.assign(new Error('synthetic faceBindings query unavailable'), { code: 'unavailable' });
+      }
+      return firestoreHooks.realGetDocsFromServer(...(args as Parameters<ServerGetDocs>));
+    });
+    const evUnloaded = await createDeviceEvent(nextEventId());
+    const outUnloaded = await consumer.processEvent(evUnloaded);
+    expect(unloadedQueryIntercepted).toBe(true);
+    expect(outUnloaded).toEqual({
+      status: 'deferred',
+      eventId: evUnloaded.eventId,
+      reason: 'PRECHECK_READ_FAILED',
+      errorCode: 'OFFLINE',
+    });
+    const storedUnloaded = await readAdminEvent(evUnloaded.eventId);
+    expect(storedUnloaded.state).toBe('pending');
+    expect(storedUnloaded.claim).toBeNull();
+    firestoreHooks.getDocsFromServer.mockImplementation((...args) => firestoreHooks.realGetDocsFromServer(...(args as Parameters<ServerGetDocs>)));
+
+    // 2. Own binding unbound between readBinding and faceBindings query (sibling still bound) -> BINDING_NOT_BOUND
+    await admin(db => setDoc(doc(db, `faceBindings/${ENROLLMENT_B}`), {
+      schemaVersion: 1,
+      enrollmentId: ENROLLMENT_B,
+      deviceUid: DEVICE_A.uid,
+      label: '合成共用臉乙',
+      codeHint: '001-B',
+      requestedAt: Timestamp.now(),
+      faceRevision: 1,
+      bindingRevision: 2,
+      state: 'bound',
+      decisionLeaseEpoch: EPOCH,
+      studentId: STUDENT_ACTIVE_1,
+      decidedAt: Timestamp.now(),
+    }));
+    let unboundRaceIntercepted = false;
+    firestoreHooks.getDocsFromServer.mockImplementation(async (...args) => {
+      if (isFaceBindingsQuery(args[0]) && !unboundRaceIntercepted) {
+        unboundRaceIntercepted = true;
+        await admin(db => updateDoc(doc(db, `faceBindings/${ENROLLMENT_A}`), {
+          state: 'pending',
+          studentId: null,
+          bindingRevision: 3,
+          decidedAt: Timestamp.now(),
+        }));
+      }
+      return firestoreHooks.realGetDocsFromServer(...(args as Parameters<ServerGetDocs>));
+    });
+    const evOwnAbsent = await createDeviceEvent(nextEventId(), { enrollmentId: ENROLLMENT_A });
+    const outOwnAbsent = await consumer.processEvent(evOwnAbsent);
+    expect(unboundRaceIntercepted).toBe(true);
+    expect(outOwnAbsent).toEqual({
+      status: 'rejected',
+      eventId: evOwnAbsent.eventId,
+      code: 'BINDING_NOT_BOUND',
+      wroteResult: true,
+    });
+    expect((await readAdminEvent(evOwnAbsent.eventId)).claim).toBeNull();
+    firestoreHooks.getDocsFromServer.mockImplementation((...args) => firestoreHooks.realGetDocsFromServer(...(args as Parameters<ServerGetDocs>)));
+
+    // Restore ENROLLMENT_A as bound (bindingRevision 2) for step 5 race boundary test
+    await admin(db => updateDoc(doc(db, `faceBindings/${ENROLLMENT_A}`), {
+      state: 'bound',
+      studentId: STUDENT_ACTIVE_1,
+      bindingRevision: 2,
+      decidedAt: Timestamp.now(),
+    }));
+
+    // 3. Step 5 race boundary: count is NOT re-read after claim — if sibling is unbound after claim, own binding still dispatches
+    const evFirst = await createDeviceEvent(nextEventId(), { enrollmentId: ENROLLMENT_A });
+    expect((await consumer.processEvent(evFirst)).status).toBe('accepted');
+
+    let faceBindingsQueriesForEvSecond = 0;
+    firestoreHooks.getDocsFromServer.mockImplementation(async (...args) => {
+      if (isFaceBindingsQuery(args[0])) {
+        faceBindingsQueriesForEvSecond += 1;
+      }
+      return firestoreHooks.realGetDocsFromServer(...(args as Parameters<ServerGetDocs>));
+    });
+    const raceConsumer = createActiveConsumer(sDb, {
+      scope: { uid: STAFF_A.uid, leaseEpoch: EPOCH, datasetId: DATASET_ID },
+      ...opts,
+      initialClockAnchor: consumer.getClockAnchor(),
+      hooks: {
+        afterClaimBeforeFinalCheck: async () => {
+          await admin(db => updateDoc(doc(db, `faceBindings/${ENROLLMENT_A}`), {
+            state: 'pending',
+            studentId: null,
+            bindingRevision: 3,
+            decidedAt: Timestamp.now(),
+          }));
+        },
+      },
+    });
+    const evSecond = await createDeviceEvent(nextEventId(), { enrollmentId: ENROLLMENT_B });
+    const outSecond = await raceConsumer.processEvent(evSecond);
+    expect(outSecond.status).toBe('accepted');
+    expect(faceBindingsQueriesForEvSecond).toBe(1);
+    firestoreHooks.getDocsFromServer.mockImplementation((...args) => firestoreHooks.realGetDocsFromServer(...(args as Parameters<ServerGetDocs>)));
+
+    // 4. 101 bindings for same student (limit(101) overflow) -> fail closed REJECTED_OTHER (no claim, no order)
+    await env.clearFirestore();
+    await seedStandardEnvironment({ today });
+    const now = Timestamp.now();
+    await admin(async db => {
+      // ENROLLMENT_A is already seeded as #1 bound to STUDENT_ACTIVE_1; add 100 more -> 101 total
+      const writes: Promise<void>[] = [];
+      for (let i = 2; i <= 101; i += 1) {
+        const id = `f0000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+        writes.push(setDoc(doc(db, `faceBindings/${id}`), {
+          schemaVersion: 1,
+          enrollmentId: id,
+          deviceUid: DEVICE_A.uid,
+          label: `合成超限臉${i}`,
+          codeHint: '',
+          requestedAt: now,
+          faceRevision: 1,
+          bindingRevision: 2,
+          state: 'bound',
+          decisionLeaseEpoch: EPOCH,
+          studentId: STUDENT_ACTIVE_1,
+          decidedAt: now,
+        }));
+      }
+      await Promise.all(writes);
+    });
+
+    const overflowConsumer = createActiveConsumer(sDb, {
+      scope: { uid: STAFF_A.uid, leaseEpoch: EPOCH, datasetId: DATASET_ID },
+      ...opts,
+    });
+    await overflowConsumer.sendHeartbeat();
+    const evOverflow = await createDeviceEvent(nextEventId(), { enrollmentId: ENROLLMENT_A });
+    const outOverflow = await overflowConsumer.processEvent(evOverflow);
+    expect(outOverflow).toEqual({
+      status: 'rejected',
+      eventId: evOverflow.eventId,
+      code: 'REJECTED_OTHER',
+      wroteResult: true,
+    });
+    expect((await readAdminEvent(evOverflow.eventId)).claim).toBeNull();
+  }, 60_000);
 });
 
 // Verify type alignment with CreateCloudOrderInput

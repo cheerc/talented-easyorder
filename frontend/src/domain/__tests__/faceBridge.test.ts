@@ -378,6 +378,7 @@ describe('P3 FaceOrder bridge domain primitives', () => {
         day: makeDay(),
         student: makeStudent(),
         studentDayTransactions: [],
+        studentBindings: [makeBinding()],
         serverTime: freshServerTime,
         goLiveDate: '2026-12-01',
       });
@@ -404,6 +405,7 @@ describe('P3 FaceOrder bridge domain primitives', () => {
         day: makeDay(),
         student: makeStudent(),
         studentDayTransactions: [],
+        studentBindings: [makeBinding()],
         serverTime: freshServerTime,
       })).toEqual({ kind: 'wait', reason: 'ALREADY_CLAIMED' });
 
@@ -425,6 +427,7 @@ describe('P3 FaceOrder bridge domain primitives', () => {
         day: makeDay(),
         student: makeStudent(),
         studentDayTransactions: [],
+        studentBindings: [makeBinding()],
         serverTime: freshServerTime,
       })).toEqual({ kind: 'wait', reason: 'ALREADY_FINAL' });
 
@@ -435,6 +438,7 @@ describe('P3 FaceOrder bridge domain primitives', () => {
         day: makeDay(),
         student: makeStudent(),
         studentDayTransactions: [],
+        studentBindings: [makeBinding()],
         serverTime: null,
       })).toEqual({ kind: 'wait', reason: 'SERVER_TIME_UNAVAILABLE' });
 
@@ -448,8 +452,20 @@ describe('P3 FaceOrder bridge domain primitives', () => {
         day: makeDay(),
         student: makeStudent(),
         studentDayTransactions: [],
+        studentBindings: [makeBinding()],
         serverTime: { estimatedServerNowMs: afterMidnightUtc, elapsedSinceAnchorMs: 1000, taipeiDate: '2026-12-04' },
       })).toEqual({ kind: 'wait', reason: 'EVENT_TOO_OLD_PENDING_SERVER_EXPIRY' });
+
+      expect(decideFaceOrder({
+        event: makeEvent(),
+        device: makeDevice(),
+        binding: makeBinding(),
+        day: makeDay(),
+        student: makeStudent(),
+        studentDayTransactions: [],
+        studentBindings: null,
+        serverTime: freshServerTime,
+      })).toEqual({ kind: 'wait', reason: 'BINDINGS_NOT_LOADED' });
     });
 
     it('rejects every Spec §3.5 / §3.6 precondition with the exact result code', () => {
@@ -460,6 +476,7 @@ describe('P3 FaceOrder bridge domain primitives', () => {
         day: makeDay(),
         student: makeStudent(),
         studentDayTransactions: [] as FaceOrderTransactionCandidate[],
+        studentBindings: [makeBinding()],
         serverTime: freshServerTime,
         goLiveDate: '2026-12-01',
       };
@@ -514,6 +531,41 @@ describe('P3 FaceOrder bridge domain primitives', () => {
           { status: 'active', type: 'payment', mealKind: null },
         ],
       }).kind).toBe('dispatch');
+
+      // Spec v3 D1: shared account allows activeBentoCount < bound face count; non-bound faces ignored;
+      // overflow (>100) fails closed as REJECTED_OTHER; missing/non-bound own binding rejects BINDING_NOT_BOUND.
+      const siblingBound = makeBinding({ enrollmentId: 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e' });
+      const siblingPending = makeBinding({ enrollmentId: 'c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f', state: 'pending', studentId: null });
+      expect(decideFaceOrder({
+        ...base,
+        studentBindings: [makeBinding(), siblingBound, siblingPending],
+        studentDayTransactions: [{ status: 'active', type: 'order', mealKind: 'bento' }],
+      }).kind).toBe('dispatch');
+
+      expect(decideFaceOrder({
+        ...base,
+        studentBindings: [makeBinding(), siblingBound, siblingPending],
+        studentDayTransactions: [
+          { status: 'active', type: 'order', mealKind: 'bento' },
+          { status: 'active', type: 'order', mealKind: 'bento' },
+        ],
+      })).toEqual({ kind: 'reject', code: 'ALREADY_ORDERED' });
+
+      expect(decideFaceOrder({
+        ...base,
+        studentBindings: [],
+        studentBindingsOverflow: true,
+      })).toEqual({ kind: 'reject', code: 'REJECTED_OTHER' });
+
+      expect(decideFaceOrder({
+        ...base,
+        studentBindings: [siblingBound],
+      })).toEqual({ kind: 'reject', code: 'BINDING_NOT_BOUND' });
+
+      expect(decideFaceOrder({
+        ...base,
+        studentBindings: [makeBinding({ state: 'pending', studentId: null })],
+      })).toEqual({ kind: 'reject', code: 'BINDING_NOT_BOUND' });
     });
   });
 });

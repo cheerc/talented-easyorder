@@ -21,6 +21,8 @@ export const FACE_SWEEP_INTERVAL_MS = 60_000 as const;
 export const FACE_SWEEP_MAX_INTERVAL_MS = 600_000 as const;
 export const FACE_STUDENT_DAY_ORDERS_LIMIT = 50 as const;
 export const FACE_STUDENT_DAY_ORDERS_PROBE_LIMIT = 51 as const;
+export const FACE_STUDENT_BINDINGS_LIMIT = 100 as const;
+export const FACE_STUDENT_BINDINGS_PROBE_LIMIT = 101 as const;
 
 export const FACE_ACTIVE_BINDING_STATES = ['pending', 'bound', 'revoked'] as const;
 export const FACE_BINDING_STATES = ['pending', 'bound', 'revoked', 'removed'] as const;
@@ -561,6 +563,12 @@ export interface FaceOrderTransactionCandidate {
   mealKind: 'bento' | 'other' | null;
 }
 
+export interface FaceOrderStudentBindingCandidate {
+  enrollmentId: string;
+  state: FaceBindingState;
+  studentId: string | null;
+}
+
 export interface DecideFaceOrderInput {
   event: FaceOrderEventRecord;
   device: FaceDeviceRecord | null;
@@ -569,6 +577,8 @@ export interface DecideFaceOrderInput {
   student: FaceOrderStudentCandidate | null;
   studentDayTransactions: readonly FaceOrderTransactionCandidate[] | null;
   studentDayTransactionsOverflow?: boolean;
+  studentBindings: readonly FaceOrderStudentBindingCandidate[] | null;
+  studentBindingsOverflow?: boolean;
   serverTime: FaceServerTimeEstimate | null;
   goLiveDate?: string | null;
 }
@@ -598,7 +608,8 @@ export type FaceOrderDecision =
         | 'ALREADY_CLAIMED'
         | 'SERVER_TIME_UNAVAILABLE'
         | 'EVENT_TOO_OLD_PENDING_SERVER_EXPIRY'
-        | 'TRANSACTIONS_NOT_LOADED';
+        | 'TRANSACTIONS_NOT_LOADED'
+        | 'BINDINGS_NOT_LOADED';
     };
 
 const GENERIC_UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -774,6 +785,8 @@ export function decideFaceOrder(input: DecideFaceOrderInput): FaceOrderDecision 
     student,
     studentDayTransactions,
     studentDayTransactionsOverflow,
+    studentBindings,
+    studentBindingsOverflow,
     serverTime,
     goLiveDate,
   } = input;
@@ -838,17 +851,31 @@ export function decideFaceOrder(input: DecideFaceOrderInput): FaceOrderDecision 
     return { kind: 'reject', code: 'DAY_NOT_READY' };
   }
 
-  if (studentDayTransactionsOverflow) {
+  if (studentDayTransactionsOverflow || studentBindingsOverflow) {
     return { kind: 'reject', code: 'REJECTED_OTHER' };
   }
   if (studentDayTransactions === null) {
     return { kind: 'wait', reason: 'TRANSACTIONS_NOT_LOADED' };
   }
+  if (studentBindings === null || studentBindings === undefined) {
+    return { kind: 'wait', reason: 'BINDINGS_NOT_LOADED' };
+  }
 
-  const hasActiveBento = studentDayTransactions.some(
-    tx => tx.status === 'active' && tx.type === 'order' && tx.mealKind === 'bento',
+  const boundEnrollmentIds = new Set<string>();
+  for (const candidate of studentBindings) {
+    if (candidate.state === 'bound' && candidate.studentId === student.studentId) {
+      boundEnrollmentIds.add(candidate.enrollmentId);
+    }
+  }
+  if (!boundEnrollmentIds.has(event.enrollmentId)) {
+    return { kind: 'reject', code: 'BINDING_NOT_BOUND' };
+  }
+
+  const activeBentoCount = studentDayTransactions.reduce(
+    (count, tx) => count + (tx.status === 'active' && tx.type === 'order' && tx.mealKind === 'bento' ? 1 : 0),
+    0,
   );
-  if (hasActiveBento) {
+  if (activeBentoCount >= boundEnrollmentIds.size) {
     return { kind: 'reject', code: 'ALREADY_ORDERED' };
   }
 
