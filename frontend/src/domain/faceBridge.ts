@@ -1,7 +1,8 @@
 import { Timestamp } from 'firebase/firestore';
 import type { CommandReceipt } from './cloudCommands';
+import { STUDENT_CODE_REGEX } from './student';
 
-export const FACE_CONTRACT_VERSION = 2 as const;
+export const FACE_CONTRACT_VERSION = 3 as const;
 export const FACE_SCHEMA_VERSION = 1 as const;
 export const NS_FACE_COMMAND = 'b9f6ac62-94f8-4563-983c-6800d6635016' as const;
 export const NS_FACE_TRANSACTION = '8ccc0676-05ee-4387-97e9-976273878043' as const;
@@ -89,6 +90,7 @@ export interface FaceBindingRecord {
   state: FaceBindingState;
   decisionLeaseEpoch: number | null;
   studentId: string | null;
+  studentCode: string | null;
   decidedAtIso: string | null;
   decidedAtMs: number | null;
 }
@@ -153,6 +155,7 @@ const BINDING_KEYS = [
   'studentId',
   'decidedAt',
 ] as const;
+const BINDING_KEYS_WITH_STUDENT_CODE = [...BINDING_KEYS, 'studentCode'] as const;
 const EVENT_KEYS = [
   'schemaVersion',
   'eventId',
@@ -270,7 +273,7 @@ export function decodeFaceStation(value: unknown): FaceStationRecord {
 
 export function decodeFaceBinding(id: string, value: unknown): FaceBindingRecord {
   if (!isValidFaceId(id)
-    || !hasExactKeys(value, BINDING_KEYS)
+    || (!hasExactKeys(value, BINDING_KEYS) && !hasExactKeys(value, BINDING_KEYS_WITH_STUDENT_CODE))
     || value.schemaVersion !== FACE_SCHEMA_VERSION
     || value.enrollmentId !== id
     || !isNonEmptyString(value.deviceUid)
@@ -282,6 +285,13 @@ export function decodeFaceBinding(id: string, value: unknown): FaceBindingRecord
 
   const requested = decodeTimestamp(value.requestedAt, 'requestedAt');
   const state = value.state;
+  let studentCode: string | null = null;
+  if (Object.hasOwn(value, 'studentCode')) {
+    if (state !== 'bound' || typeof value.studentCode !== 'string' || !STUDENT_CODE_REGEX.test(value.studentCode)) {
+      throw new FaceBridgeDecodeError('刷臉綁定的帳號編號不符合契約');
+    }
+    studentCode = value.studentCode;
+  }
 
   let label: string;
   let codeHint: string;
@@ -375,6 +385,7 @@ export function decodeFaceBinding(id: string, value: unknown): FaceBindingRecord
     state,
     decisionLeaseEpoch,
     studentId,
+    studentCode,
     decidedAtIso,
     decidedAtMs,
   };

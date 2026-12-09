@@ -2246,12 +2246,18 @@ service cloud.firestore {
         && commandHolder(data.leaseEpoch);
     }
 
-    function validFaceBindingBase(enrollmentId, data) {
-      return exactFaceMap(data, [
+    function validFaceBindingKeys(data) {
+      return data is map && data.keys().hasOnly([
           'schemaVersion', 'enrollmentId', 'deviceUid', 'label', 'codeHint',
           'requestedAt', 'faceRevision', 'bindingRevision', 'state',
-          'decisionLeaseEpoch', 'studentId', 'decidedAt'
+          'decisionLeaseEpoch', 'studentId', 'decidedAt', 'studentCode'
         ])
+        && ((data.size() == 12 && !('studentCode' in data))
+          || (data.size() == 13 && 'studentCode' in data));
+    }
+
+    function validFaceBindingBase(enrollmentId, data) {
+      return validFaceBindingKeys(data)
         && data.schemaVersion is int
         && data.schemaVersion == 1
         && validFaceId(enrollmentId)
@@ -2268,6 +2274,7 @@ service cloud.firestore {
     function validFaceBindingCreate(enrollmentId, after) {
       return faceDevice()
         && validFaceBindingBase(enrollmentId, after)
+        && !('studentCode' in after)
         && after.deviceUid == request.auth.uid
         && after.label is string
         && after.label.size() >= 1
@@ -2292,6 +2299,7 @@ service cloud.firestore {
         && before.faceRevision is int
         && before.faceRevision >= 1
         && validFaceBindingBase(enrollmentId, after)
+        && !('studentCode' in after)
         && after.deviceUid == before.deviceUid
         && after.bindingRevision == before.bindingRevision + 1
         && after.decisionLeaseEpoch == null
@@ -2335,12 +2343,16 @@ service cloud.firestore {
             && after.label == before.label
             && after.codeHint == before.codeHint
             && validStudentId(after.studentId)
-            && exists(/databases/$(database)/documents/students/$(after.studentId)))
+            && 'studentCode' in after
+            && validStudentCode(after.studentCode)
+            && get(/databases/$(database)/documents/students/$(after.studentId)).data.studentCode == after.studentCode)
           || (after.state == 'pending'
+            && !('studentCode' in after)
             && after.label == before.label
             && after.codeHint == before.codeHint
             && after.studentId == null)
           || (after.state == 'removed'
+            && !('studentCode' in after)
             && after.label == ''
             && after.codeHint == ''
             && after.studentId == null)
