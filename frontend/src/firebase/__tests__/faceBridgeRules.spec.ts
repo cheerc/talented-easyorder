@@ -14,6 +14,7 @@ import {
   Timestamp,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -45,8 +46,8 @@ const rulesPath = process.env.EASYORDER_TEST_RULES_PATH ?? defaultRulesPath;
 const fixturePath = path.resolve(
   process.cwd(),
   process.cwd().endsWith('frontend')
-    ? 'src/firebase/__tests__/fixtures/faceBridge/contract-v2.json'
-    : 'frontend/src/firebase/__tests__/fixtures/faceBridge/contract-v2.json',
+    ? 'src/firebase/__tests__/fixtures/faceBridge/contract-v3.json'
+    : 'frontend/src/firebase/__tests__/fixtures/faceBridge/contract-v3.json',
 );
 
 interface ContractFixture {
@@ -725,17 +726,57 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
       // Confirm (rev 1 -> 2), rebind (rev 2 -> 3), unbind (rev 3 -> 4), remove (rev 4 -> 5)
       const refA = doc(sDb, `faceBindings/${ENROLLMENT_A}`);
       await assertSucceeds(updateDoc(refA, {
-        state: 'bound', studentId: STUDENT_A, bindingRevision: 2, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        state: 'bound', studentId: STUDENT_A, studentCode: '001', bindingRevision: 2, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       await assertSucceeds(updateDoc(refA, {
-        state: 'bound', studentId: STUDENT_B, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        state: 'bound', studentId: STUDENT_B, studentCode: '002', bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       await assertSucceeds(updateDoc(refA, {
-        state: 'pending', studentId: null, bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        state: 'pending', studentId: null, studentCode: deleteField(), bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       await assertSucceeds(updateDoc(refA, {
         state: 'removed', label: '', codeHint: '', studentId: null, bindingRevision: 5, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
+    });
+
+    it('平板不能寫入帳號編號，但可重設帶編號的綁定', async () => {
+      const db = deviceDb(DEVICE_A);
+      const ref = doc(db, `faceBindings/${ENROLLMENT_A}`);
+      const pending = makeBindingDoc({ state: 'pending', faceRevision: 1, bindingRevision: 1,
+        studentId: null, decisionLeaseEpoch: null, decidedAt: null, requestedAt: serverTimestamp() });
+      await assertFails(setDoc(ref, { ...pending, studentCode: '001' }));
+      await admin(adminDb => setDoc(doc(adminDb, ref.path), makeBindingDoc({ studentCode: '001' })));
+      const reset = { ...pending, faceRevision: 2, bindingRevision: 3 };
+      await assertFails(setDoc(ref, { ...reset, studentCode: '001' }));
+      await assertSucceeds(setDoc(ref, reset));
+    });
+
+    it('櫃台只能寫入現行帳號編號，且可補上舊綁定的快照', async () => {
+      const path = `faceBindings/${ENROLLMENT_A}`;
+      const sDb = staffDb(STAFF_A);
+      const ref = doc(sDb, path);
+      await admin(db => setDoc(doc(db, path), makeBindingDoc()));
+      await admin(db => updateDoc(doc(db, `students/${STUDENT_A}`), { studentCode: '012' }));
+      const decision = {
+        state: 'bound', studentId: STUDENT_A, bindingRevision: 3,
+        decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+      };
+      await assertFails(updateDoc(ref, decision));
+      for (const studentCode of ['001', '002', '1', '', null, 12, '0001']) {
+        await assertFails(updateDoc(ref, { ...decision, studentCode }));
+      }
+      await assertFails(updateDoc(doc(staffDb(STAFF_B), path), { ...decision, studentCode: '012' }));
+      await assertFails(updateDoc(ref, { ...decision, studentCode: '012', decisionLeaseEpoch: EPOCH - 1 }));
+      await assertSucceeds(updateDoc(ref, { ...decision, studentCode: '012' }));
+
+      const unbind = {
+        state: 'pending', studentId: null, bindingRevision: 4,
+        decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+      };
+      const remove = { ...unbind, state: 'removed', label: '', codeHint: '' };
+      await assertFails(updateDoc(ref, unbind));
+      await assertFails(updateDoc(ref, remove));
+      await assertSucceeds(updateDoc(ref, { ...remove, studentCode: deleteField() }));
     });
 
     it('拒絕舊版本、篡改平板欄位、綁不存在學生、tombstone 復用、舊 epoch 心跳與綁定決策、舊臉版本事件', async () => {
@@ -750,27 +791,27 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
       const refA = doc(sDb, `faceBindings/${ENROLLMENT_A}`);
       // Stale / skipped bindingRevision
       await assertFails(updateDoc(refA, {
-        state: 'bound', studentId: STUDENT_B, bindingRevision: 2, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        state: 'bound', studentId: STUDENT_B, studentCode: '002', bindingRevision: 2, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       await assertFails(updateDoc(refA, {
-        state: 'bound', studentId: STUDENT_B, bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        state: 'bound', studentId: STUDENT_B, studentCode: '002', bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       // Tamper device fields (label / codeHint / faceRevision / requestedAt)
       await assertFails(updateDoc(refA, {
-        label: '櫃台篡改', state: 'bound', studentId: STUDENT_B, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        label: '櫃台篡改', state: 'bound', studentId: STUDENT_B, studentCode: '002', bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       await assertFails(updateDoc(refA, {
-        codeHint: '999', state: 'bound', studentId: STUDENT_B, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        codeHint: '999', state: 'bound', studentId: STUDENT_B, studentCode: '002', bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       await assertFails(updateDoc(refA, {
-        faceRevision: 3, state: 'bound', studentId: STUDENT_B, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        faceRevision: 3, state: 'bound', studentId: STUDENT_B, studentCode: '002', bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       await assertFails(updateDoc(refA, {
-        requestedAt: serverTimestamp(), state: 'bound', studentId: STUDENT_B, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        requestedAt: serverTimestamp(), state: 'bound', studentId: STUDENT_B, studentCode: '002', bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       // Non-existent student
       await assertFails(updateDoc(refA, {
-        state: 'bound', studentId: MISSING_STUDENT, bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        state: 'bound', studentId: MISSING_STUDENT, studentCode: '001', bindingRevision: 3, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       // Contract v2: staff may no longer write `revoked` (even with a null studentId); unbind to `pending` must clear studentId
       await assertFails(updateDoc(refA, {
@@ -785,7 +826,7 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
       }));
       // Revive removed tombstone
       await assertFails(updateDoc(doc(sDb, `faceBindings/${ENROLLMENT_B}`), {
-        state: 'bound', studentId: STUDENT_A, bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        state: 'bound', studentId: STUDENT_A, studentCode: '001', bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       // Physical delete
       await assertFails(deleteDoc(refA));
@@ -814,7 +855,7 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
         await setDoc(doc(db, `faceBindings/${ENROLLMENT_C}`), legacy(ENROLLMENT_C));
       });
       await assertSucceeds(updateDoc(doc(sDb, `faceBindings/${ENROLLMENT_A}`), {
-        state: 'bound', studentId: STUDENT_A, bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+        state: 'bound', studentId: STUDENT_A, studentCode: '001', bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
       }));
       await assertSucceeds(updateDoc(doc(sDb, `faceBindings/${ENROLLMENT_B}`), {
         state: 'pending', studentId: null, bindingRevision: 4, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
@@ -1103,7 +1144,7 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
         }));
         await assertFails(getDoc(doc(db, `faceBindings/${ENROLLMENT_A}`)));
         await assertFails(updateDoc(doc(db, `faceBindings/${ENROLLMENT_A}`), {
-          state: 'bound', studentId: STUDENT_A, bindingRevision: 2, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+          state: 'bound', studentId: STUDENT_A, studentCode: '001', bindingRevision: 2, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
         }));
         await assertFails(getDoc(doc(db, `faceOrderEvents/${EVENT_A}`)));
         await assertFails(updateDoc(doc(db, `faceOrderEvents/${EVENT_A}`), {
@@ -1124,9 +1165,9 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
     });
   });
 
-  describe('10. 契約 fixture (contract-v2.json) 驗證與四種樣本接受', () => {
+  describe('10. 契約 fixture (contract-v3.json) 驗證與四種樣本接受', () => {
     it('契約常數、UUIDv5 測試向量、指紋與結果碼表與 spec 一致', () => {
-      expect(fixture.contractVersion).toBe(2);
+      expect(fixture.contractVersion).toBe(3);
       expect(fixture.projectId).toBe('demo-easyorder');
       expect(uuidV5Node(fixture.namespaces.NS_FACE_COMMAND, fixture.uuidV5TestVector.eventId))
         .toBe(fixture.uuidV5TestVector.commandId);
@@ -1149,6 +1190,7 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
     });
 
     it('fixture 的四種合法樣本（faceDevice、faceStation、faceBinding、faceOrderEvent）皆被真 Rules 接受', async () => {
+      await admin(db => updateDoc(doc(db, `students/${STUDENT_A}`), { studentCode: '012' }));
       // Seed faceDevice sample
       const devSample = fixture.samples.faceDevice as { uid: string; email: string; active: boolean; label: string };
       await admin(db => setDoc(doc(db, `faceDevices/${devSample.uid}`), devSample));

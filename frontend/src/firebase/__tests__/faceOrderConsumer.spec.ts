@@ -104,8 +104,8 @@ const rulesPath = process.env.EASYORDER_TEST_RULES_PATH ?? defaultRulesPath;
 const fixturePath = path.resolve(
   process.cwd(),
   process.cwd().endsWith('frontend')
-    ? 'src/firebase/__tests__/fixtures/faceBridge/contract-v2.json'
-    : 'frontend/src/firebase/__tests__/fixtures/faceBridge/contract-v2.json',
+    ? 'src/firebase/__tests__/fixtures/faceBridge/contract-v3.json'
+    : 'frontend/src/firebase/__tests__/fixtures/faceBridge/contract-v3.json',
 );
 
 interface ContractFixture {
@@ -1281,6 +1281,7 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
       deviceUid: DEVICE_A.uid,
       label: '合成共用臉乙',
       codeHint: '001-B',
+      studentCode: '999',
       requestedAt: Timestamp.now(),
       faceRevision: 1,
       bindingRevision: 2,

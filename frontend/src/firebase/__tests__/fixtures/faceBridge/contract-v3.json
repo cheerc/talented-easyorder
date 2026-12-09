@@ -1,5 +1,5 @@
 {
-  "contractVersion": 2,
+  "contractVersion": 3,
   "projectId": "demo-easyorder",
   "namespaces": {
     "NS_FACE_COMMAND": "b9f6ac62-94f8-4563-983c-6800d6635016",
@@ -69,7 +69,7 @@
         "enrollmentId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
         "deviceUid": "demo-face-device-01",
         "label": "合成學員甲",
-        "codeHint": "001",
+        "codeHint": "",
         "requestedAt": "__SERVER_TIMESTAMP__",
         "faceRevision": 1,
         "bindingRevision": 1,
@@ -79,6 +79,21 @@
         "decidedAt": null
       },
       "bound": {
+        "schemaVersion": 1,
+        "enrollmentId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+        "deviceUid": "demo-face-device-01",
+        "label": "合成學員甲",
+        "codeHint": "",
+        "requestedAt": "__PRESERVED_TIMESTAMP__",
+        "faceRevision": 1,
+        "bindingRevision": 2,
+        "state": "bound",
+        "decisionLeaseEpoch": 1,
+        "studentCode": "012",
+        "studentId": "11111111-1111-4111-8111-111111111111",
+        "decidedAt": "__SERVER_TIMESTAMP__"
+      },
+      "boundWithoutStudentCode": {
         "schemaVersion": 1,
         "enrollmentId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
         "deviceUid": "demo-face-device-01",
@@ -97,7 +112,7 @@
         "enrollmentId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
         "deviceUid": "demo-face-device-01",
         "label": "合成學員甲",
-        "codeHint": "001",
+        "codeHint": "",
         "requestedAt": "__PRESERVED_TIMESTAMP__",
         "faceRevision": 1,
         "bindingRevision": 3,
