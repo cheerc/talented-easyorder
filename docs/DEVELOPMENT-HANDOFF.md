@@ -2,7 +2,7 @@
 
 ## 2026-12-09 刷臉契約 v3 接手點（Docs only）
 
-Owner 2026-12-09 決定：平板註冊免輸入編號、既有註冊全部回待綁定由櫃台重綁、綁定後平板顯示帳戶編號、共用帳戶每個已綁定的人每天一份。本 Docs PR（Issue #761）只把[串接契約](superpowers/specs/faceorder-handoff-spec.md)修訂為 v3，未改 Rules、程式、fixture、索引或備份格式，未部署。實作：EasyOrder #763（每人一份，只依賴本契約）、FaceOrder talented-faceorder#16（免編號、顯示帳戶編號、解碼容忍 `studentCode`）、EasyOrder #762（Rules 與櫃台寫入 `studentCode`）；#762 的合併與部署須等 #16 的 APK 已安裝到平板（契約 §3.11 硬性順序）。v2 仍未部署 `firebase-test`；未授權 `firebase-production`。
+Owner 2026-12-09 決定：平板註冊免輸入編號、既有註冊全部回待綁定由櫃台重綁、綁定後平板顯示帳戶編號、共用帳戶每個已綁定的人每天一份。本 Docs PR（Issue #761）只把[串接契約](superpowers/specs/faceorder-handoff-spec.md)修訂為 v3，未改 Rules、程式、fixture、索引或備份格式，未部署。實作：EasyOrder #763（每人一份，只依賴本契約）、FaceOrder talented-faceorder#16（免編號、顯示帳戶編號、解碼容忍 `studentCode`）、EasyOrder #762（Rules 與櫃台寫入 `studentCode`）；#762 的合併與部署須等 #16 的 APK 已安裝到平板，櫃台再於 #762 部署後重綁既有註冊（契約 §3.11 硬性順序與切換作業）。v2 仍未部署 `firebase-test`；未授權 `firebase-production`。
 
 ## 2026-12-08 刷臉綁定生命週期（契約 v2）接手點
 
