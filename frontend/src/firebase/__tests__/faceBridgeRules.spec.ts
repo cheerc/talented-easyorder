@@ -437,6 +437,7 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
       await assertSucceeds(updateDoc(doc(sDb, `faceBindings/${ENROLLMENT_A}`), {
         state: 'bound',
         studentId: STUDENT_A,
+        studentCode: '001',
         bindingRevision: 2,
         decisionLeaseEpoch: EPOCH,
         decidedAt: serverTimestamp(),
@@ -446,6 +447,7 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
       await assertSucceeds(updateDoc(refA, {
         label: '合成學員甲新名',
         codeHint: '001A',
+        studentCode: deleteField(),
         faceRevision: 3,
         bindingRevision: 3,
         state: 'pending',
@@ -1187,6 +1189,25 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
         ...fixture.resultCodes.uncertain,
         ...fixture.resultCodes.rejected,
       ].sort());
+    });
+
+    it('舊 fixture 綁定可建立事件與 claim，但櫃台不能新寫缺少快照的綁定', async () => {
+      const sample = fixture.samples.faceBinding.boundWithoutStudentCode!;
+      const refPath = `faceBindings/${sample.enrollmentId as string}`;
+      const devSample = fixture.samples.faceDevice as { uid: string; email: string; active: boolean; label: string };
+      const sDb = staffDb(STAFF_A);
+      const dDb = deviceDb(devSample);
+      await admin(db => setDoc(doc(db, `faceDevices/${devSample.uid}`), devSample));
+      await assertSucceeds(setDoc(doc(sDb, 'faceStation/current'), hydrateFixture(fixture.samples.faceStation)));
+      const ref = doc(dDb, refPath);
+      await assertSucceeds(setDoc(ref, hydrateFixture({ ...fixture.samples.faceBinding.pending!, codeHint: sample.codeHint })));
+      const requestedAt = (await getDoc(ref)).data()!.requestedAt as Timestamp;
+      await assertFails(setDoc(doc(sDb, refPath), hydrateFixture(sample, requestedAt)));
+      await admin(db => setDoc(doc(db, refPath), hydrateFixture(sample, requestedAt)));
+      const event = fixture.samples.faceOrderEvent.pending!;
+      const eventPath = `faceOrderEvents/${event.eventId as string}`;
+      await assertSucceeds(setDoc(doc(dDb, eventPath), hydrateFixture(event)));
+      await assertSucceeds(updateDoc(doc(sDb, eventPath), { claim: hydrateFixture(fixture.samples.faceOrderEvent.claim!) }));
     });
 
     it('fixture 的四種合法樣本（faceDevice、faceStation、faceBinding、faceOrderEvent）皆被真 Rules 接受', async () => {

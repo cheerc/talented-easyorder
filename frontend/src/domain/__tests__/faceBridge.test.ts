@@ -97,6 +97,7 @@ function makeBinding(overrides: Partial<FaceBindingRecord> = {}): FaceBindingRec
     state: 'bound',
     decisionLeaseEpoch: 1,
     studentId: STUDENT_ID,
+    studentCode: null,
     decidedAtIso: new Date(BASE_MS - 30_000).toISOString(),
     decidedAtMs: BASE_MS - 30_000,
     ...overrides,

@@ -133,6 +133,7 @@ function makeBinding(overrides: Partial<FaceBindingRecord> = {}): FaceBindingRec
     state: 'pending',
     decisionLeaseEpoch: null,
     studentId: null,
+    studentCode: null,
     decidedAtIso: null,
     decidedAtMs: null,
     ...overrides,
@@ -710,13 +711,14 @@ describe('CloudFaceBridgePage', () => {
 
     it('starts a bound row on its current account; rebinding needs a different pick and can be undone', async () => {
       const user = userEvent.setup();
-      mocks.listBindings.mockResolvedValue([{ ...makeBinding({
+      mocks.listBindings.mockResolvedValue([makeBinding({
         label: '已綁甲',
         state: 'bound',
         studentId: STUDENT_1.studentId,
         bindingRevision: 2,
         decisionLeaseEpoch: 7,
-      }), studentCode: STUDENT_1.studentCode }]);
+        studentCode: STUDENT_1.studentCode,
+      })]);
       render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
 
       const input = await screen.findByRole('combobox', { name: /已綁甲/ });
