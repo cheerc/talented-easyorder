@@ -1,7 +1,9 @@
 import { getAuth, type User } from 'firebase/auth';
+import { STUDENT_CODE_REGEX } from '../domain/student';
 import {
   Timestamp,
   collection,
+  deleteField,
   doc,
   documentId,
   getDocFromServer,
@@ -447,8 +449,18 @@ async function commitStaffBindingUpdate(
       throw new FaceBridgeRepositoryError('STUDENT_NOT_FOUND', '找不到所選的學生帳戶，請重新載入名單。');
     }
 
+    let snapshotFields: { studentCode?: string } = {};
+    if (studentSnap) {
+      const studentCode: unknown = studentSnap.data()?.studentCode;
+      if (typeof studentCode !== 'string' || !STUDENT_CODE_REGEX.test(studentCode)) {
+        throw new FaceBridgeRepositoryError('UNSUPPORTED_SCHEMA', '所選學生的帳號編號格式異常。');
+      }
+      snapshotFields = { studentCode };
+    }
+
     tx.update(bindingRef, {
       ...payload,
+      ...snapshotFields,
       bindingRevision: expectedBindingRevision + 1,
       decisionLeaseEpoch: leaseEpoch,
       decidedAt: serverTimestamp(),
@@ -579,6 +591,7 @@ export async function unbindBinding(
       {
         state: 'pending',
         studentId: null,
+        studentCode: deleteField(),
       },
     );
     return {
@@ -616,6 +629,7 @@ export async function removeBinding(
         label: '',
         codeHint: '',
         studentId: null,
+        studentCode: deleteField(),
       },
     );
     return {

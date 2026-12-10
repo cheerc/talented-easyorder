@@ -399,7 +399,8 @@ export function CloudFaceBridgePage({
               ? studentById.get(selectedStudentId)
               : undefined;
             const canBind = !submitting && selectedStudentId.length > 0 && studentById.has(selectedStudentId);
-            const canRebind = canBind && selectedStudentId !== binding.studentId;
+            const canRebind = canBind && (selectedStudentId !== binding.studentId
+              || (boundStudent !== undefined && binding.studentCode !== boundStudent.studentCode));
             return (
               <li key={binding.enrollmentId} className="cloud-face-bridge__item">
                 <div className="cloud-face-bridge__info">

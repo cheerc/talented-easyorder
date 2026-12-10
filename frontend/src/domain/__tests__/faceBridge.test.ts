@@ -1,6 +1,6 @@
-// @ts-expect-error Node-only file access reads the shared contract-v2.json fixture in unit tests.
+// @ts-expect-error Node-only file access reads the shared contract-v3.json fixture in unit tests.
 import { readFileSync } from 'node:fs';
-// @ts-expect-error Node-only path access locates contract-v2.json.
+// @ts-expect-error Node-only path access locates contract-v3.json.
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { CommandReceipt } from '../cloudCommands';
@@ -37,8 +37,8 @@ declare const process: { cwd: () => string };
 const fixturePath = path.resolve(
   process.cwd(),
   process.cwd().endsWith('frontend')
-    ? 'src/firebase/__tests__/fixtures/faceBridge/contract-v2.json'
-    : 'frontend/src/firebase/__tests__/fixtures/faceBridge/contract-v2.json',
+    ? 'src/firebase/__tests__/fixtures/faceBridge/contract-v3.json'
+    : 'frontend/src/firebase/__tests__/fixtures/faceBridge/contract-v3.json',
 );
 
 interface ContractFixture {
@@ -97,6 +97,7 @@ function makeBinding(overrides: Partial<FaceBindingRecord> = {}): FaceBindingRec
     state: 'bound',
     decisionLeaseEpoch: 1,
     studentId: STUDENT_ID,
+    studentCode: null,
     decidedAtIso: new Date(BASE_MS - 30_000).toISOString(),
     decidedAtMs: BASE_MS - 30_000,
     ...overrides,
@@ -180,10 +181,10 @@ function makeReceipt(overrides: Partial<CommandReceipt> = {}): CommandReceipt {
 }
 
 describe('P3 FaceOrder bridge domain primitives', () => {
-  describe('deterministic UUIDv5 and studentFingerprint (contract-v2.json vectors)', () => {
-    it('keeps contract version and timing constants equal to contract-v2.json (event TTL and tablet wait are 10 s)', () => {
-      expect(FACE_CONTRACT_VERSION).toBe(2);
-      expect(fixture.contractVersion).toBe(FACE_CONTRACT_VERSION);
+  describe('deterministic UUIDv5 and studentFingerprint (contract-v3.json vectors)', () => {
+    it('keeps contract version and timing constants equal to contract-v3.json (event TTL and tablet wait are 10 s)', () => {
+      expect(FACE_CONTRACT_VERSION).toBe(3);
+      expect(fixture.contractVersion).toBe(3);
       expect(FACE_EVENT_TTL_MS).toBe(10_000);
       expect(FACE_RESULT_WAIT_MS).toBe(10_000);
       expect(fixture.constants).toMatchObject({
@@ -195,7 +196,7 @@ describe('P3 FaceOrder bridge domain primitives', () => {
       });
     });
 
-    it('matches the contract-v2.json UUIDv5 and SHA-256 fingerprint test vectors exactly', async () => {
+    it('matches the contract-v3.json UUIDv5 and SHA-256 fingerprint test vectors exactly', async () => {
       expect(NS_FACE_COMMAND).toBe(fixture.namespaces.NS_FACE_COMMAND);
       expect(NS_FACE_TRANSACTION).toBe(fixture.namespaces.NS_FACE_TRANSACTION);
 
