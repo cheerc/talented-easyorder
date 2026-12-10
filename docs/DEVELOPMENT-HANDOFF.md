@@ -1,5 +1,14 @@
 # 正式後端逐 PR 開發交接
 
+## 2026-12-10 Owner 決定：暫緩 FaceOrder P8／P9
+
+截至本次決定，Owner 確認目前只有 `firebase-test`，尚無正式環境。v3 已部署至 `firebase-test`（[run 48454248643](https://github.com/cheerc/talented-easyorder/actions/runs/48454248643)，`31d7e84`），實機驗收仍待完成。P8、P9 均暫緩；以下僅記錄理由與重評條件，不是設計核准或開工授權。[串接契約](superpowers/specs/faceorder-handoff-spec.md)不變。
+
+- **P8（終態事件清理）：** 舊的 `accepted`／`rejected` 不會進入 `pending`／`uncertain` 復原輪巡，櫃台最近事件也只查今日；訂餐 TTL 是處理期限，不是資料保存期限。
+  有具體的資料保留、隱私或儲存需求才重評；若有需要，優先考慮經 Owner 核准的人工預覽、小批處理，限終態事件，不碰 `pending`／`uncertain`、綁定墓碑、帳本或回執，不放寬應用程式用戶端的刪除權限。
+- **P9（平板備份／還原）：** 目前只有一台平板，綁定用於測試；同簽章覆蓋更新可保留資料。若換機，優先重新註冊、重新綁定，並由櫃台處理舊綁定；僅停用舊裝置不會釋出其仍已綁定的名額。還原舊 `enrollmentId`、版本與綁定會帶來資料過時、版本不符及隱私風險。
+  只有證實重建名冊成本高才重評：僅評估離線加密搬移照片與姓名，再重建註冊與 embedding 並重新綁定；不移轉 token 或金鑰、不復用舊綁定、不合併名冊，維持停用 OS 備份。
+
 ## 2026-12-09 刷臉綁定帳號編號（#762）接手點
 
 EasyOrder 櫃台綁定依[串接契約 §3.3–§3.7](superpowers/specs/faceorder-handoff-spec.md#33-文件結構)寫入帳號編號快照，舊綁定不用遷移；快照缺漏或過時可用同一帳戶改綁。共用帳戶份數仍按 #765 的規則計算。本 PR 未部署、未做實機驗收；合併與部署依[契約 §3.11](superpowers/specs/faceorder-handoff-spec.md#311-v3-部署順序硬性-gate)。已確認 `firebase-test` 使用中的平板安裝相容版本，不代表已核實線上後端版本、驗收 v3 或授權 `firebase-production`。
