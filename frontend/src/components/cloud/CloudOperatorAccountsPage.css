@@ -1,0 +1,92 @@
+.cloud-operator-accounts {
+  width: min(960px, calc(100% - 32px));
+  margin: 24px auto 48px;
+}
+
+.cloud-operator-accounts__header h1 {
+  margin: 0 0 var(--s2);
+  font-size: var(--t-2xl);
+  font-weight: 600;
+}
+
+.cloud-operator-accounts__summary {
+  margin: 0 0 var(--s4);
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+}
+
+.cloud-operator-accounts__section {
+  margin-top: var(--s5);
+}
+
+.cloud-operator-accounts__section h2 {
+  margin: 0 0 var(--s3);
+  font-size: var(--t-lg);
+  font-weight: 600;
+}
+
+.cloud-operator-accounts__section h3 {
+  margin: var(--s4) 0 var(--s2);
+  font-size: var(--t-md);
+  font-weight: 600;
+}
+
+.cloud-operator-accounts__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+
+.cloud-operator-accounts__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+}
+
+.cloud-operator-accounts__row + .cloud-operator-accounts__row {
+  border-top: 1px solid var(--line);
+}
+
+.cloud-operator-accounts__who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cloud-operator-accounts__email {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.cloud-operator-accounts__name,
+.cloud-operator-accounts__self,
+.cloud-operator-accounts__note {
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+}
+
+.cloud-operator-accounts__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-shrink: 0;
+}
+
+.cloud-operator-accounts__invite {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s3);
+  flex-wrap: wrap;
+}
+
+.cloud-operator-accounts__invite .field-ui {
+  flex: 1 1 260px;
+}
+
+@media (max-width: 720px) {
+  .cloud-operator-accounts { width: calc(100% - 16px); margin: 8px auto 24px; }
+}

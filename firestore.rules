@@ -2518,10 +2518,55 @@ service cloud.firestore {
         );
     }
 
-    // Operators are provisioned by the maintainer. Clients cannot mutate this allowlist.
+    // Operator accounts (2026-12-15 plan): no RBAC, every approved operator has the same rights. The current lease holder
+    // manages accounts from 今日設定 → 帳號: it may read and list every operator and delete anyone but itself. New accounts
+    // are never written by the holder: the holder invites an email (operatorInvites below) and the invited Google account
+    // creates its own operators/{uid} on sign-in, in the same batch that deletes the invite, so an invite is used once.
+    // Deleting an account must delete that email's invite in the same batch, so no invite is left behind to rejoin with.
+    // Updates stay closed (activation changes remain the maintainer's).
     match /operators/{uid} {
-      allow get: if signedGoogle() && request.auth.uid == uid;
-      allow list, create, update, delete: if false;
+      allow get: if (signedGoogle() && request.auth.uid == uid) || currentHolder();
+      allow list: if currentHolder() && listWithinLimit();
+      allow create: if signedGoogle()
+        && uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'displayName', 'active'])
+        && request.resource.data.keys().hasAll(['uid', 'email', 'displayName', 'active'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.active == true
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 1
+        && request.resource.data.displayName.size() <= 100
+        && exists(/databases/$(database)/documents/operatorInvites/$(request.auth.token.email))
+        && !existsAfter(/databases/$(database)/documents/operatorInvites/$(request.auth.token.email));
+      allow update: if false;
+      allow delete: if currentHolder()
+        && uid != request.auth.uid
+        && !existsAfter(/databases/$(database)/documents/operatorInvites/$(resource.data.email));
+    }
+
+    // Pending invites, keyed by the invited Google email (lowercase). Created and cancelled by the lease holder; read by
+    // the holder or by the invited account itself; deleted by the invited account only together with its own new
+    // operators/{uid} (see above). The holder cannot invite its own email, so it cannot keep a way back in after a delete.
+    match /operatorInvites/{email} {
+      allow get: if (signedGoogle() && request.auth.token.email == email) || currentHolder();
+      allow list: if currentHolder() && listWithinLimit();
+      allow create: if currentHolder()
+        && email.size() <= 254
+        && email.matches('^[^@\\s/]+@[^@\\s/]+\\.[^@\\s/]+$')
+        && email.lower() == email
+        && email != request.auth.token.email
+        && request.resource.data.keys().hasOnly(['email', 'invitedByUid', 'invitedByEmail', 'createdAt'])
+        && request.resource.data.keys().hasAll(['email', 'invitedByUid', 'invitedByEmail', 'createdAt'])
+        && request.resource.data.email == email
+        && request.resource.data.invitedByUid == request.auth.uid
+        && request.resource.data.invitedByEmail == request.auth.token.email
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if (signedGoogle()
+          && request.auth.token.email == email
+          && existsAfter(/databases/$(database)/documents/operators/$(request.auth.uid)))
+        || currentHolder();
     }
 
     // #691 P7: another approved operator may take over a lease that is still valid (the client asks for an explicit

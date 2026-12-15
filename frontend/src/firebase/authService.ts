@@ -2,6 +2,7 @@ import type { Auth, User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import { getAuthMod, getFirestoreMod } from './firebaseModules';
 import { operatorPath } from './firestorePaths';
+import { claimOperatorInvite } from './operatorAccountRepository';
 import { emitError } from '../errors/errorBus';
 import { clearSensitivePosData } from '../store/clearSensitivePosData';
 
@@ -172,6 +173,10 @@ export function subscribeOperatorAccess(
     }
 
     subscribedUid = profile.uid;
+    // Account page: an invited account has no operators document yet. The first time this sign-in sees that the document
+    // does not exist (not a malformed one, not a listener error), it claims its invite once; on success the listener
+    // below receives the new document and grants access. No retry loop: AuthGate's 「重新檢查」 asks again.
+    let claimAttempted = false;
     unsubscribeOperator = onSnapshot(
       doc(db, operatorPath(profile.uid)),
       snapshot => {
@@ -183,6 +188,10 @@ export function subscribeOperatorAccess(
         }
         if (!raw || !data) {
           onAccess({ ok: false, reason: 'not_whitelisted', profile });
+          if (!raw && !claimAttempted) {
+            claimAttempted = true;
+            void claimOperatorInvite(db, user);
+          }
           return;
         }
         if (!data.active) {

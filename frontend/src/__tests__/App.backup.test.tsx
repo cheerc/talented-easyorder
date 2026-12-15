@@ -107,11 +107,11 @@ describe('App: 資料備份 in F3', () => {
     mocks.verifyBackupFile.mockResolvedValue(manifest);
   });
 
-  it('lists 資料備份 as the last F3 submenu item and renders the backup page', async () => {
+  it('lists 資料備份 in the F3 submenu (帳號 follows it) and renders the backup page', async () => {
     render(<App />);
     fireEvent.keyDown(window, { key: 'F3' });
     const buttons = within(settingsNav()).getAllByRole('button').map(button => button.textContent);
-    expect(buttons).toEqual(['學生', '菜單與開帳', '刷臉平板', '本機診斷', '資料備份']);
+    expect(buttons).toEqual(['學生', '菜單與開帳', '刷臉平板', '本機診斷', '資料備份', '帳號']);
     fireEvent.click(within(settingsNav()).getByRole('button', { name: '資料備份' }));
     expect(await screen.findByRole('heading', { name: '資料備份' })).toBeVisible();
     expect(within(settingsNav()).getByRole('button', { name: '資料備份' })).toHaveAttribute('aria-current', 'page');
