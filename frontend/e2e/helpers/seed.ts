@@ -154,6 +154,17 @@ function decodeFirestoreValue(value: unknown): unknown {
   return undefined;
 }
 
+/** Demo Emulator only: whether one document exists, read through the Admin REST route. */
+export async function documentExists(collection: string, docId: string): Promise<boolean> {
+  const res = await fetch(
+    `${FIRESTORE_EMULATOR}/v1/projects/${PROJECT}/databases/(default)/documents/${collection}/${encodeURIComponent(docId)}`,
+    { headers: { Authorization: 'Bearer owner' } },
+  );
+  if (res.status === 404) return false;
+  if (!res.ok) throw new Error(`Failed to read ${collection}/${docId}: ${await res.text()}`);
+  return true;
+}
+
 /** Read authoritative holder/epoch/time through the Emulator's admin REST route. */
 export async function readAccessLease(): Promise<EmulatorAccessLease> {
   const res = await fetch(

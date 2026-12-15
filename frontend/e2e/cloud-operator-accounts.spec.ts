@@ -5,7 +5,7 @@
 import { test, expect, openGoogleSession } from './fixtures';
 import { E2E_IDENTITIES, createGoogleEmulatorUser } from './helpers/auth';
 import { settings } from './helpers/navigation';
-import { removeDocument } from './helpers/seed';
+import { documentExists, removeDocument } from './helpers/seed';
 
 const INVITEE = E2E_IDENTITIES.invitee;
 
@@ -30,9 +30,11 @@ test.describe('帳號管理', () => {
 
       const other = await openGoogleSession(browser, INVITEE.email);
       try {
-        // The invite is claimed on first sign-in; the account is approved even though operatorA holds the system.
+        // The invite is claimed on first sign-in: wait until the invitee's own operators document and no invite remain,
+        // then make sure its page is not the "not approved" screen (operatorA still holds the system).
+        await expect.poll(() => documentExists('operators', invitee.localId), { timeout: 20_000 }).toBe(true);
+        await expect.poll(() => documentExists('operatorInvites', INVITEE.email), { timeout: 20_000 }).toBe(false);
         await expect(other.page.getByLabel('尚未獲准使用')).toHaveCount(0, { timeout: 20_000 });
-        await expect(other.page.locator('.auth-gate-pending')).toHaveCount(0);
 
         // The page reads the list when it opens, so open it again after the invitee joined.
         await settings(page, '學生');
