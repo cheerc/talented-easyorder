@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => {
   const mockOnSnapshot = vi.fn();
   const mockClearSensitiveData = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   const mockEmitError = vi.fn();
-  return { mockSignOut, mockOnIdTokenChanged, mockDoc, mockOnSnapshot, mockClearSensitiveData, mockEmitError };
+  const mockClaimOperatorInvite = vi.fn<(db: unknown, user: unknown) => Promise<boolean>>().mockResolvedValue(false);
+  return { mockSignOut, mockOnIdTokenChanged, mockDoc, mockOnSnapshot, mockClearSensitiveData, mockEmitError, mockClaimOperatorInvite };
 });
 
 vi.mock('../firebaseModules', () => ({
@@ -35,6 +36,10 @@ vi.mock('../../errors/errorBus', () => ({
   emitError: mocks.mockEmitError,
 }));
 
+vi.mock('../operatorAccountRepository', () => ({
+  claimOperatorInvite: mocks.mockClaimOperatorInvite,
+}));
+
 import { signOutOperator, subscribeOperatorAccess, isValidOperatorDoc } from '../authService';
 
 beforeEach(() => {
@@ -44,6 +49,7 @@ beforeEach(() => {
   mocks.mockOnSnapshot.mockClear();
   mocks.mockClearSensitiveData.mockClear().mockResolvedValue(undefined);
   mocks.mockEmitError.mockClear();
+  mocks.mockClaimOperatorInvite.mockClear().mockResolvedValue(false);
 });
 
 describe('signOutOperator', () => {
@@ -279,5 +285,72 @@ describe('subscribeOperatorAccess — token refresh is not a new sign-in (#691 P
     expect(reasons(onAccess).slice(4)).toEqual(['checking', 'signed_out']);
     await callback(verified('u2'));
     expect(reasons(onAccess).slice(6)).toEqual(['checking']);
+  });
+});
+
+describe('subscribeOperatorAccess — invite claim on first sign-in (account page)', () => {
+  const auth = {} as Parameters<typeof subscribeOperatorAccess>[0];
+  const db = {} as Parameters<typeof subscribeOperatorAccess>[1];
+  const invitee = {
+    uid: 'invitee', email: 'invitee@gmail.com', displayName: 'Invitee', emailVerified: true,
+    providerData: [{ providerId: 'google.com' }],
+  };
+  type Snapshot = (snapshot: { data: () => unknown }) => void;
+
+  it('tries to claim an invite once when the operator document does not exist, and passes when the document then arrives', async () => {
+    mocks.mockClaimOperatorInvite.mockResolvedValue(true);
+    const onAccess = vi.fn();
+    subscribeOperatorAccess(auth, db, onAccess);
+    const callback = mocks.mockOnIdTokenChanged.mock.calls[0][1] as (user: unknown) => Promise<void>;
+    await callback(invitee);
+    const operatorSnapshot = mocks.mockOnSnapshot.mock.calls[0][1] as Snapshot;
+
+    operatorSnapshot({ data: () => undefined });
+    expect(onAccess).toHaveBeenLastCalledWith(expect.objectContaining({ ok: false, reason: 'not_whitelisted' }));
+    expect(mocks.mockClaimOperatorInvite).toHaveBeenCalledTimes(1);
+    expect(mocks.mockClaimOperatorInvite).toHaveBeenCalledWith(db, invitee);
+
+    // A second empty snapshot of the same sign-in does not claim again.
+    operatorSnapshot({ data: () => undefined });
+    expect(mocks.mockClaimOperatorInvite).toHaveBeenCalledTimes(1);
+
+    operatorSnapshot({ data: () => ({ uid: 'invitee', email: 'invitee@gmail.com', displayName: 'Invitee', active: true }) });
+    expect(onAccess).toHaveBeenLastCalledWith(expect.objectContaining({ ok: true }));
+  });
+
+  it('stays not_whitelisted when there is no invite', async () => {
+    const onAccess = vi.fn();
+    subscribeOperatorAccess(auth, db, onAccess);
+    const callback = mocks.mockOnIdTokenChanged.mock.calls[0][1] as (user: unknown) => Promise<void>;
+    await callback(invitee);
+    const operatorSnapshot = mocks.mockOnSnapshot.mock.calls[0][1] as Snapshot;
+    operatorSnapshot({ data: () => undefined });
+    await Promise.resolve();
+    expect(mocks.mockClaimOperatorInvite).toHaveBeenCalledTimes(1);
+    expect(onAccess).toHaveBeenLastCalledWith(expect.objectContaining({ ok: false, reason: 'not_whitelisted' }));
+  });
+
+  it('does not claim for a malformed document, an inactive one, or a listener error', async () => {
+    const onAccess = vi.fn();
+    subscribeOperatorAccess(auth, db, onAccess);
+    const callback = mocks.mockOnIdTokenChanged.mock.calls[0][1] as (user: unknown) => Promise<void>;
+    await callback(invitee);
+    const operatorSnapshot = mocks.mockOnSnapshot.mock.calls[0][1] as Snapshot;
+    operatorSnapshot({ data: () => ({ active: 'yes' }) });
+    operatorSnapshot({ data: () => ({ uid: 'invitee', email: 'invitee@gmail.com', active: false }) });
+    const operatorError = mocks.mockOnSnapshot.mock.calls[0][2] as (error: Error) => void;
+    operatorError(new Error('listener ended'));
+    expect(mocks.mockClaimOperatorInvite).not.toHaveBeenCalled();
+  });
+
+  it('a new sign-in of another account may claim again', async () => {
+    const onAccess = vi.fn();
+    subscribeOperatorAccess(auth, db, onAccess);
+    const callback = mocks.mockOnIdTokenChanged.mock.calls[0][1] as (user: unknown) => Promise<void>;
+    await callback(invitee);
+    (mocks.mockOnSnapshot.mock.calls[0][1] as Snapshot)({ data: () => undefined });
+    await callback({ ...invitee, uid: 'second', email: 'second@gmail.com' });
+    (mocks.mockOnSnapshot.mock.calls[1][1] as Snapshot)({ data: () => undefined });
+    expect(mocks.mockClaimOperatorInvite).toHaveBeenCalledTimes(2);
   });
 });

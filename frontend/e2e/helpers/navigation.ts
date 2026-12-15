@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-export async function settings(page: Page, tab: '學生' | '菜單與開帳' | '本機診斷') {
+export async function settings(page: Page, tab: '學生' | '菜單與開帳' | '本機診斷' | '帳號') {
   await page.getByRole('navigation', { name: '主要導覽' }).getByRole('button', { name: '今日設定', exact: true }).click();
   await page.getByRole('navigation', { name: '今日設定' }).getByRole('button', { name: tab, exact: true }).click();
 }

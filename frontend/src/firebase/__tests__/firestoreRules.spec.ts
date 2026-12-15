@@ -103,7 +103,7 @@ describeOrSkip('firestore.rules — P03 A01: Google 登入與等權白名單規�
     await assertSucceeds(getDoc(doc(dbB, `operators/${operatorB.uid}`)));
   });
 
-  it('A01.2: 禁止讀取其他人的 operator 文件（跨 UID 讀取拒絕）', async () => {
+  it('A01.2: 沒有持有使用權時禁止讀取其他人的 operator 文件（跨 UID 讀取拒絕）', async () => {
     await seedOperatorDoc(operatorA);
     await seedOperatorDoc(operatorB);
 
@@ -112,14 +112,14 @@ describeOrSkip('firestore.rules — P03 A01: Google 登入與等權白名單規�
     await assertFails(getDoc(doc(dbA, `operators/${operatorB.uid}`)));
   });
 
-  it('A01.3: 禁止 client 列出所有 operators 文件（list 拒絕，防名單外洩）', async () => {
+  it('A01.3: 沒有持有使用權時禁止列出 operators 文件（list 拒絕，防名單外洩；帳號頁只給持有者）', async () => {
     await seedOperatorDoc(operatorA);
     const dbA = authedDb(operatorA.uid, operatorA.email);
 
     await assertFails(getDocs(collection(dbA, 'operators')));
   });
 
-  it('A01.4: 禁止 client 自建、修改、刪除 operators 文件（只有維護者可管理）', async () => {
+  it('A01.4: 沒有邀請、沒有持有使用權時禁止自建、修改、刪除 operators 文件（帳號頁見 operatorAccounts.spec.ts）', async () => {
     await seedOperatorDoc(operatorA);
     const dbA = authedDb(operatorA.uid, operatorA.email);
 

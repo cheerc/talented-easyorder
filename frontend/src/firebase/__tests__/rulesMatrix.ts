@@ -60,14 +60,14 @@ export const KIND_MATRIX: Partial<Record<BusinessCommandKind, KindMatrixEntry>> 
   RecordBackup: { step: 'S27 RecordBackup', notApplicable: {} },
 };
 
-export type Readers = 'holder' | 'approved' | 'self' | 'holder-or-face-device' | 'none';
+export type Readers = 'holder' | 'approved' | 'self' | 'self-or-holder' | 'holder-or-face-device' | 'none';
 
 export interface CollectionMatrixEntry {
   /** The `match` pattern exactly as written in `firestore.rules`, below `/databases/{database}/documents`. */
   match: string;
   /**
    * A document of this match that exists when the collection matrix runs. The spec resolves the placeholders
-   * `{operator}`, `{event}`, `{today}`, `{gap}`, `{alpha}`, `{vendor}`, `{code}`, `{command}`, `{transaction}`, `{entry}`, `{settlement}`, `{faceDevice}`, `{faceBinding}`, `{faceEvent}` from the scenario.
+   * `{operator}`, `{invite}`, `{event}`, `{today}`, `{gap}`, `{alpha}`, `{vendor}`, `{code}`, `{command}`, `{transaction}`, `{entry}`, `{settlement}`, `{faceDevice}`, `{faceBinding}`, `{faceEvent}` from the scenario.
    */
   doc: string;
   /** The collection that is listed to probe `list`. */
@@ -76,7 +76,7 @@ export interface CollectionMatrixEntry {
   listable: boolean;
   /** When set for `holder-or-face-device`, an active face device may list only with an equality filter on this field and within `listWithinLimit()`. */
   deviceListFilterField?: 'deviceUid';
-  /** Who may read: the lease holder only, any approved operator, the signed-in user for their own document, the lease holder or active face device, or nobody. */
+  /** Who may read: the lease holder only, any approved operator, the signed-in user for their own document, the signed-in user for their own document or the lease holder for any, the lease holder or active face device, or nobody. */
   readers: Readers;
   /** Writes that the lease holder must be refused when they come without a command (a bare create re-sends the document that exists). */
   bareWrites: Array<'create' | 'update' | 'delete'>;
@@ -85,7 +85,10 @@ export interface CollectionMatrixEntry {
 const ALL_BARE: Array<'create' | 'update' | 'delete'> = ['create', 'update', 'delete'];
 
 export const COLLECTION_MATRIX: CollectionMatrixEntry[] = [
-  { match: '/operators/{uid}', doc: 'operators/{operator}', listPath: 'operators', listable: false, readers: 'self', bareWrites: ALL_BARE },
+  // The sample is the holder's own document: the holder may read and list every operator, but never delete themselves.
+  { match: '/operators/{uid}', doc: 'operators/{operator}', listPath: 'operators', listable: true, readers: 'self-or-holder', bareWrites: ALL_BARE },
+  // Account page invites: the holder may cancel one (delete), so only create and update are refused without the page's fields.
+  { match: '/operatorInvites/{email}', doc: 'operatorInvites/{invite}', listPath: 'operatorInvites', listable: true, readers: 'holder', bareWrites: ['create', 'update'] },
   // The holder renews the lease with a bare update on purpose, so only create and delete are refused here.
   { match: '/system/accessLease', doc: 'system/accessLease', listPath: 'system', listable: false, readers: 'approved', bareWrites: ['create', 'delete'] },
   { match: '/accessEvents/{eventId}', doc: 'accessEvents/{event}', listPath: 'accessEvents', listable: true, readers: 'approved', bareWrites: ALL_BARE },
