@@ -11,6 +11,7 @@
 ## 目前接手點（2026-12-15）
 
 - main `d663ee7`；沒有開啟中的 PR。唯一開啟的 issue 是 #769（nightly e2e 於 `d663ee7` 失敗一次，之後同 commit 的 nightly 均通過）。
+- **帳號管理（2026-12-15）：** 「今日設定 → 帳號」以 Google email 邀請、被邀請者首次登入自動加入、可刪除他人不能刪自己；沒有 RBAC。Rules 新增 `operatorInvites/{email}` 並開放持有者列出／刪除 `operators`（spec §4.1、§5）。Owner 會自行部署到 `firebase-test` 測試；Rules 與前端要一起部署。
 - **環境：** 只有 `firebase-test`；`firebase-production` 尚未設定，未授權部署。
 - **FaceOrder 契約 v3：** EasyOrder #765（共用帳戶每個已綁定的人每天一份）、#767（綁定寫入帳號編號快照）與 FaceOrder FO-1 #17–#21 均已合併；v3 已部署至 `firebase-test`（[run 48454248643](https://github.com/cheerc/talented-easyorder/actions/runs/48454248643)，`31d7e84`）。契約 v2（#760）已於 2026-12-09 部署（run 48238567146，`51f2899`）。
 - **待做：v3 實體平板驗收。** `firebase-test` 的 §3.11 平板安裝步驟已完成：#767 合併前 Owner 已確認使用中的平板裝有相容版本（安裝確認不等於實機驗收）。驗收時先確認平板是 FaceOrder `main` `59196ee`（FO-1 P5）之後的建置，不是就以 `./install-apk.sh` 覆蓋安裝；櫃台分頁要重新整理（舊 bundle 讀不到 v3 綁定），再於「刷臉平板」頁重綁回到待綁定的既有註冊（[契約 §3.11](superpowers/specs/faceorder-handoff-spec.md#311-v3-部署順序硬性-gate)）。已產生帶帳號編號的綁定後，直接回退舊版仍會讀取失敗；優先向前修復，環境資料修復另行核准。

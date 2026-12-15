@@ -60,7 +60,7 @@ Android SDK、平板登入、刷臉事件處理／自動入帳、人臉資料／
 
 Google sign-in 後要求 `email_verified=true`、provider 為 Google，且 `operators/{uid}` 的 `active=true`、email 精確相符。**只限制 email 網域不足以授權**；可核准特定 Gmail 或公司 Google 帳號，不推定每個公司網域帳號均有權。操作者文件無 `role` 或 permission matrix，核准者權限相同。
 
-新帳號先經 Google Auth 建立 UID，未核准前只能看到「尚未取得使用權」，不能讀業務資料。專案維護者用 Firebase console 或本機受保護管理腳本加入／停用 UID；應用端不能自授權、改白名單或列出全部未核准者。維護者的部署／復原 IAM 職責不是產品 RBAC。至少準備兩個等權測試 UID 驗證互斥。
+新帳號先經 Google Auth 建立 UID，未核准前只能看到「尚未取得使用權」，不能讀業務資料。專案維護者仍可用 Firebase console 或 P15 `finalize --operators` 加入／停用 UID。另外（2026-12-15 帳號頁，[計畫](https://github.com/cheerc/talented-easyorder/blob/02ad9a08ab53693a2241fc7d2a55ac7808256480/docs/superpowers/plans/2026-12-15-operator-account-management-plan.md)）：目前持有使用權者可在「今日設定 → 帳號」列出所有帳號、以 Google email 建立邀請 `operatorInvites/{email}`、取消邀請，並刪除其他人的 `operators/{uid}`（不能刪自己，同一個 batch 必須刪掉該 email 的邀請）；被邀請者以該 email 的 Google 帳號登入時，以同一個 batch 建立本人的 `operators/{uid}`（`active=true`）並刪除邀請，邀請只能用一次。持有者不能邀請自己的 email，也不能改任何人的 `active`；但可以刪除停用中的帳號後重新邀請同一個 email，對方兌換後就是啟用的帳號（測試階段接受，停用不是帳號頁的權限邊界）。應用端仍不能列出未核准者，仍沒有 `role`；刪除只移除白名單文件，不刪 Firebase Auth 使用者。維護者的部署／復原 IAM 職責不是產品 RBAC。至少準備兩個等權測試 UID 驗證互斥。
 
 ### 4.2 使用權租約
 
@@ -79,7 +79,7 @@ Google sign-in 後要求 `email_verified=true`、provider 為 Google，且 `oper
 
 **P13c1 使用權事件（`accessEvents`）：**每次租約 `epoch` 改變（acquire、takeover、release）都必須在同一個 Firestore transaction／batch 內新建一筆 `accessEvents/{epoch}`，文件編號是十進位的新 `epoch`（不補零）。欄位固定為 `kind: 'acquire'|'takeover'|'release'`、`holderUid: string|null`、`previousHolderUid: string|null`、`actorUid`、`actorEmail`、`at: Timestamp`，不得有其他欄位。`kind` 由租約前後狀態決定：新 `holderUid == null` 為 `release`；舊 `holderUid == null` 為 `acquire`；其餘為 `takeover`（含他人經確認後接手有效租約，以及同一 UID 在自己逾期後重新取得；不另設 kind）。`holderUid`／`previousHolderUid` 必須等於租約新／舊 `holderUid`，`actorUid`／`actorEmail` 等於 `request.auth.uid`／`request.auth.token.email`，`at == request.time`。Renew 不改 `epoch`，不得夾帶事件。事件只能 create：update／delete 一律拒絕；get／list 限有效白名單。原子性由 Rules 雙向綁定：租約 update 在 `epoch` 改變時要求該事件在提交前**不存在**（`!exists`）且提交後存在（`existsAfter`）——只用 `existsAfter` 時，下一個 epoch 的舊事件早已存在，lease-only 的 epoch 變更也會通過；事件 create 以 `get`／`getAfter` 讀租約並要求 `after.epoch == before.epoch + 1` 且與上列欄位一致，所以兩者不能單獨提交。租約 epoch 單調遞增，**維護復原建立的空租約 `epoch` 必須大於等於現有 `accessEvents` 的最大文件編號**。若下一個 epoch 的事件已存在（例如空租約 epoch 設得太小），Rules 的 `!exists` 條件會拒絕所有會走到該 epoch 的 acquire／release，無論是經由 client transaction 或 raw SDK；沒有任何路徑能在不寫新事件的情況下改變 epoch，也不會覆蓋歷史（fail closed，需維護者處理）。事件是使用權稽核紀錄，不是授權來源：業務 Rules 仍只看租約。
 
-Rules：讀 operator 僅可讀本人；有效白名單者可讀 lease 占用狀態，以及該 epoch 的 `accessEvents`（含占用者 email，用於「目前由 ○○ 使用中」與被登出提示；這是既有的事件讀取權限，沒有新增 Rules 讀取權限）；每次業務讀取與業務寫入必須同時滿足 `operators/{uid}.active == true`、白名單 email／provider 吻合、`lease.holderUid == request.auth.uid`、`lease.updatedAt + duration.value(5, 'm') > request.time`；所有業務 command 還須 `leaseEpoch == lease.epoch`。寫入可透過新 command 的集中規則與每個投影的強制 counterpart 鏈證明上述條件，不能省略 auth 檢查。App 監聽 lease、停用／token 更新事件，失去使用權立即 unsubscribe、遮罩與清記憶體；被 Rules 拒絕時也做相同處理。UI 可用 server-confirmed `updatedAt` 計算顯示期限，但本機時鐘／倒數僅是提示；業務授權只由每次 Firestore Rules 對伺服器 `request.time` 的檢查決定。
+Rules：讀 operator 僅可讀本人，或由目前持有者讀取／列出（帳號頁，§4.1）；有效白名單者可讀 lease 占用狀態，以及該 epoch 的 `accessEvents`（含占用者 email，用於「目前由 ○○ 使用中」與被登出提示；這是既有的事件讀取權限，沒有新增 Rules 讀取權限）；每次業務讀取與業務寫入必須同時滿足 `operators/{uid}.active == true`、白名單 email／provider 吻合、`lease.holderUid == request.auth.uid`、`lease.updatedAt + duration.value(5, 'm') > request.time`；所有業務 command 還須 `leaseEpoch == lease.epoch`。寫入可透過新 command 的集中規則與每個投影的強制 counterpart 鏈證明上述條件，不能省略 auth 檢查。App 監聽 lease、停用／token 更新事件，失去使用權立即 unsubscribe、遮罩與清記憶體；被 Rules 拒絕時也做相同處理。UI 可用 server-confirmed `updatedAt` 計算顯示期限，但本機時鐘／倒數僅是提示；業務授權只由每次 Firestore Rules 對伺服器 `request.time` 的檢查決定。
 
 ## 5. 儲存模型與現有前端對映
 
@@ -89,7 +89,8 @@ Firestore 時間為伺服器 Timestamp，repository adapter 輸出 UTC ISO `…Z
 
 | 文件路徑 | 核心內容／責任 | 前端對映 |
 |---|---|---|
-| `operators/{uid}` | uid、email、displayName、active；維護者管理 | 取代舊 counter/admin 驗證 |
+| `operators/{uid}` | uid、email、displayName、active；維護者管理，或由被邀請者兌換邀請建立、由持有者刪除他人（§4.1） | 取代舊 counter/admin 驗證；帳號頁 |
+| `operatorInvites/{email}` | email（小寫，等於文件 ID）、invitedByUid、invitedByEmail、createdAt；持有者建立／取消，被邀請者兌換時刪除；不備份 | 帳號頁的等待中邀請 |
 | `system/accessLease` | §4 使用權 | AuthGate／登入交接 |
 | `accessEvents/{epoch}` | immutable：kind、holderUid、previousHolderUid、actorUid、actorEmail、at；編號等於租約新 epoch，與租約變更同交易寫入（§4.2） | 使用權稽核紀錄，P13d 稽核頁讀取；不是授權來源 |
 | `system/dataHead` | schemaVersion、datasetId、seq、lastCommandId、maintenance、goLiveDate | 全域 command 序號與復原隔離 |

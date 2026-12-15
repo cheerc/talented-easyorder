@@ -48,6 +48,7 @@ const EPOCH = R02_LEASE_EPOCH;
 const OTHER = { uid: 'p16b-other-operator', email: 'p16b-other@example.test', active: true };
 const INACTIVE = { uid: 'p16b-inactive-operator', email: 'p16b-inactive@example.test', active: false };
 const STRANGER = { uid: 'p16b-stranger', email: 'p16b-stranger@example.test' };
+const MATRIX_INVITE_EMAIL = 'p16b-invitee@example.test';
 const FACE_DEVICE = { uid: 'p16b-face-device-01', email: 'p16b-face-device-01@example.test', active: true, label: 'p16b-faceorder-01' };
 const OTHER_FACE_DEVICE = { uid: 'p16b-face-device-02', email: 'p16b-face-device-02@example.test', active: true, label: 'p16b-faceorder-02' };
 const FACE_BINDING_ID = 'b16b0001-0001-4001-8001-000000000001';
@@ -506,6 +507,7 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
         faceDevice: FACE_DEVICE.uid,
         faceBinding: FACE_BINDING_ID,
         faceEvent: FACE_EVENT_ID,
+        invite: MATRIX_INVITE_EMAIL,
       };
       if (template.includes('{command}')) names.command = (await adminList('commands'))[0]!;
       if (template.includes('{transaction}')) names.transaction = (await adminList('transactions'))[0]!;
@@ -524,6 +526,10 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
       await admin(async admin => {
         await setDoc(doc(admin, `operators/${OTHER.uid}`), { ...OTHER });
         await setDoc(doc(admin, `operators/${INACTIVE.uid}`), { ...INACTIVE });
+        // An invite for an e-mail that is none of the matrix identities, created in the past (so a bare re-create is not at request.time).
+        await setDoc(doc(admin, `operatorInvites/${MATRIX_INVITE_EMAIL}`), {
+          email: MATRIX_INVITE_EMAIL, invitedByUid: OP.uid, invitedByEmail: OP.email, createdAt: past,
+        });
         await setDoc(doc(admin, `accessEvents/${EPOCH}`), {
           kind: 'acquire', holderUid: OP.uid, previousHolderUid: null, actorUid: OP.uid, actorEmail: OP.email, at: Timestamp.now(),
         });
@@ -562,12 +568,13 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
       if (readers === 'holder') return who.holderLike;
       if (readers === 'approved') return who.approved;
       if (readers === 'self') return who.holderLike; // the sample document is the holder's own operators document
+      if (readers === 'self-or-holder') return who.holderLike; // the holder's own document: only the holder is self or holder
       if (readers === 'holder-or-face-device') return who.holderLike || who.faceDevice;
       return false;
     };
     const mayUnfilteredList = (entry: CollectionMatrixEntry, who: { holderLike: boolean; approved: boolean; faceDevice: boolean }): boolean => {
       if (!entry.listable) return false;
-      if (entry.readers === 'holder' || entry.readers === 'holder-or-face-device') return who.holderLike;
+      if (entry.readers === 'holder' || entry.readers === 'holder-or-face-device' || entry.readers === 'self-or-holder') return who.holderLike;
       if (entry.readers === 'approved') return who.approved;
       return false;
     };
@@ -612,6 +619,14 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
         await setLease({ updatedAt: Timestamp.fromMillis(Date.now() - 10 * 60_000) });
         await assertDenied(getDoc(doc(dbFor(OP), docPath)), `${entry.match} get with an expired lease`);
         if (entry.listable) await assertDenied(getDocs(query(collection(dbFor(OP), listPath), limit(5))), `${entry.match} list with an expired lease`);
+        tally.reads += 1;
+        await restoreBase();
+      }
+      if (entry.readers === 'self-or-holder') {
+        // Listing everyone is the holder's: it stops when the lease is not renewed (reading one's own document does not).
+        await setLease({ updatedAt: Timestamp.fromMillis(Date.now() - 10 * 60_000) });
+        await assertSucceeds(getDoc(doc(dbFor(OP), docPath)));
+        await assertDenied(getDocs(query(collection(dbFor(OP), listPath), limit(5))), `${entry.match} list with an expired lease`);
         tally.reads += 1;
         await restoreBase();
       }

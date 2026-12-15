@@ -1,4 +1,5 @@
 export const operatorPath = (uid: string) => `operators/${uid}`;
+export const operatorInvitePath = (email: string) => `operatorInvites/${email}`;
 export const accessLeasePath = () => 'system/accessLease';
 export const dataHeadPath = () => 'system/dataHead';
 export const dayPath = (dayId: string) => `days/${dayId}`;

@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'rea
 import type { Auth } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import { signInWithGoogle, signOutOperator, type OperatorAccess } from '../firebase/authService';
+import { claimOperatorInvite } from '../firebase/operatorAccountRepository';
 import {
   LEASE_RECHECK_THROTTLE_MS,
   readLeaseTakerEmail,
@@ -163,6 +164,20 @@ export function AuthGate({
     } finally { setSigningIn(false); setShowSignInWait(false); }
   };
 
+  // 帳號頁的邀請：登入時已自動兌換一次；被邀請的人若在邀請建立前就登入了，按「重新檢查」再兌換一次。
+  // 成功時登入監聽會收到新的帳號文件而放行，這裡不必處理成功畫面。
+  // 結果記在登入者的 uid 上：換帳號登入時不沿用前一個帳號的「找不到邀請」。
+  const [claim, setClaim] = useState<{ uid: string; state: 'checking' | 'not_found' } | null>(null);
+  const pendingUid = !access.ok ? access.profile?.uid ?? null : null;
+  const claimState = claim && claim.uid === pendingUid ? claim.state : 'idle';
+  const recheckInvite = async () => {
+    const user = auth.currentUser;
+    if (!user || claimState === 'checking') return;
+    setClaim({ uid: user.uid, state: 'checking' });
+    const claimed = await claimOperatorInvite(db, user);
+    setClaim(claimed ? null : { uid: user.uid, state: 'not_found' });
+  };
+
   // 1. 白名單未通過處理
   if (!access.ok) {
     return (
@@ -193,6 +208,7 @@ export function AuthGate({
           <div className="auth-gate-pending" aria-label="尚未獲准使用">
             <h2>尚未獲准使用</h2>
             <p>您的 Google 帳號尚未加入操作員白名單，無法存取系統業務資料。</p>
+            <p>請已在使用系統的人到「今日設定 → 帳號」輸入您的 Google email 邀請您，再按「重新檢查」。</p>
             {access.profile && (
               <div
                 className="auth-gate-profile-box"
@@ -206,9 +222,15 @@ export function AuthGate({
                 <div><strong>登入帳號：</strong>{access.profile.email}</div>
                 <div><strong>帳號 UID：</strong><code>{access.profile.uid}</code></div>
                 <div style={{ fontSize: '12px', color: 'var(--text-dim, #666)', marginTop: '6px' }}>
-                  請將上述 UID 提供給系統維護者以核准權限。
+                  也可以把上述 UID 提供給系統維護者。
                 </div>
               </div>
+            )}
+            <button type="button" className="auth-gate-primary" disabled={claimState === 'checking'} onClick={() => void recheckInvite()}>
+              {claimState === 'checking' ? '檢查中…' : '重新檢查'}
+            </button>
+            {claimState === 'not_found' && (
+              <p role="status">還沒有找到給這個帳號的邀請。請確認對方輸入的是您目前登入的 email。</p>
             )}
             <button type="button" onClick={() => void signOutOperator(auth)}>
               登出 / 切換帳號

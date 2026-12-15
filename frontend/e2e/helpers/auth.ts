@@ -10,6 +10,8 @@ export const E2E_IDENTITIES = {
   operatorA: { email: 'e2e-operator-a@talented.com.tw', displayName: 'E2E Operator A' },
   operatorB: { email: 'e2e-operator-b@talented.com.tw', displayName: 'E2E Operator B' },
   inactive: { email: 'e2e-inactive-operator@talented.com.tw', displayName: 'E2E Inactive Operator' },
+  // Used only by cloud-operator-accounts.spec.ts: invited, joined, then deleted again inside that spec.
+  invitee: { email: 'e2e-invitee@talented.com.tw', displayName: 'E2E Invitee' },
 } as const;
 
 export interface EmulatorGoogleUser {

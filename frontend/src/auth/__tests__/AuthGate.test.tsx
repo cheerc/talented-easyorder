@@ -10,6 +10,8 @@ vi.mock('../../firebase/authService', () => ({
   signInWithGoogle: vi.fn(),
   signOutOperator: vi.fn(),
 }));
+const claimMocks = vi.hoisted(() => ({ claimOperatorInvite: vi.fn() }));
+vi.mock('../../firebase/operatorAccountRepository', () => ({ claimOperatorInvite: claimMocks.claimOperatorInvite }));
 vi.mock('../../firebase/activeAccountLease', async importOriginal => ({
   ...await importOriginal<typeof import('../../firebase/activeAccountLease')>(),
   readLeaseTakerEmail: vi.fn(),
@@ -105,6 +107,29 @@ describe('AuthGate: 授權閘門與白名單畫面', () => {
     expect(screen.getByText('test@example.com')).toBeTruthy();
     expect(screen.getByText('uid-test-user')).toBeTruthy();
     expect(screen.getByText('登出 / 切換帳號')).toBeTruthy();
+    expect(screen.queryByTestId('business-content')).toBeNull();
+  });
+
+  it('not_whitelisted 時說明如何被邀請，「重新檢查」以目前登入者兌換邀請，送出中停用', async () => {
+    let resolve!: (value: boolean) => void;
+    claimMocks.claimOperatorInvite.mockReset().mockImplementationOnce(() => new Promise<boolean>(r => { resolve = r; }));
+    const currentUser = { uid: 'uid-new', email: 'new@example.com', displayName: '新人' };
+    const authWithUser = { currentUser } as unknown as Parameters<typeof AuthGate>[0]['auth'];
+    render(
+      <AuthGate
+        auth={authWithUser}
+        db={mockDb}
+        access={{ ok: false, reason: 'not_whitelisted', profile: { uid: 'uid-new', email: 'new@example.com', displayName: '新人' } }}
+      >
+        <div data-testid="business-content">業務機密資料</div>
+      </AuthGate>,
+    );
+    expect(screen.getByText(/今日設定 → 帳號/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '重新檢查' }));
+    expect(claimMocks.claimOperatorInvite).toHaveBeenCalledWith(mockDb, currentUser);
+    expect(screen.getByRole('button', { name: '檢查中…' })).toBeDisabled();
+    await act(async () => resolve(false));
+    expect(screen.getByRole('status').textContent).toContain('還沒有找到給這個帳號的邀請');
     expect(screen.queryByTestId('business-content')).toBeNull();
   });
 
