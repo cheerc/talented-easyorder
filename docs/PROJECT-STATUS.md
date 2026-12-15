@@ -23,7 +23,7 @@ PC 晚餐櫃台雲端正式版：鍵盤為主、滑鼠為輔，每天一餐（�
 
 ## 3. 未完成與暫緩
 
-- **待做：** FaceOrder 契約 v3 實體平板驗收（`firebase-test` 平板已確認裝有相容版本；驗收前確認是 FO-1 P5 之後的建置，再由櫃台重綁既有註冊；步驟見 FaceOrder `docs/PLAN.md` 與[串接契約 §3.11](superpowers/specs/faceorder-handoff-spec.md#311-v3-部署順序硬性-gate)）。
+- **待做：** FaceOrder 契約 v3 實體平板驗收。EasyOrder 端已部署 `firebase-test`；驗收前確認平板是 FO-1 P5 之後的建置，再由櫃台重綁既有註冊。部署順序見[串接契約 §3.11](superpowers/specs/faceorder-handoff-spec.md#311-v3-部署順序硬性-gate)，FaceOrder 端契約見其 `docs/SPEC.md`；驗收清單由 Owner 自行執行，不放在 repo。
 - **未啟動：** `firebase-production` 設定、部署與 P18 真實資料營運簽收。
 - **暫緩（2026-12-10 Owner 決定）：** FaceOrder P8 終態事件清理、P9 平板備份／還原；重評條件見 handoff。
 - **觀察中：** #769 nightly e2e 於 `d663ee7` 失敗一次，同 commit 12-11 至 12-14 的 nightly 均通過。
