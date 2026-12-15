@@ -67,7 +67,10 @@ const FirebaseContext = createContext<FirebaseContextValue | null>(null);
  */
 const LEASE_RECOVERY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000, 300_000] as const;
 
-/** At most this many renew/re-acquire attempts per loss; the server refusing our own lease again and again is not a blip. */
+/**
+ * At most this many renew/re-acquire attempts per loss that the server actually answered and refused; refusing our own lease
+ * again and again is not a blip. Attempts that lose the network after a good read do not count (they only follow the delays).
+ */
 const LEASE_RECOVERY_MAX_WRITE_ATTEMPTS = 3;
 
 function stateFromResult(result: Extract<LeaseResult, { status: 'acquired' | 'busy' }>, currentUid: string): ActiveLeaseState {
@@ -189,6 +192,8 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     let visibilityProbeInFlight = false;
     // While an own-lease re-acquire is in flight, its own committed epoch+1 snapshot is not a loss (#586 P2).
     let reacquiringFromEpoch: number | null = null;
+    // Set by each re-acquire attempt: true when it gave up only because the server could not be reached.
+    let lastReacquireUnreachable = false;
     // Monotonic clock: only decides whether to ask the server again, never grants or extends access (#586).
     let hiddenAt: number | null = document.visibilityState === 'hidden' ? performance.now() : null;
 
@@ -250,13 +255,17 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
      */
     const reacquireOwnExpiredLease = async (lostEpoch: number): Promise<boolean> => {
       const startingAccess = accessRef.current;
+      lastReacquireUnreachable = false;
       if (!startingAccess.ok) return false;
       if (reacquiringFromEpoch !== null) return true; // the attempt already in flight owns this loss
       reacquiringFromEpoch = lostEpoch;
       try {
         const observed = await apiGetLeaseStatus(fb.db!, currentUid);
         if (!isCurrentGeneration()) return true;
-        if (!observed.isKnown) return false;
+        if (!observed.isKnown) {
+          lastReacquireUnreachable = true;
+          return false;
+        }
         if (observed.holderUid !== currentUid || observed.epoch !== lostEpoch) {
           reacquiringFromEpoch = null;
           confirmedEpochRef.current = null;
@@ -274,14 +283,19 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
         if (result.status === 'stale_epoch') {
           const latest = await apiGetLeaseStatus(fb.db!, currentUid);
           if (!isCurrentGeneration()) return true;
-          if (!latest.isKnown) return false;
+          if (!latest.isKnown) {
+            lastReacquireUnreachable = true;
+            return false;
+          }
           reacquiringFromEpoch = null;
           confirmedEpochRef.current = null;
           setObservedLease(latest);
           return true;
         }
+        lastReacquireUnreachable = result.status === 'lost' && result.offline === true;
         return false;
       } catch {
+        lastReacquireUnreachable = true;
         return false;
       } finally {
         reacquiringFromEpoch = null;
@@ -289,31 +303,36 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     };
     reacquireOwnExpiredLeaseRef.current = reacquireOwnExpiredLease;
 
-    const probeHolder = async (epoch: number, options: { reacquire?: boolean } = {}) => {
+    /**
+     * Resolves true only when the attempt ended because the server could not be reached (renew or re-acquire offline), so
+     * the background recovery can tell a network drop from a refusal; other callers ignore it.
+     */
+    const probeHolder = async (epoch: number, options: { reacquire?: boolean } = {}): Promise<boolean> => {
       const result = await apiRenewLease(fb.db!, currentUid, epoch);
-      if (!isCurrentGeneration()) return;
+      if (!isCurrentGeneration()) return false;
 
       if (result.status === 'acquired' && result.holderUid === currentUid && result.epoch === epoch) {
         const current = leaseRef.current;
-        if (current.isKnown && (current.holderUid !== currentUid || current.epoch !== epoch)) return;
+        if (current.isKnown && (current.holderUid !== currentUid || current.epoch !== epoch)) return false;
         confirmedEpochRef.current = epoch;
         publishLease(stateFromResult(result, currentUid));
-        return;
+        return false;
       }
 
       if (result.status === 'stale_epoch') {
         const latest = await apiGetLeaseStatus(fb.db!, currentUid);
         if (isCurrentGeneration()) setObservedLease(latest);
-        return;
+        return false;
       }
 
       const offline = result.status === 'lost' && result.offline === true;
       if (offline) {
         markUnknownAfterProbeFailure(epoch, result.message);
-        return;
+        return true;
       }
-      if (options.reacquire && await reacquireOwnExpiredLease(epoch)) return;
-      if (!isCurrentGeneration()) return;
+      if (options.reacquire && await reacquireOwnExpiredLease(epoch)) return false;
+      const reacquireUnreachable = options.reacquire === true && lastReacquireUnreachable;
+      if (!isCurrentGeneration()) return false;
       const current = leaseRef.current;
       if (current.isKnown && current.holderUid === currentUid && current.epoch === epoch) {
         confirmedEpochRef.current = null;
@@ -321,6 +340,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
         stopHeartbeat();
         void clearSensitiveDataSafely();
       }
+      return reacquireUnreachable;
     };
 
     // 平板閒置斷線: a confirmed holder that masked itself because the server could not be read asks the server again by
@@ -391,10 +411,11 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
           setObservedLease(observed);
           return;
         }
-        pending.writes += 1;
         probedEpochRef.current = pending.epoch;
-        await probeHolder(pending.epoch, { reacquire: true });
+        const unreachable = await probeHolder(pending.epoch, { reacquire: true });
         if (!isCurrentGeneration() || recovery !== pending) return;
+        // A network drop after a good read is not a refusal; only attempts the server answered count toward the limit.
+        if (!unreachable) pending.writes += 1;
         const current = leaseRef.current;
         if (isConfirmedHolderNow()
           || (current.isKnown && (current.holderUid !== currentUid || current.epoch !== pending.epoch))
