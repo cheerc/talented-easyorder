@@ -6,7 +6,7 @@ Project team 請先讀[開發交接入口](docs/DEVELOPMENT-HANDOFF.md)，再按
 
 ## 正式後端
 
-正式後端的契約與當前接手方式分別以[spec](docs/superpowers/specs/2026-10-13-free-production-backend-spec.md)、[phase plan](docs/superpowers/plans/2026-10-13-free-production-backend-plan.md)及[handoff](docs/DEVELOPMENT-HANDOFF.md)為準。Production credentials、資源與部署由使用者本機處理；agent 僅用 demo Emulator 與合成資料。
+正式後端的契約與當前接手方式分別以[spec](docs/superpowers/specs/2026-10-13-free-production-backend-spec.md)及[handoff](docs/DEVELOPMENT-HANDOFF.md)為準；整體進度見[專案狀態](docs/PROJECT-STATUS.md)。Production credentials、資源與部署由使用者本機處理；agent 僅用 demo Emulator 與合成資料。
 
 ## Getting Started
 
@@ -31,5 +31,5 @@ npm run dev
 ## Documentation
 - Repository guidance: [Root instructions](CLAUDE.md), [Frontend instructions](frontend/CLAUDE.md), [PR review instructions](REVIEW.md), [contributor guide](CONTRIBUTING.md)
 - Handoff: [Development handoff](docs/DEVELOPMENT-HANDOFF.md); frontend guidance: [frontend/CLAUDE.md](frontend/CLAUDE.md), [UI style](docs/FRONTEND-UI-STYLE.md)
-- Specifications and plans: [backend spec](docs/superpowers/specs/2026-10-13-free-production-backend-spec.md), [backend plan](docs/superpowers/plans/2026-10-13-free-production-backend-plan.md), [this guidance plan](docs/superpowers/plans/2026-10-17-claude-md-guidance.md)
+- Specifications: [backend spec](docs/superpowers/specs/2026-10-13-free-production-backend-spec.md), [FaceOrder contract](docs/superpowers/specs/faceorder-handoff-spec.md); execution plans live only on `plan/*` branches and are not kept on `main`
 - Architecture, verification and operations: `docs/superpowers/`, `docs/ops/`

@@ -1,7 +1,7 @@
 /**
  * 零費用正式後端：全公司單一活躍 Google 身分使用權租約
  * 規格來源：docs/superpowers/specs/2026-10-13-free-production-backend-spec.md §4.2
- * 計畫來源：docs/superpowers/plans/2026-10-13-free-production-backend-plan.md §P04
+ * 計畫來源（歷史）：https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md §P04
  */
 
 import {

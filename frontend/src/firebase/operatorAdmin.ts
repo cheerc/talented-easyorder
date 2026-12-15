@@ -1,7 +1,7 @@
 /**
  * operators 白名單文件的標準形狀。
  * 規格來源：docs/superpowers/specs/2026-10-13-free-production-backend-spec.md §4.1
- * 計畫來源：docs/superpowers/plans/2026-10-13-free-production-backend-plan.md §P03
+ * 計畫來源（歷史）：https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md §P03
  *
  * 這個模組不寫 Firestore：Rules 讓 operators 的 create／update 一律 false，client 寫不進去。
  * operators 由維護者以 P15 還原 CLI 的 `finalize --operators` 建立（見 docs/ops/firebase-restore-runbook.md）。

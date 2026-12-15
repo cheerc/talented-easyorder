@@ -2,7 +2,7 @@
 
 這份是 **團隊修正後的目標驗收**，不是說目前已全部能做。遇到入口不存在，記「未提供」，不要用 DevTools 補資料。一次只驗本批；沒有打勾不代表程式未寫，打勾代表你本人實際操作符合。
 
-日期：2026-09-29；依 [spec](../specs/frontend-prototype-workflow-spec.md)；團隊交付順序見 [plan](../plans/2026-09-29-frontend-prototype-refocus.md)。
+日期：2026-09-29；依 [spec](../specs/frontend-prototype-workflow-spec.md)；團隊交付順序見 [plan](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-09-29-frontend-prototype-refocus.md)。
 
 ## 開始之前
 

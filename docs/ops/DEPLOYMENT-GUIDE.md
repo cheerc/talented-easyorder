@@ -1,6 +1,6 @@
 # EasyOrder P17：獨立 Spark 本機部署
 
-新正式後端的部署入口：本機第 2.1／3–4 節，或第 9 節的 GitHub Actions。`firebase-test` 可由 agent 先告知本人 target、commit 與方式後自行部署（使用本機第 2.1 節非互動入口或第 9 節 workflow）；`firebase-production` 仍由本人部署或逐次允許（見根目錄 `CLAUDE.md`）。版本與 gate 見[交接](../DEVELOPMENT-HANDOFF.md)及[phase plan](../superpowers/plans/2026-10-13-free-production-backend-plan.md)。獨立測試專案的實際部署與部分 smoke 已執行，逐項結果以 [P17 live evidence](free-production-evidence.md#p17-user-authorized-live-verification-2026-10-27) 為準；未列證據者仍未驗證。不貼憑證或真名單到聊天／PR。
+新正式後端的部署入口：本機第 2.1／3–4 節，或第 9 節的 GitHub Actions。`firebase-test` 可由 agent 先告知本人 target、commit 與方式後自行部署（使用本機第 2.1 節非互動入口或第 9 節 workflow）；`firebase-production` 仍由本人部署或逐次允許（見根目錄 `CLAUDE.md`）。版本與 gate 見[交接](../DEVELOPMENT-HANDOFF.md)及[phase plan](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md)。獨立測試專案的實際部署與部分 smoke 已執行，逐項結果以 [P17 live evidence](free-production-evidence.md#p17-user-authorized-live-verification-2026-10-27) 為準；未列證據者仍未驗證。不貼憑證或真名單到聊天／PR。
 
 ## 分工與順序
 

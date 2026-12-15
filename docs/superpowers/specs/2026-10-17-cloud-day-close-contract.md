@@ -1,6 +1,6 @@
 # P11 介面與資料契約：正式關帳與重開版次（`CloseDay`／`ReopenDay`）
 
-Base: `origin/main`（SHA `32e90c6`，含 P10b #501／收據 #502 與 P14 #496／#498）。本契約是 P11 雲端關帳、重開、日結版本、Rules 與備份 replay 的實作依據。規則來源：[正式後端 spec](2026-10-13-free-production-backend-spec.md) §5 文件表 `days/{date}/settlements/{revision}`、§6.1 命令表 `CloseDay／ReopenDay` 列、§7.1 expectedCash、§7.4 日期生命週期；[後端計畫](../plans/2026-10-13-free-production-backend-plan.md) §P11。
+Base: `origin/main`（SHA `32e90c6`，含 P10b #501／收據 #502 與 P14 #496／#498）。本契約是 P11 雲端關帳、重開、日結版本、Rules 與備份 replay 的實作依據。規則來源：[正式後端 spec](2026-10-13-free-production-backend-spec.md) §5 文件表 `days/{date}/settlements/{revision}`、§6.1 命令表 `CloseDay／ReopenDay` 列、§7.1 expectedCash、§7.4 日期生命週期；[後端計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md) §P11。
 
 **用語對照**：畫面用語「補登」＝程式／資料中的 backfill（`StartBackfill`、`backfillDays`、`backfilled`）；識別字、command kind、collection 與 testid 不改名。本契約中描述畫面文字的句子用「補登」，描述資料／command 的句子與章節標題保留「回填」或英文名稱。「補開帳」（`BackfillOpeningCash`）與「關帳後補記」（`RecordPostCloseEntry`）是不同的概念，畫面用語不變。
 

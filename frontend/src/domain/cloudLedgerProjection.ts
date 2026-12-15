@@ -1,7 +1,7 @@
 /**
  * 零費用正式後端：雲端帳務投影數學（Projection Math）
  * 規格來源：docs/superpowers/specs/2026-10-13-free-production-backend-spec.md §7
- * 計畫來源：docs/superpowers/plans/2026-10-13-free-production-backend-plan.md §P02
+ * 計畫來源（歷史）：https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md §P02
  */
 
 import { CASHIER_SENTINEL, type LedgerTransaction } from './ledger';

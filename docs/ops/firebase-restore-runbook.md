@@ -2,7 +2,7 @@
 
 > **狀態（2026-10-27）：** 獨立 Spark 空庫已以合成備份完成還原、對帳、登入與合成繳費；完整用量與正式 RTO 尚未驗證。步驟與限制見 [P17 live evidence](free-production-evidence.md#p17-user-authorized-live-verification-2026-10-27)。備份檔本身不是「還原已被測試」的證據。
 
-本文件是 [備份 runbook](firebase-backup-runbook.md) 的還原篇。契約來源是 [後端 spec §9.3](../superpowers/specs/2026-10-13-free-production-backend-spec.md)，CLI 的設計裁決在 [P15 計畫](../superpowers/plans/2026-10-13-free-production-backend-plan.md) 的 P15 段。
+本文件是 [備份 runbook](firebase-backup-runbook.md) 的還原篇。契約來源是 [後端 spec §9.3](../superpowers/specs/2026-10-13-free-production-backend-spec.md)，CLI 的設計裁決在 [P15 計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md) 的 P15 段。
 
 首次安裝且沒有備份鏈的空白啟用，改用 [P17 部署指南](DEPLOYMENT-GUIDE.md) 的 init／activate-empty；本篇只處理既有備份鏈復原。
 
