@@ -11,6 +11,8 @@ const INVITEE = E2E_IDENTITIES.invitee;
 
 test.describe('帳號管理', () => {
   test('邀請 email → 對方登入自動加入 → 刪除後回到尚未獲准；自己那列不能刪', async ({ authedPage, browser }) => {
+    // Two signed-in sessions and several Firestore round trips (same budget as the other multi-session specs).
+    test.setTimeout(90_000);
     const invitee = await createGoogleEmulatorUser(INVITEE.email);
     try {
       const page = authedPage;

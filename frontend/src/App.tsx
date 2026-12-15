@@ -184,7 +184,7 @@ function CloudSections({ db, leaseEpoch, identityKey, operatorUid, operatorEmail
   return (
     <main className="cloud-app" aria-label={CLOUD_SECTION_LABELS[cloudSection]} onChangeCapture={event => {
       const element = event.target as HTMLElement;
-      if (element.closest('form') && !element.closest('.cloud-day-vendors__date-form, .cloud-day-close__date-form, .cloud-report__controls, .cloud-account-history__date-form')) dirtyRef.current = true;
+      if (element.closest('form') && !element.closest('.cloud-day-vendors__date-form, .cloud-day-close__date-form, .cloud-report__controls, .cloud-account-history__date-form, .cloud-operator-accounts__invite')) dirtyRef.current = true;
     }}>
       <AppShell active={cloudSection === 'orders' ? 'pos' : cloudSection === 'day-close' || cloudSection === 'reports' ? 'report' : cloudSection === 'students' || cloudSection === 'day-vendors' || cloudSection === 'diagnostics' || cloudSection === 'backup' || cloudSection === 'face' || cloudSection === 'accounts' ? 'admin' : cloudSection === 'vendors' ? 'vendors' : cloudSection === 'account-history' ? 'history' : ''}
         select={selectPrimary} disabled={navigationLocked}

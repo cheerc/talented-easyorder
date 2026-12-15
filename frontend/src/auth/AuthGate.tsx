@@ -166,13 +166,16 @@ export function AuthGate({
 
   // 帳號頁的邀請：登入時已自動兌換一次；被邀請的人若在邀請建立前就登入了，按「重新檢查」再兌換一次。
   // 成功時登入監聽會收到新的帳號文件而放行，這裡不必處理成功畫面。
-  const [claimState, setClaimState] = useState<'idle' | 'checking' | 'not_found'>('idle');
+  // 結果記在登入者的 uid 上：換帳號登入時不沿用前一個帳號的「找不到邀請」。
+  const [claim, setClaim] = useState<{ uid: string; state: 'checking' | 'not_found' } | null>(null);
+  const pendingUid = !access.ok ? access.profile?.uid ?? null : null;
+  const claimState = claim && claim.uid === pendingUid ? claim.state : 'idle';
   const recheckInvite = async () => {
     const user = auth.currentUser;
     if (!user || claimState === 'checking') return;
-    setClaimState('checking');
+    setClaim({ uid: user.uid, state: 'checking' });
     const claimed = await claimOperatorInvite(db, user);
-    setClaimState(claimed ? 'idle' : 'not_found');
+    setClaim(claimed ? null : { uid: user.uid, state: 'not_found' });
   };
 
   // 1. 白名單未通過處理

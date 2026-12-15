@@ -60,7 +60,7 @@ Android SDK、平板登入、刷臉事件處理／自動入帳、人臉資料／
 
 Google sign-in 後要求 `email_verified=true`、provider 為 Google，且 `operators/{uid}` 的 `active=true`、email 精確相符。**只限制 email 網域不足以授權**；可核准特定 Gmail 或公司 Google 帳號，不推定每個公司網域帳號均有權。操作者文件無 `role` 或 permission matrix，核准者權限相同。
 
-新帳號先經 Google Auth 建立 UID，未核准前只能看到「尚未取得使用權」，不能讀業務資料。專案維護者仍可用 Firebase console 或 P15 `finalize --operators` 加入／停用 UID。另外（2026-12-15 帳號頁，計畫見 `docs/superpowers/plans/2026-12-15-operator-account-management-plan.md`，在 `plan/operator-accounts` 分支）：目前持有使用權者可在「今日設定 → 帳號」列出所有帳號、以 Google email 建立邀請 `operatorInvites/{email}`、取消邀請，並刪除其他人的 `operators/{uid}`（不能刪自己，同一個 batch 必須刪掉該 email 的邀請）；被邀請者以該 email 的 Google 帳號登入時，以同一個 batch 建立本人的 `operators/{uid}`（`active=true`）並刪除邀請，邀請只能用一次。持有者不能邀請自己的 email，也不能改任何人的 `active`。應用端仍不能列出未核准者，仍沒有 `role`；刪除只移除白名單文件，不刪 Firebase Auth 使用者。維護者的部署／復原 IAM 職責不是產品 RBAC。至少準備兩個等權測試 UID 驗證互斥。
+新帳號先經 Google Auth 建立 UID，未核准前只能看到「尚未取得使用權」，不能讀業務資料。專案維護者仍可用 Firebase console 或 P15 `finalize --operators` 加入／停用 UID。另外（2026-12-15 帳號頁，[計畫](https://github.com/cheerc/talented-easyorder/blob/02ad9a08ab53693a2241fc7d2a55ac7808256480/docs/superpowers/plans/2026-12-15-operator-account-management-plan.md)）：目前持有使用權者可在「今日設定 → 帳號」列出所有帳號、以 Google email 建立邀請 `operatorInvites/{email}`、取消邀請，並刪除其他人的 `operators/{uid}`（不能刪自己，同一個 batch 必須刪掉該 email 的邀請）；被邀請者以該 email 的 Google 帳號登入時，以同一個 batch 建立本人的 `operators/{uid}`（`active=true`）並刪除邀請，邀請只能用一次。持有者不能邀請自己的 email，也不能改任何人的 `active`；但可以刪除停用中的帳號後重新邀請同一個 email，對方兌換後就是啟用的帳號（測試階段接受，停用不是帳號頁的權限邊界）。應用端仍不能列出未核准者，仍沒有 `role`；刪除只移除白名單文件，不刪 Firebase Auth 使用者。維護者的部署／復原 IAM 職責不是產品 RBAC。至少準備兩個等權測試 UID 驗證互斥。
 
 ### 4.2 使用權租約
 

@@ -39,20 +39,37 @@ export function CloudOperatorAccountsPage({ db, operatorUid, operatorEmail }: {
     return () => { mountedRef.current = false; };
   }, []);
 
-  const reload = useCallback(async () => {
+  const loadLists = useCallback(
+    () => Promise.all([listOperators(db), listOperatorInvites(db)]),
+    [db],
+  );
+
+  const reload = async () => {
     try {
-      const [nextOperators, nextInvites] = await Promise.all([listOperators(db), listOperatorInvites(db)]);
+      const [nextOperators, nextInvites] = await loadLists();
       if (!mountedRef.current) return;
       setOperators(nextOperators);
       setInvites(nextInvites);
       setLoaded(true);
     } catch (loadError) {
-      if (!mountedRef.current) return;
-      setError(`讀取帳號失敗：${messageOf(loadError)}`);
+      if (mountedRef.current) setError(`讀取帳號失敗：${messageOf(loadError)}`);
     }
-  }, [db]);
+  };
 
-  useEffect(() => { void reload(); }, [reload]);
+  // 打開頁面時讀一次；之後每次邀請、取消、刪除成功都由 reload 重讀。
+  useEffect(() => {
+    let cancelled = false;
+    loadLists().then(
+      ([nextOperators, nextInvites]) => {
+        if (cancelled) return;
+        setOperators(nextOperators);
+        setInvites(nextInvites);
+        setLoaded(true);
+      },
+      (loadError: unknown) => { if (!cancelled) setError(`讀取帳號失敗：${messageOf(loadError)}`); },
+    );
+    return () => { cancelled = true; };
+  }, [loadLists]);
 
   const run = async (kind: 'invite' | 'delete' | 'cancel', action: () => Promise<void>): Promise<boolean> => {
     if (busy) return false;

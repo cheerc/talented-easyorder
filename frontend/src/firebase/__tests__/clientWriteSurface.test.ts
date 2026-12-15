@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * P16a write-surface guard (spec §9 + FaceOrder handoff spec §3: the client writes only through a command transaction, the lease,
- * or the FaceOrder bridge repository for the four non-ledger bridge collections).
+ * the FaceOrder bridge repository for the four non-ledger bridge collections, or the operator account repository for the
+ * non-ledger `operators` allowlist and `operatorInvites` (account page, 2026-12-15 plan)).
  * It reads the source text of every production module under `src/` and fails when a Firestore write API appears in a file
  * that is not on the allow-list. `src/maintenance/` is a Node CLI that writes over REST and never ships in the bundle, so
  * it is not scanned; the second test below makes sure nothing in the app imports it.
@@ -13,6 +14,7 @@ const WRITE_ALLOWLIST = [
   'firebase/activeAccountLease.ts',
   'firebase/cloudCommandRepository.ts',
   'firebase/faceBridgeRepository.ts',
+  'firebase/operatorAccountRepository.ts',
 ];
 
 const sources = import.meta.glob(
