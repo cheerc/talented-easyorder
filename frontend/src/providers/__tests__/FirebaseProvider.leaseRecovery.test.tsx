@@ -256,6 +256,36 @@ describe('lease recovery after a connection loss, without a tab switch or reload
     expect(writes).toBeLessThanOrEqual(10);
   });
 
+  it('R9: a network drop after a successful read (renew cannot reach the server) is not a refusal: it keeps trying and recovers', async () => {
+    const { hook } = await maskedAfterConnectionLoss();
+    leaseMocks.getLeaseStatus.mockResolvedValue(ownLease(1));
+    leaseMocks.renewLease.mockResolvedValue(offlineLost);
+
+    await advance(10 * 60_000);
+    expect(leaseMocks.renewLease.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(hook.result.current.lease.isHolder).toBe(false);
+
+    leaseMocks.renewLease.mockResolvedValue(acquired(1));
+    await advance(5 * 60_000);
+    await waitFor(() => expect(hook.result.current.lease).toMatchObject({ epoch: 1, isHolder: true }));
+    expect(leaseMocks.acquireLease).not.toHaveBeenCalled();
+  });
+
+  it('R10: an expired own lease whose re-acquire keeps losing the network is retried too, and recovers once it goes through', async () => {
+    const { hook } = await maskedAfterConnectionLoss();
+    leaseMocks.getLeaseStatus.mockResolvedValue(ownLease(1, true));
+    leaseMocks.renewLease.mockResolvedValue(refused);
+    leaseMocks.acquireLease.mockResolvedValue({ status: 'lost', message: '目前無法連線', offline: true });
+
+    await advance(10 * 60_000);
+    expect(leaseMocks.acquireLease.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(hook.result.current.lease.isHolder).toBe(false);
+
+    leaseMocks.acquireLease.mockResolvedValue(acquired(2));
+    await advance(5 * 60_000);
+    await waitFor(() => expect(hook.result.current.lease).toMatchObject({ epoch: 2, isHolder: true }));
+  });
+
   it('R8: a tab that never held the lease does not start checking or taking it by itself', async () => {
     const { hook, leaseCallback } = await renderProvider();
     await act(async () => {
