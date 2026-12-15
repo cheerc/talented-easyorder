@@ -478,3 +478,88 @@ describe('activeAccountLease: a lost result says whether the server could not be
     expect(offlineOf(await acquireLease({} as Firestore, 'operator-a', 3, 'a@example.test'))).toBe(false);
   });
 });
+
+describe('activeAccountLease: a heartbeat rides out a short connection loss (平板閒置斷線)', () => {
+  const timestamp = Object.assign(new Timestamp(1, 0), { toDate: () => new Date() });
+  const ownLease = { holderUid: 'operator-a', epoch: 1, updatedAt: timestamp };
+  const unavailable = () => new Error('unavailable');
+
+  /** Renew transaction succeeds and its server read-back shows our own lease. */
+  function serverAnswers() {
+    mocks.runTransaction.mockImplementation(async (_db: Firestore, callback: (tx: unknown) => unknown) =>
+      callback({ get: async () => ({ exists: () => true, data: () => ownLease }), update: vi.fn() }),
+    );
+    mocks.getDocFromServer.mockResolvedValue({ exists: () => true, data: () => ownLease });
+  }
+
+  /** Neither the renew transaction nor the follow-up server read can reach Firestore: renewLease reports lost + offline. */
+  function serverUnreachable() {
+    mocks.runTransaction.mockRejectedValue(unavailable());
+    mocks.getDocFromServer.mockRejectedValue(unavailable());
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.runTransaction.mockReset();
+    mocks.getDocFromServer.mockReset();
+    mocks.doc.mockReturnValue({} as never);
+    vi.useFakeTimers();
+    Object.defineProperty(globalThis.navigator, 'locks', { configurable: true, value: new TestLockManager() });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('one renewal that cannot reach the server does not stop the page; the next attempt renews and nothing is reported', async () => {
+    serverUnreachable();
+    const lost = vi.fn();
+    const stop = startLeaseHeartbeat({} as Firestore, 'operator-a', () => 1, lost);
+
+    await vi.advanceTimersByTimeAsync(LEASE_HEARTBEAT_INTERVAL_MS);
+    expect(mocks.runTransaction).toHaveBeenCalledTimes(1);
+    expect(lost).not.toHaveBeenCalled();
+
+    serverAnswers();
+    await vi.advanceTimersByTimeAsync(LEASE_HEARTBEAT_INTERVAL_MS);
+    expect(mocks.runTransaction.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(lost).not.toHaveBeenCalled();
+
+    // Still the leader and still renewing on schedule afterwards.
+    const callsBefore = mocks.runTransaction.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(LEASE_HEARTBEAT_INTERVAL_MS);
+    expect(mocks.runTransaction.mock.calls.length).toBeGreaterThan(callsBefore);
+    expect(lost).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('a renewal that keeps failing to reach the server is reported once, while the five-minute lease is still valid', async () => {
+    serverUnreachable();
+    const lost = vi.fn();
+    const stop = startLeaseHeartbeat({} as Firestore, 'operator-a', () => 1, lost);
+
+    // The lease was last renewed at t=0 and is valid until t=LEASE_DURATION_MS; the report must land before that,
+    // so the page still has time to re-check the server itself.
+    await vi.advanceTimersByTimeAsync(LEASE_DURATION_MS - 30_000);
+    expect(lost).toHaveBeenCalledTimes(1);
+    expect(mocks.runTransaction.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    const calls = mocks.runTransaction.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(3 * LEASE_HEARTBEAT_INTERVAL_MS);
+    expect(lost).toHaveBeenCalledTimes(1);
+    expect(mocks.runTransaction).toHaveBeenCalledTimes(calls);
+    stop();
+  });
+
+  it('a renewal the server refuses (readable, not a connection problem) is still reported at once', async () => {
+    mocks.runTransaction.mockRejectedValue(new Error('permission-denied'));
+    mocks.getDocFromServer.mockResolvedValue({ exists: () => true, data: () => ownLease });
+    const lost = vi.fn();
+    const stop = startLeaseHeartbeat({} as Firestore, 'operator-a', () => 1, lost);
+
+    await vi.advanceTimersByTimeAsync(LEASE_HEARTBEAT_INTERVAL_MS);
+    expect(lost).toHaveBeenCalledTimes(1);
+    expect(mocks.runTransaction).toHaveBeenCalledTimes(1);
+    stop();
+  });
+});

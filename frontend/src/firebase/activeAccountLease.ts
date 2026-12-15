@@ -26,6 +26,15 @@ export const LEASE_DURATION_MS = 5 * 60 * 1000;
 /** 租約心跳續約頻率：120 秒（租約 5 分鐘，容許錯過一次心跳；P16f2 S7） */
 export const LEASE_HEARTBEAT_INTERVAL_MS = 120 * 1000;
 
+/**
+ * 續約連不到伺服器時，隔多久再試一次：30 秒。只在「伺服器讀不到」時重試；伺服器明確拒絕仍立刻回報。
+ * 租約最後一次續約後 5 分鐘才到期，連續 {@link LEASE_RENEW_MAX_OFFLINE_FAILURES} 次失敗時仍在有效期內回報。
+ */
+export const LEASE_RENEW_RETRY_MS = 30 * 1000;
+
+/** 連續幾次續約連不到伺服器才回報失效：3 次（第 120、150、180 秒），仍早於 5 分鐘到期。 */
+export const LEASE_RENEW_MAX_OFFLINE_FAILURES = 3;
+
 /** 重新檢查限流門檻：15 秒 */
 export const LEASE_RECHECK_THROTTLE_MS = 15 * 1000;
 
@@ -454,9 +463,17 @@ export function startLeaseHeartbeat(
   let stopped = false;
   let failureReported = false;
   let inFlight = false;
+  // Consecutive renewals that could not reach the server (offline-flagged). Reset by any renewal the server confirms.
+  let offlineFailures = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let releaseLeadership: (() => void) | null = null;
   const abortController = new AbortController();
+
+  const clearRetry = () => {
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    retryTimer = null;
+  };
 
   const stop = () => {
     if (stopped) return;
@@ -464,6 +481,7 @@ export function startLeaseHeartbeat(
     abortController.abort();
     if (timer !== null) clearInterval(timer);
     timer = null;
+    clearRetry();
     releaseLeadership?.();
     releaseLeadership = null;
   };
@@ -481,7 +499,22 @@ export function startLeaseHeartbeat(
     try {
       const result = await renewLease(db, uid, getEpoch());
       if (stopped) return;
-      if (result.status !== 'acquired') reportLost(`登入狀態更新失敗：${result.status === 'lost' ? result.message : '登入狀態已改變'}`);
+      if (result.status === 'acquired') {
+        offlineFailures = 0;
+        clearRetry();
+        return;
+      }
+      // 平板閒置斷線: a renewal that only could not reach the server is retried while the lease is still valid; local
+      // state never extends anything (Rules decide every write). A refusal the server shows is reported at once, as before.
+      if (result.status === 'lost' && result.offline === true) {
+        offlineFailures += 1;
+        if (offlineFailures < LEASE_RENEW_MAX_OFFLINE_FAILURES) {
+          clearRetry();
+          retryTimer = setTimeout(() => { retryTimer = null; void renew(); }, LEASE_RENEW_RETRY_MS);
+          return;
+        }
+      }
+      reportLost(`登入狀態更新失敗：${result.status === 'lost' ? result.message : '登入狀態已改變'}`);
     } catch (error) {
       if (!stopped) reportLost(error instanceof Error ? error.message : String(error));
     } finally {
