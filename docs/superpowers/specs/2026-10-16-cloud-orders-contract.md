@@ -6,7 +6,7 @@ Base: `origin/main`（SHA `6ae1909639f56aa6d36524406e700554891f6328`，包含 P0
 
 ## 1. 背景與設計原則
 
-正式後端規格（`docs/superpowers/specs/2026-10-13-free-production-backend-spec.md` §3.1、§5、§6.1、§6.3、§7）與操作回饋排程（`docs/superpowers/plans/2026-10-15-operator-feedback-plan.md` §6 P08）規定了雲端 F1 訂餐的核心範圍與介面定稿：
+正式後端規格（`docs/superpowers/specs/2026-10-13-free-production-backend-spec.md` §3.1、§5、§6.1、§6.3、§7）與操作回饋排程（[操作回饋排程計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-15-operator-feedback-plan.md) §6 P08）規定了雲端 F1 訂餐的核心範圍與介面定稿：
 
 1. **獨立雲端 F1（Isolated Cloud F1）**：雲端畫面不掛載 `legacyAppContent`、本機 POS hooks（`usePosFlow` 等）或本機狀態庫（Zustand 帳務 store），不引入練習資料 fallback。所有名冊、菜單、交易與日統計一律由伺服器權威讀取與寫入確認。
 2. **穩定內部鍵與顯示編號對映**：依 P06b 契約，交易文件 `transactions/{transactionId}` 的 `studentId` 與 `CreateOrder` command 之 target 一律採用 UUID 穩定鍵；畫面上供操作員輸入、掃碼與搜尋的則是正規化編號 `studentCode`（`001`–`999999`），由記憶體名冊或唯一索引對映至內部 UUID。更換編號不影響歷史交易與交易歸屬。

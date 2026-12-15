@@ -16,14 +16,14 @@ PC 晚餐櫃台雲端正式版：鍵盤為主、滑鼠為輔，每天一餐（�
 | --- | --- | --- |
 | 2026-10-13 – 10-28 | 正式後端 P00–P17（雲端帳務命令、Rules、關帳、報表、每日備份、容量 gate、部署準備）。契約見[後端 spec](superpowers/specs/2026-10-13-free-production-backend-spec.md)。 | 已合併；P17 工程收尾 2026-10-28 |
 | 2026-10-29 – 11-15 | 櫃台操作收斂與 UI 統一（#585–#587、#648、#691 等）；拆除紙本號（#600）、重開日可補登（#601）、開帳補記（#734）；PC POS prototype 移除（#709，程式只留 tag `pc-pos-prototype-final`）。 | 已合併 |
-| 2026-11-03 – 11-05 | GitHub Actions 部署與 `deploy-test` 本機非互動部署；`firebase-test` 首次部署成功。 | 已上線 `firebase-test` |
+| 2026-11-03 – 11-05 | GitHub Actions 部署與 `deploy-test` 本機非互動部署；`firebase-test` 首次以 GitHub Actions 部署成功（首次部署為 P17 的 2026-10-27 本機部署）。 | 已上線 `firebase-test` |
 | 2026-12-03 – 12-08 | FaceOrder 刷臉訂餐串接 P0a–P7（[串接契約](superpowers/specs/faceorder-handoff-spec.md)；EasyOrder #742–#749，FaceOrder #5–#8）。 | 已合併；2026-12-08 實體平板於 `firebase-test` 驗收通過（契約 v1） |
 | 2026-12-08 – 12-09 | 契約 v2：取消綁定、櫃台移除連帶刪平板註冊、等待 10 秒（#760；FaceOrder #15）。 | 已合併並部署 `firebase-test` |
 | 2026-12-09 – 12-10 | 契約 v3：平板免輸入編號、綁定帶帳號編號、共用帳戶每人一份（#765、#767；FaceOrder FO-1 #17–#21）。 | 已合併並部署 `firebase-test`（`31d7e84`）；**v3 實機驗收待做** |
 
 ## 3. 未完成與暫緩
 
-- **待做：** FaceOrder 契約 v3 實體平板驗收（平板須先裝 FO-1 後的 APK，再由櫃台重綁既有註冊；步驟見 FaceOrder `docs/PLAN.md` 與[串接契約 §3.11](superpowers/specs/faceorder-handoff-spec.md#311-v3-部署順序硬性-gate)）。
+- **待做：** FaceOrder 契約 v3 實體平板驗收（`firebase-test` 平板已確認裝有相容版本；驗收前確認是 FO-1 P5 之後的建置，再由櫃台重綁既有註冊；步驟見 FaceOrder `docs/PLAN.md` 與[串接契約 §3.11](superpowers/specs/faceorder-handoff-spec.md#311-v3-部署順序硬性-gate)）。
 - **未啟動：** `firebase-production` 設定、部署與 P18 真實資料營運簽收。
 - **暫緩（2026-12-10 Owner 決定）：** FaceOrder P8 終態事件清理、P9 平板備份／還原；重評條件見 handoff。
 - **觀察中：** #769 nightly e2e 於 `d663ee7` 失敗一次，同 commit 12-11 至 12-14 的 nightly 均通過。

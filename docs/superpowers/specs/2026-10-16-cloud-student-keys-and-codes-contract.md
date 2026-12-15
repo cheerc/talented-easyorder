@@ -9,7 +9,7 @@ Base: `origin/main`（SHA `15de317765520c51e368783afcabc0d5be7273ef`，包含 P0
 
 正式後端規格（`docs/superpowers/specs/2026-10-13-free-production-backend-spec.md`）原先以使用者輸入的「編號」作為 `students/{studentId}` 的文件鍵。由於交易、稽核、command 均引用此鍵，一旦開始寫入交易，更換編號將牽動大量歷史文件重寫（而 Firestore 安全規則無法跨任意查詢批量更新）。
 
-為因應實務上學生編號可能異動、調換或空號回收之需求（見 `docs/superpowers/plans/2026-10-15-operator-feedback-plan.md` §3 #7），P06b 將「**內部穩定鍵**」與「**畫面顯示編號**」明確分離：
+為因應實務上學生編號可能異動、調換或空號回收之需求（見[操作回饋排程計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-15-operator-feedback-plan.md) §3 #7），P06b 將「**內部穩定鍵**」與「**畫面顯示編號**」明確分離：
 1. **內部鍵 `studentId`**：客戶端建檔時產生標準 RFC 4122 v4 UUID（`crypto.randomUUID()`），自建立起永不改變。Rules 端的 `validStudentId(value)` 沿用系統既有通用 UUID regex 驗證（接受 version 1–8）。所有交易、command、稽核紀錄均以 `studentId` 關聯學生，改編號完全不變更歷史交易與餘額。
 2. **畫面編號 `studentCode`**：使用者可見與輸入的編號，為唯一正規化的數字字串（`001`–`999999`）。由獨立唯一索引集合 `studentCodes/{studentCode}` 保證全系統不重複。
 3. **不可變與唯一性**：改編號走專屬命令 `ChangeStudentCode`，一次原子交易內更新學生主檔 `studentCode`、建立新編號索引並刪除舊編號索引。
