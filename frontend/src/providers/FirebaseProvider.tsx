@@ -59,6 +59,17 @@ export interface FirebaseContextValue {
 
 const FirebaseContext = createContext<FirebaseContextValue | null>(null);
 
+/**
+ * 平板閒置斷線: after a tab that held the lease masks itself because the server could not be reached, it asks the server
+ * again after these delays (the last one repeats), and at once when the browser reports it is back online. Each check is
+ * one server read; only when that read shows this tab's own lease at the same epoch does it renew or re-acquire, through
+ * the same path as a tab return. The local clock only decides when to ask; the server and Rules decide everything else.
+ */
+const LEASE_RECOVERY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000, 300_000] as const;
+
+/** At most this many renew/re-acquire attempts per loss; the server refusing our own lease again and again is not a blip. */
+const LEASE_RECOVERY_MAX_WRITE_ATTEMPTS = 3;
+
 function stateFromResult(result: Extract<LeaseResult, { status: 'acquired' | 'busy' }>, currentUid: string): ActiveLeaseState {
   return {
     holderUid: result.status === 'acquired' ? result.holderUid : result.currentHolderUid,
@@ -87,6 +98,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
   const stopHeartbeatRef = useRef<(() => void) | null>(null);
   // Set by the lease effect; the heartbeat effect's onLost uses it (#586 P2).
   const reacquireOwnExpiredLeaseRef = useRef<((lostEpoch: number) => Promise<boolean>) | null>(null);
+  const startLeaseRecoveryRef = useRef<((lostEpoch: number) => void) | null>(null);
   const cleanupPromiseRef = useRef<Promise<void> | null>(null);
 
   const clearSensitiveDataSafely = (): Promise<void> => {
@@ -218,6 +230,8 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     const markUnknownAfterProbeFailure = (epoch: number, message: string) => {
       if (!isCurrentGeneration()) return;
       const current = leaseRef.current;
+      // Only a tab that was the confirmed holder of this epoch keeps asking the server afterwards (平板閒置斷線).
+      const wasConfirmedHolder = confirmedEpochRef.current === epoch;
       confirmedEpochRef.current = null;
       if (current.isKnown && current.holderUid === currentUid && current.epoch === epoch) {
         publishLease({ ...current, isHolder: false, error: message });
@@ -226,6 +240,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       }
       stopHeartbeat();
       void clearSensitiveDataSafely();
+      if (wasConfirmedHolder) startRecovery(epoch);
     };
 
     /**
@@ -308,6 +323,100 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       }
     };
 
+    // 平板閒置斷線: a confirmed holder that masked itself because the server could not be read asks the server again by
+    // itself, so a counter page left alone all evening comes back without a tab switch or reload. See LEASE_RECOVERY_DELAYS_MS.
+    let recovery: { epoch: number; attempt: number; writes: number } | null = null;
+    let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+    let recoveryInFlight = false;
+
+    const isConfirmedHolderNow = () => {
+      const current = leaseRef.current;
+      return current.isKnown && current.isHolder && current.holderUid === currentUid
+        && confirmedEpochRef.current === current.epoch;
+    };
+    const clearRecoveryTimer = () => {
+      if (recoveryTimer !== null) clearTimeout(recoveryTimer);
+      recoveryTimer = null;
+    };
+    const stopRecovery = () => {
+      recovery = null;
+      clearRecoveryTimer();
+    };
+    const scheduleRecovery = () => {
+      if (!recovery || !isCurrentGeneration()) return;
+      clearRecoveryTimer();
+      const delay = LEASE_RECOVERY_DELAYS_MS[Math.min(recovery.attempt, LEASE_RECOVERY_DELAYS_MS.length - 1)];
+      recovery.attempt += 1;
+      recoveryTimer = setTimeout(() => {
+        recoveryTimer = null;
+        void runRecovery();
+      }, delay);
+    };
+    const startRecovery = (lostEpoch: number) => {
+      if (!isCurrentGeneration()) return;
+      if (recovery?.epoch === lostEpoch) {
+        if (recoveryTimer === null && !recoveryInFlight) scheduleRecovery();
+        return;
+      }
+      recovery = { epoch: lostEpoch, attempt: 0, writes: 0 };
+      scheduleRecovery();
+    };
+    const runRecovery = async () => {
+      const pending = recovery;
+      if (!pending || recoveryInFlight || !isCurrentGeneration()) return;
+      if (!accessRef.current.ok || isConfirmedHolderNow()) {
+        stopRecovery();
+        return;
+      }
+      // A tab return or an own re-acquire already in flight owns this moment; ask again later.
+      if (visibilityProbeInFlight || reacquiringFromEpoch !== null) {
+        scheduleRecovery();
+        return;
+      }
+      recoveryInFlight = true;
+      try {
+        const observed = await apiGetLeaseStatus(fb.db!, currentUid);
+        if (!isCurrentGeneration() || recovery !== pending) return;
+        if (isConfirmedHolderNow()) {
+          stopRecovery();
+          return;
+        }
+        if (!observed.isKnown) {
+          scheduleRecovery(); // still cannot read the server: only reads, at a slowing pace
+          return;
+        }
+        if (observed.holderUid !== currentUid || observed.epoch !== pending.epoch) {
+          // Someone else, nobody, or another epoch: not ours to take back. Show what the server shows and stop asking.
+          stopRecovery();
+          setObservedLease(observed);
+          return;
+        }
+        pending.writes += 1;
+        probedEpochRef.current = pending.epoch;
+        await probeHolder(pending.epoch, { reacquire: true });
+        if (!isCurrentGeneration() || recovery !== pending) return;
+        const current = leaseRef.current;
+        if (isConfirmedHolderNow()
+          || (current.isKnown && (current.holderUid !== currentUid || current.epoch !== pending.epoch))
+          || pending.writes >= LEASE_RECOVERY_MAX_WRITE_ATTEMPTS) {
+          stopRecovery();
+          return;
+        }
+        scheduleRecovery();
+      } catch {
+        if (isCurrentGeneration() && recovery === pending) scheduleRecovery();
+      } finally {
+        recoveryInFlight = false;
+      }
+    };
+    startLeaseRecoveryRef.current = startRecovery;
+    const onOnline = () => {
+      if (!recovery || recoveryInFlight) return;
+      clearRecoveryTimer();
+      void runRecovery();
+    };
+    window.addEventListener('online', onOnline);
+
     const unsubscribeLease = subscribeLease(fb.db, currentUid, setObservedLease);
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
@@ -375,8 +484,11 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       probedEpochRef.current = null;
       unsubscribeLease();
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', onOnline);
+      stopRecovery();
       stopHeartbeat();
       if (reacquireOwnExpiredLeaseRef.current === reacquireOwnExpiredLease) reacquireOwnExpiredLeaseRef.current = null;
+      if (startLeaseRecoveryRef.current === startRecovery) startLeaseRecoveryRef.current = null;
     };
   }, [fb?.db, currentUid]);
 
@@ -402,6 +514,8 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
           });
           void clearSensitiveDataSafely();
           emitError({ source: 'auth', message: `登入已失效，這個頁面已停止操作：${reason}` });
+          // 平板閒置斷線: keep asking the server in the background; it comes back by itself once the server confirms.
+          startLeaseRecoveryRef.current?.(epoch);
         };
         // #586 P2: an own, untouched, expired lease is re-acquired once without masking; anything else masks as before.
         const reacquire = reacquireOwnExpiredLeaseRef.current;
