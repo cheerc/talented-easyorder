@@ -1,7 +1,7 @@
 /**
  * 零費用正式後端：Typed Business Command 型別系統
  * 規格來源：docs/superpowers/specs/2026-10-13-free-production-backend-spec.md §5–§6
- * 計畫來源：docs/superpowers/plans/2026-10-13-free-production-backend-plan.md §P02
+ * 計畫來源（歷史）：https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md §P02
  */
 
 export const CLOUD_SCHEMA_VERSION = 1 as const;

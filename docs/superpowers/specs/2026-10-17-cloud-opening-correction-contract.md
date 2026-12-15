@@ -1,6 +1,6 @@
 # P10b 介面與資料契約：期初更正（`CorrectOpening`，F3）
 
-Base: `origin/main`（SHA `a694b32`，含 P10a #497、收據 #499 與 CLAUDE.md 指引 #500）。本契約是 P10b 雲端期初更正、Rules 與 F3 學生頁表單的實作依據。規則來源：[正式後端 spec](2026-10-13-free-production-backend-spec.md) §2 F3、§5 命令表 `CorrectOpening` 列、§7 餘額規則（期初更正段）；[後端計畫](../plans/2026-10-13-free-production-backend-plan.md) §P10。
+Base: `origin/main`（SHA `a694b32`，含 P10a #497、收據 #499 與 CLAUDE.md 指引 #500）。本契約是 P10b 雲端期初更正、Rules 與 F3 學生頁表單的實作依據。規則來源：[正式後端 spec](2026-10-13-free-production-backend-spec.md) §2 F3、§5 命令表 `CorrectOpening` 列、§7 餘額規則（期初更正段）；[後端計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md) §P10。
 
 ## 1. 範圍
 

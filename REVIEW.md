@@ -1,6 +1,6 @@
 # Review instructions
 
-本檔規範本 repo 的 PR review 要回報什麼、用什麼嚴重度、略過什麼，適用於 subagent review、另開 session 的 review，以及日後若啟用的 GitHub 自動 review。reviewer 開始前要讀本檔與變更檔案適用的 `CLAUDE.md`；本檔不會被 Claude Code session 或 `/code-review` 自動載入，派工時須明確要求讀取。專案規範與安全邊界以 `CLAUDE.md`（root 與變更檔案所在目錄）為準；後端契約來源是 `docs/superpowers/specs/2026-10-13-free-production-backend-spec.md`，phase／驗收來源是 `docs/superpowers/plans/2026-10-13-free-production-backend-plan.md`，當前接手與授權看 `docs/DEVELOPMENT-HANDOFF.md`。本檔不複製那些文件的 schema、公式或進度數字。
+本檔規範本 repo 的 PR review 要回報什麼、用什麼嚴重度、略過什麼，適用於 subagent review、另開 session 的 review，以及日後若啟用的 GitHub 自動 review。reviewer 開始前要讀本檔與變更檔案適用的 `CLAUDE.md`；本檔不會被 Claude Code session 或 `/code-review` 自動載入，派工時須明確要求讀取。專案規範與安全邊界以 `CLAUDE.md`（root 與變更檔案所在目錄）為準；後端契約來源是 `docs/superpowers/specs/2026-10-13-free-production-backend-spec.md`，執行計畫只在 `plan/*` 分支上，不在 `main`；當前接手與授權看 `docs/DEVELOPMENT-HANDOFF.md`。本檔不複製那些文件的 schema、公式或進度數字。
 
 review 結果先寫一行結論（有無 🔴 Important），再逐條列 finding；全部用繁體中文撰寫；程式碼、路徑、命令保留原文。
 

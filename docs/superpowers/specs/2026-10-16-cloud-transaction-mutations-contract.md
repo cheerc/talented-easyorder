@@ -1,6 +1,6 @@
 # P10a 介面與資料契約：交易更正、作廢、取消與 5 秒撤回
 
-Base: `origin/main`（SHA `e01ebdf`，含 P09b #494 與收據 #495）；之後合併 main `b33fc6b`（含 P14 每日增量備份 #496、#498）。本契約是 P10a 雲端交易修改、Rules 與 F1 畫面的實作依據。規則來源：[正式後端 spec](2026-10-13-free-production-backend-spec.md) §6.1、§7.1、§7.2、§11 L02–L04／L07／L09／L11；[後端計畫](../plans/2026-10-13-free-production-backend-plan.md) §P10；[操作回饋排程計畫](../plans/2026-10-15-operator-feedback-plan.md) 的 P10 列（退款可以更正、作廢、5 秒撤回）。
+Base: `origin/main`（SHA `e01ebdf`，含 P09b #494 與收據 #495）；之後合併 main `b33fc6b`（含 P14 每日增量備份 #496、#498）。本契約是 P10a 雲端交易修改、Rules 與 F1 畫面的實作依據。規則來源：[正式後端 spec](2026-10-13-free-production-backend-spec.md) §6.1、§7.1、§7.2、§11 L02–L04／L07／L09／L11；[後端計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md) §P10；[操作回饋排程計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-15-operator-feedback-plan.md) 的 P10 列（退款可以更正、作廢、5 秒撤回）。
 
 ## 1. 範圍
 

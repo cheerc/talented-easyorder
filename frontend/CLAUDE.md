@@ -35,5 +35,5 @@ Cloud Rules／command 證明需在 `demo-easyorder` Emulator 中實際執行；V
 ## 驗收與相容
 
 - 帳務、command 或 Rules 變更依適用 unit、真 Emulator 與 UI/E2E gates 驗證；照 handoff／CI 的實際適用範圍選命令並記錄結果，不以一般 Vitest 的 skip 代替安全證明。
-- 新增或改變 command kind 時，同步檢查 `src/firebase/cloudBackup.ts` decoder/replay 與備份相容測試；不相容資料須 fail closed。細節以 [後端計畫](../docs/superpowers/plans/2026-10-13-free-production-backend-plan.md) 及備份 spec／測試為準。
+- 新增或改變 command kind 時，同步檢查 `src/firebase/cloudBackup.ts` decoder/replay 與備份相容測試；不相容資料須 fail closed。細節以後端 spec 的備份章節與備份測試為準。
 - 不建立泛用或空白的 firebase、domain、store、components、docs 子目錄指引。只有穩定且區域專屬的規則才新增更深層文件。

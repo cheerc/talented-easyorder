@@ -2,7 +2,7 @@
 
 日期：2026-10-13。狀態：**目標規格已定義，尚未實作、部署或通過正式上線驗收**。
 
-本文件是 PC 雲端正式版的設計權威；[實作階段計畫](../plans/2026-10-13-free-production-backend-plan.md)定義交付順序。本輪只交付文件，不建立雲端資源、不變更 payroll、不開通計費。
+本文件是 PC 雲端正式版的設計權威；[實作階段計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md)定義交付順序。本輪只交付文件，不建立雲端資源、不變更 payroll、不開通計費。
 
 ## 1. 授權、來源與完成定義
 
@@ -312,7 +312,7 @@ Hosting 使用 HTTPS、SPA rewrites、CSP／安全header承接 `vercel.json` 的
 
 本輪不建立kiosk登入／白名單、faceRoster、dailyOrderStatus、heartbeat或consumer。預留的collection一律deny，不因欄位預留就開權限。將來需要獨立的最小名冊投影（編號／姓名／啟用／當日份數）、獨立裝置認證，不能讓Android讀完整student、transaction或command；價錢、餘額、歷史與生物特徵不從本輪通道流出。
 
-誰消費事件（櫃台或server）、櫃台關閉時行為、跨裝置取消／接手、離線逾時與重送、租約和裝置權限如何共存、辨識模型授權均在未來Android spec決定。既有[刷臉後端計畫](../plans/2026-10-13-faceorder-backend-plan.md)的B1–B4不得併入本次P00–P18；目前faceorder是本機訊號，不宣稱已能連正式後端。
+誰消費事件（櫃台或server）、櫃台關閉時行為、跨裝置取消／接手、離線逾時與重送、租約和裝置權限如何共存、辨識模型授權均在未來Android spec決定。既有[刷臉後端計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-faceorder-backend-plan.md)的B1–B4不得併入本次P00–P18；目前faceorder是本機訊號，不宣稱已能連正式後端。
 
 ## 13. #469 決策結案對照
 

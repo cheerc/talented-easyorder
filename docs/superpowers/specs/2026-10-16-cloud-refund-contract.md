@@ -1,6 +1,6 @@
 # P09b 介面與資料契約：帳戶退款（`CreateRefund`）
 
-Base: `origin/main`（SHA `c444621`，含 P09a #493）。本契約是 P09b 雲端退款、日統計第 8 欄、Rules 與 F1 畫面的實作依據。規則來源：[操作回饋排程計畫](../plans/2026-10-15-operator-feedback-plan.md) §P09b 與 §5 Q1（CheerC 依建議定案）。
+Base: `origin/main`（SHA `c444621`，含 P09a #493）。本契約是 P09b 雲端退款、日統計第 8 欄、Rules 與 F1 畫面的實作依據。規則來源：[操作回饋排程計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-15-operator-feedback-plan.md) §P09b 與 §5 Q1（CheerC 依建議定案）。
 
 ## 1. 範圍
 
