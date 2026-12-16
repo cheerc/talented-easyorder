@@ -255,6 +255,13 @@
           "documentBytes": 1332,
           "indexBytes": 1571
         }
+      ],
+      "DeleteStudent": [
+        {
+          "collection": "commands",
+          "documentBytes": 2108,
+          "indexBytes": 1679
+        }
       ]
     },
     "leaseEvents": {
@@ -532,6 +539,13 @@
           "collection": "commands",
           "documentBytes": 1328,
           "indexBytes": 1571
+        }
+      ],
+      "DeleteStudent": [
+        {
+          "collection": "commands",
+          "documentBytes": 8064,
+          "indexBytes": 1679
         }
       ]
     },

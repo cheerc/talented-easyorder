@@ -247,7 +247,7 @@ function decodeStudent(value: unknown): Data {
     || typeof value.studentCode !== 'string' || !STUDENT_CODE_REGEX.test(value.studentCode)
     || typeof value.displayName !== 'string' || value.displayName.length < 1 || value.displayName.length > 100
     || !Array.isArray(value.aliases) || value.aliases.length > 10 || !value.aliases.every(x => typeof x === 'string' && x.length > 0 && x.length <= 100)
-    || (value.status !== 'active' && value.status !== 'inactive')
+    || (value.status !== 'active' && value.status !== 'inactive' && value.status !== 'deleted')
     || !plainRecord(value.openingBalance)
     || !hasExactKeys(value.openingBalance, ['amount', 'asOfDate', 'note', 'createdAt'])
     || !integer(value.openingBalance.amount, -1_000_000_000)
@@ -470,7 +470,8 @@ async function diagnoseTransactionDay(db: Firestore, dayId: string, dayValue: Da
 
 async function readRevisionConflict(db: Firestore, input: CanonicalEnabledInput): Promise<Diagnosis> {
   try {
-    if (input.kind === 'CreateStudent' || input.kind === 'ChangeStudentCode' || input.kind === 'EditStudent' || input.kind === 'SetStudentStatus') {
+    if (input.kind === 'CreateStudent' || input.kind === 'ChangeStudentCode' || input.kind === 'EditStudent' || input.kind === 'SetStudentStatus'
+      || input.kind === 'DeleteStudent') {
       const student = await getDocFromServer(doc(db, studentPath(input.targets.studentId)));
       if (input.kind === 'CreateStudent') return 'INVALID_INPUT';
       if (!student.exists()) return 'INVALID_INPUT';
@@ -1128,7 +1129,7 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
         ? input.targets.dayId : mutation ? mutation.targets.dayId : null;
     const dayRef = targetDayId ? doc(db, dayPath(targetDayId)) : null;
     const targetStudentId = input.kind === 'CreateStudent' || input.kind === 'ChangeStudentCode' || input.kind === 'EditStudent' || input.kind === 'SetStudentStatus'
-      || input.kind === 'CreateOrder' || input.kind === 'CreatePayment' || input.kind === 'CreateRefund'
+      || input.kind === 'DeleteStudent' || input.kind === 'CreateOrder' || input.kind === 'CreatePayment' || input.kind === 'CreateRefund'
       || input.kind === 'CorrectOpening' ? input.targets.studentId
       : mutation && mutation.targets.studentId !== CASHIER_STUDENT_ID ? mutation.targets.studentId : null;
     const targetStudentRef = targetStudentId ? doc(db, studentPath(targetStudentId)) : null;
@@ -1187,6 +1188,8 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
             if (!studentSnapshot.exists()) throw new RejectCommand('INVALID_INPUT', '目標學生不存在');
             studentBefore = decodeStudent(studentSnapshot.data());
             if (studentBefore.studentId !== targetStudentId) throw new RejectCommand('UNSUPPORTED_SCHEMA', '學生資料格式異常，請停止操作並聯絡維護者');
+            // P1: a deleted account is terminal; the Rules deny every student write on it.
+            if (studentBefore.status === 'deleted') throw new RejectCommand('INVALID_INPUT', '此帳號已刪除，不能再有任何異動');
           }
         }
         if (targetTransactionRef) {
@@ -1219,6 +1222,14 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
           }
           if (newIndexSnapshot.exists()) {
             throw new RejectCommand('INVALID_INPUT', '目標編號已被使用');
+          }
+        }
+        if (input.kind === 'DeleteStudent') {
+          if (!studentBefore) throw new RejectCommand('INVALID_INPUT', '目標學生不存在');
+          oldIndexRef = doc(db, studentCodePath(String(studentBefore.studentCode)));
+          const oldIndexSnapshot = await tx.get(oldIndexRef);
+          if (!oldIndexSnapshot.exists() || oldIndexSnapshot.data()?.studentId !== targetStudentId) {
+            throw new RejectCommand('UNSUPPORTED_SCHEMA', '學生編號資料異常，請停止操作並聯絡維護者');
           }
         }
 
@@ -1735,6 +1746,34 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
           };
           tx.update(targetStudentRef, studentAfter);
           tx.set(newIndexRef, newIndexAfter);
+          tx.delete(oldIndexRef);
+          tx.update(headRef, headAfter);
+          tx.set(commandRef, stored);
+          return { existing: null } as const;
+        }
+
+        if (input.kind === 'DeleteStudent') {
+          if (!targetStudentRef || !studentBefore || !oldIndexRef) throw new RejectCommand('INVALID_INPUT', '目標學生不存在');
+          checkRevision(studentBefore.revision, input.expectedRevisions.student, '學生版本');
+          if (studentBefore.currentBalance !== 0) {
+            throw new RejectCommand('INVALID_INPUT', '帳號餘額不是 0，請先結清再刪除');
+          }
+          const studentAfter: Data = {
+            ...studentBefore,
+            status: 'deleted',
+            revision: Number(studentBefore.revision) + 1,
+            lastCommandId: input.commandId,
+            updatedAt: now,
+          };
+          const stored: StoredEnabledCommandDoc = {
+            commandId: input.commandId, kind: 'DeleteStudent', seq, leaseEpoch: input.leaseEpoch,
+            actor: { uid: user.uid, email: user.email! }, committedAt: now as Timestamp,
+            businessDate: null, studentId: input.targets.studentId, targets: input.targets,
+            expectedRevisions: input.expectedRevisions,
+            before: { head: headBefore, student: studentBefore }, after: { head: headAfter, student: studentAfter },
+            reason: input.payload.reason, cashEffect: zeroCash, payload: input.payload, inputFingerprint: fingerprint,
+          };
+          tx.update(targetStudentRef, studentAfter);
           tx.delete(oldIndexRef);
           tx.update(headRef, headAfter);
           tx.set(commandRef, stored);

@@ -9,14 +9,14 @@ import path from 'node:path';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Timestamp, collection, collectionGroup, deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc, type Firestore } from 'firebase/firestore';
-import { decryptBackup, recalculateBackupTotals, replayBackupProjections, stableJson, type BackupCommandRecord } from '../cloudBackup';
+import { decryptBackup, encryptBackup, recalculateBackupTotals, replayBackupProjections, sha256Hex, stableJson, type BackupCommandRecord } from '../cloudBackup';
 import { createCloudBackupRepository } from '../cloudBackupRepository';
 import { acquireLease } from '../activeAccountLease';
 import { createCloudCommandRepository } from '../cloudCommandRepository';
 import { createCloudDayCloseRepository } from '../cloudDayCloseRepository';
 import { createCloudOrderRepository } from '../cloudOrderRepository';
 import {
-  R02_LEASE_EPOCH, R02_OPERATOR, generateOtherDatasetPackage, generateR02Fixture, operatorDb, operatorUser, taipeiToday, uuid,
+  R02_LEASE_EPOCH, R02_OPERATOR, generateOtherDatasetPackage, generateR02Fixture, operatorDb, operatorUser, seedEmptySource, taipeiToday, uuid,
   type R02Fixture, type R02Package,
 } from './helpers/r02Scenario';
 
@@ -768,5 +768,91 @@ describeWithEmulator('P15c verify and finalize on a restored project', { timeout
     expect(again.status).toBe(2);
     expect(again.stderr).toContain('維護');
     expect([await targetDoc('system/accessLease'), await targetDoc(`operators/${R02_OPERATOR.uid}`), await targetDoc('system/dataHead')]).toEqual(before);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// P1: a chain with a deleted account (tombstone) and a new account that took its code, in projects of its own.
+
+describeWithEmulator('P1 restore of a chain with DeleteStudent and a reused code', { timeout: 180_000 }, () => {
+  const P1_SOURCE = 'demo-easyorder-p1-source';
+  const P1_TARGET = 'demo-easyorder-p1-target';
+  const P1_DATASET = 'anonymous-p1-delete';
+  const gone = uuid(960_001);
+  const fresh = uuid(960_002);
+  let p1Source: RulesTestEnvironment;
+  let p1Target: RulesTestEnvironment;
+  let p1Dir: string;
+  let p1Chain: string;
+
+  beforeAll(async () => {
+    const firestore = { host: '127.0.0.1', port: 8080, rules: readFileSync(rulesPath, 'utf8') };
+    p1Source = await initializeTestEnvironment({ projectId: P1_SOURCE, firestore });
+    p1Target = await initializeTestEnvironment({ projectId: P1_TARGET, firestore });
+    p1Dir = mkdtempSync(path.join(tmpdir(), 'p1-restore-'));
+    await seedEmptySource(p1Source, P1_DATASET);
+    const db = operatorDb(p1Source);
+    const user = operatorUser();
+    const writer = createCloudCommandRepository(db, { currentUser: () => user });
+    const orders = createCloudOrderRepository(db, { currentUser: () => user });
+    const today = taipeiToday();
+    let next = 960_100;
+    const id = () => uuid(++next);
+    const read = async (docPath: string) => (await getDoc(doc(db, docPath))).data() as Record<string, number & string>;
+    const ok = (result: { ok: boolean }, label: string) => {
+      if (!result.ok) throw new Error(`P1 restore fixture: ${label} failed ${JSON.stringify(result)}`);
+    };
+    const meal = async (studentId: string, paidAmount: number) => {
+      const student = await read(`students/${studentId}`); const day = await read(`days/${today}`);
+      ok(await orders.createOrder({ commandId: id(), transactionId: id(), leaseEpoch: R02_LEASE_EPOCH, studentId, dayId: today,
+        expectedStudentRevision: student.revision, expectedDayRevision: day.revision, mealKind: 'other', mealPrice: 80, paidAmount,
+        menuRevision: null, otherItemName: 'P1 meal', note: '' }), 'order');
+    };
+    const create = async (studentId: string, displayName: string) => ok(await writer.commitCommand({ commandId: id(), kind: 'CreateStudent',
+      leaseEpoch: R02_LEASE_EPOCH, targets: { studentId }, expectedRevisions: { student: 0 },
+      payload: { studentCode: '731960', displayName, aliases: [], openingBalance: { amount: 0, asOfDate: '2026-10-01', note: '' } } }), displayName);
+    ok(await writer.commitCommand({ commandId: id(), kind: 'EnsureDay', leaseEpoch: R02_LEASE_EPOCH,
+      targets: { dayId: today }, expectedRevisions: { day: 0 }, payload: { businessDate: today } }), 'EnsureDay');
+    await create(gone, 'P1 Synthetic Gone');
+    await meal(gone, 80);
+    ok(await writer.commitCommand({ commandId: id(), kind: 'DeleteStudent', leaseEpoch: R02_LEASE_EPOCH, targets: { studentId: gone },
+      expectedRevisions: { student: (await read(`students/${gone}`)).revision }, payload: { reason: 'P1 left' } }), 'DeleteStudent');
+    await create(fresh, 'P1 Synthetic Fresh');
+    await meal(fresh, 0);
+    const exported = await createCloudBackupRepository(db, { currentUid: () => R02_OPERATOR.uid })
+      .exportRange({ fromSeq: 0, generatedAt: '2026-12-16T03:00:00.000Z' });
+    expect(exported.manifest.records.map(record => record.kind)).toEqual(['EnsureDay', 'CreateStudent', 'CreateOrder', 'DeleteStudent', 'CreateStudent', 'CreateOrder']);
+    const bytes = await encryptBackup(exported.manifest, PASSWORD);
+    writeFileSync(path.join(p1Dir, 'p1-package-1.easyorder-backup'), bytes);
+    p1Chain = path.join(p1Dir, 'chain.json');
+    writeFileSync(p1Chain, JSON.stringify({ format: 'easyorder-restore-chain', version: 1, datasetId: P1_DATASET,
+      packages: [{ file: 'p1-package-1.easyorder-backup', sha256: await sha256Hex(bytes) }] }));
+  }, 180_000);
+  afterAll(async () => { await p1Source?.cleanup(); await p1Target?.cleanup(); rmSync(p1Dir, { force: true, recursive: true }); });
+
+  it('P1.R1: validate counts one code index (the new account) and plans the same writes it restores; restore rebuilds the source; verify passes', async () => {
+    const validateOut = path.join(p1Dir, 'validate.json');
+    const validated = runCli(['validate', '--manifest', p1Chain, '--report', validateOut]);
+    expect(validated.status, validated.stderr).toBe(0);
+    const planned = report(validateOut);
+    expect(planned.collections.studentCodes).toBe(1);
+    expect(planned.collections.students).toBe(2);
+    expect(planned.students).toEqual({ count: 2, balanceSum: -80 });
+
+    expect(runCli(['init', '--project', P1_TARGET, '--dataset', P1_DATASET, '--go-live-date', '2026-10-01', '--execute']).status).toBe(0);
+    const restored = runCli(['restore', '--project', P1_TARGET, '--manifest', p1Chain, '--execute']);
+    expect(restored.status, restored.stderr).toBe(0);
+    expect(writtenThisRun(restored)).toBe(planned.writes.documents);
+    const [source, target] = [await snapshot(p1Source), await snapshot(p1Target)];
+    expect(Object.keys(target.docs).sort()).toEqual(Object.keys(source.docs).sort());
+    for (const [docPath, value] of Object.entries(source.docs)) expect(stableJson(target.docs[docPath]), docPath).toBe(stableJson(value));
+    expect(Object.keys(target.docs).filter(key => key.startsWith('studentCodes/'))).toEqual(['studentCodes/731960']);
+    expect((target.docs['studentCodes/731960'] as Record<string, unknown>).studentId).toBe(fresh);
+    expect(target.docs[`students/${gone}`]).toMatchObject({ status: 'deleted', studentCode: '731960', currentBalance: 0 });
+
+    const verifyOut = path.join(p1Dir, 'verify.json');
+    const verified = runCli(['verify', '--project', P1_TARGET, '--manifest', p1Chain, '--report', verifyOut]);
+    expect(verified.status, verified.stderr).toBe(0);
+    expect(verifyReport(verifyOut)).toMatchObject({ ok: true, balances: { checked: 2, mismatches: 0 } });
   });
 });

@@ -282,13 +282,13 @@ describe('day and vendor command input contract', () => {
     });
   });
 
-  it('keeps the enabled business kinds through P12 and rejects the remaining twelve', () => {
+  it('keeps the enabled business kinds through P12 plus DeleteStudent and rejects the remaining twelve', () => {
     const enabled = new Set([
-      'EnsureDay', 'CreateOrder', 'CreatePayment', 'CreateStudent', 'ChangeStudentCode', 'EditStudent', 'SetStudentStatus',
+      'EnsureDay', 'CreateOrder', 'CreatePayment', 'CreateStudent', 'ChangeStudentCode', 'DeleteStudent', 'EditStudent', 'SetStudentStatus',
       'SaveVendor', 'RemoveVendor', 'SetDayMenu', 'SetOpeningCash', 'CreateCashMovement', 'CreateRefund', 'RecordExport', 'RecordPrint',
     ]);
     const disabled = ALL_COMMAND_KINDS.filter(kind => !enabled.has(kind));
-    expect(ALL_COMMAND_KINDS).toHaveLength(27);
+    expect(ALL_COMMAND_KINDS).toHaveLength(28);
     expect(disabled).toHaveLength(12);
     for (const kind of disabled) {
       expect(() => normalizeEnabledCommandInput({

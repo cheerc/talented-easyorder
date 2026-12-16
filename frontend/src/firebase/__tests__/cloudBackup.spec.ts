@@ -432,6 +432,62 @@ describeWithEmulator('P14 cloud backup', () => {
     expect(() => validateBackupManifest(forged)).toThrow(/seq 4/);
   });
 
+  it('P1: exports, decrypts and replays a real DeleteStudent and a new account that reuses the code; forged receipts are rejected', async () => {
+    await env.withSecurityRulesDisabled(async context => seed(context.firestore() as unknown as Firestore, 0, []));
+    const db = authedDb();
+    const user = { uid: operator.uid, email: operator.email, emailVerified: true, providerData: [{ providerId: 'google.com' }] } as unknown as User;
+    const writer = createCloudCommandRepository(db, { currentUser: () => user });
+    const orders = createCloudOrderRepository(db, { currentUser: () => user });
+    const today = taipeiToday();
+    const gone = uuid(1_300); const fresh = uuid(1_301);
+    let next = 1_310;
+    const id = () => uuid(++next);
+    const read = async (path: string) => (await getDoc(doc(db, path))).data() as Record<string, number & string>;
+    const okResult = (result: { ok: boolean }) => expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+    const create = async (studentId: string, displayName: string) => okResult(await writer.commitCommand({ commandId: id(), kind: 'CreateStudent',
+      leaseEpoch: 7, targets: { studentId }, expectedRevisions: { student: 0 },
+      payload: { studentCode: '130', displayName, aliases: [], openingBalance: { amount: 0, asOfDate: today, note: '' } } }));
+    const meal = async (studentId: string, paidAmount: number) => {
+      const student = await read(`students/${studentId}`); const day = await read(`days/${today}`);
+      okResult(await orders.createOrder({ commandId: id(), transactionId: id(), leaseEpoch: 7, studentId, dayId: today,
+        expectedStudentRevision: student.revision, expectedDayRevision: day.revision, mealKind: 'other', mealPrice: 80, paidAmount,
+        menuRevision: null, otherItemName: 'P1 meal', note: '' }));
+    };
+    okResult(await writer.commitCommand({ commandId: id(), kind: 'EnsureDay', leaseEpoch: 7,
+      targets: { dayId: today }, expectedRevisions: { day: 0 }, payload: { businessDate: today } }));
+    await create(gone, 'Anonymous P1 gone');
+    await meal(gone, 80);
+    okResult(await writer.commitCommand({ commandId: id(), kind: 'DeleteStudent', leaseEpoch: 7, targets: { studentId: gone },
+      expectedRevisions: { student: (await read(`students/${gone}`)).revision }, payload: { reason: '已離校' } }));
+    await create(fresh, 'Anonymous P1 fresh');
+    await meal(fresh, 0);
+
+    const exported = await createCloudBackupRepository(db, { currentUid: () => operator.uid })
+      .exportRange({ fromSeq: 0, generatedAt: '2026-12-16T03:00:00.000Z' });
+    expect(exported.manifest.records.map(record => record.kind)).toEqual(['EnsureDay', 'CreateStudent', 'CreateOrder', 'DeleteStudent', 'CreateStudent', 'CreateOrder']);
+    const opened = await decryptBackup(await encryptBackup(exported.manifest, 'p1-round-trip'), 'p1-round-trip');
+    const replayed = replayBackupProjections(opened.records);
+    expect(replayed).toEqual(opened.projectionState);
+    expect(replayed[`students/${gone}`]).toMatchObject({ status: 'deleted', studentCode: '130', currentBalance: 0, displayName: 'Anonymous P1 gone' });
+    expect(replayed[`students/${fresh}`]).toMatchObject({ status: 'active', studentCode: '130', currentBalance: -80 });
+    const dayTotals = (await read(`days/${today}`)).totals as unknown as Record<string, number>;
+    expect(recalculateBackupTotals(replayed)[today]).toEqual(dayTotals);
+
+    const forge = (change: (record: BackupCommandRecord) => void) => {
+      const forged = structuredClone(opened);
+      change(forged.records[3]!);
+      return forged;
+    };
+    expect(() => validateBackupManifest(forge(record => { record.payload.reason = '別的理由'; }))).toThrow(/seq 4/);
+    expect(() => validateBackupManifest(forge(record => { (record.after!.student as Record<string, unknown>).displayName = 'Forged'; }))).toThrow(/seq 4/);
+    expect(() => validateBackupManifest(forge(record => { (record.after!.student as Record<string, unknown>).status = 'inactive'; }))).toThrow(/seq 4/);
+    expect(() => validateBackupManifest(forge(record => { (record.after!.student as Record<string, unknown>).currentBalance = 5; }))).toThrow(/seq 4/);
+    expect(() => validateBackupManifest(forge(record => {
+      (record.before!.student as Record<string, unknown>).currentBalance = 5;
+      (record.after!.student as Record<string, unknown>).currentBalance = 5;
+    }))).toThrow(/seq 4/);
+  });
+
   it('exports, decrypts and replays real P11 close／reopen／re-close receipts across two increments; forged versions are rejected', async () => {
     await env.withSecurityRulesDisabled(async context => seed(context.firestore() as unknown as Firestore, 0, []));
     const db = authedDb();

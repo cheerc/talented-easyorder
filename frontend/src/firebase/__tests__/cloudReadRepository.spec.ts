@@ -859,6 +859,39 @@ describeWithEmulator('P12a complete cloud report reads and rules', () => {
     expect(bumped).toBe(true);
   });
 
+  it('P1: a deleted account (tombstone) and a new account that reuses its code are both read; old rows keep their snapshot and balances work back from zero', async () => {
+    const studentC = '33333333-3333-4333-8333-333333333333';
+    await withAdmin(async db => {
+      // B paid off its debt and was deleted: a tombstone with a zero balance; C is a new account with B's old code.
+      await setDoc(doc(db, `students/${studentB}`), { ...student(studentB, '002', -50, 0), status: 'deleted', revision: 3 });
+      await setDoc(doc(db, `students/${studentC}`), { ...student(studentC, '002', 0, -2), displayName: '新帳號丙', aliases: [] });
+      await setDoc(doc(db, `transactions/${uuidFrom(808)}`), tx(uuidFrom(808), studentB, today, 205, 'payment', { paidAmount: 57, amount: 57 }));
+      await setDoc(doc(db, `transactions/${uuidFrom(809)}`), tx(uuidFrom(809), studentC, today, 206, 'order', { studentNameSnapshot: '新帳號丙' }));
+      await setDoc(doc(db, `days/${today}`), day({
+        activeTransactionCount: 202, bentoCount: 198, mealTotal: 990, retainedReceipts: 656, cashierExpense: 2, accountRefunds: 4,
+      }));
+      await setDoc(doc(db, 'system/dataHead'), head(207));
+    });
+    const range = { kind: 'custom' as const, startDate: today, endDate: today };
+    const report = await repository().readReport({ range, studentId: null, leaseEpoch: 7 });
+    expect(report.sourceSeq).toBe(207);
+    expect(report.transactions.find(row => row.transactionId === uuidFrom(800))).toMatchObject({ studentNameSnapshot: '舊姓名乙', afterBalance: -57 });
+    expect(report.transactions.find(row => row.transactionId === uuidFrom(808))?.afterBalance).toBe(0);
+    expect(report.transactions.find(row => row.transactionId === uuidFrom(809))).toMatchObject({ studentNameSnapshot: '新帳號丙', afterBalance: -2 });
+    expect(report.students).toEqual(expect.arrayContaining([
+      expect.objectContaining({ studentId: studentB, studentCode: '002', displayName: '新姓名乙' }),
+      expect.objectContaining({ studentId: studentC, studentCode: '002', displayName: '新帳號丙' }),
+    ]));
+
+    const history = await repository().readAccountHistory({ studentId: studentB, range, leaseEpoch: 7 });
+    expect(history).toMatchObject({ studentStatus: 'deleted', currentBalance: 0 });
+    expect(history.transactions.map(row => [row.transactionId, row.afterBalance])).toEqual([[uuidFrom(800), -57], [uuidFrom(808), 0]]);
+
+    // The counter's day read lists every student, the tombstone included, so the old rows are not orphans.
+    const counter = await createCloudOrderRepository(authedDb(), { currentUser: fakeCurrentUser }).loadSnapshot();
+    expect(counter.students.map(item => item.studentId)).toEqual(expect.arrayContaining([studentB, studentC]));
+  });
+
   it('#684: a transaction that points to a missing student is reported without its internal ID', async () => {
     const orphanId = uuidFrom(901);
     await withAdmin(async db => {

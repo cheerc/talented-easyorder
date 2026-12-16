@@ -25,7 +25,7 @@ import { R02_LEASE_EPOCH, R02_OPERATOR, operatorUser, seedEmptySource, shiftDay,
 
 /**
  * P16d: what every operation costs in Firestore reads and writes, measured at the SDK boundary on the real Rules and the real
- * production repositories (plan R8, R14). The 27 command kinds run the same steps as the P16b matrix; the lease operations run
+ * production repositories (plan R8, R14). The 28 command kinds run the same steps as the P16b matrix; the lease operations run
  * the production lease functions. The loads that grow with history run on a fixture that grows one dimension at a time
  * (students, vendors, orders of the day, ..., each in its own phase while the others stay constant), so that a load's cost is
  * attributed to the collection that causes it (`maintenance/loadFit.ts`). The result is compared with the checked-in
@@ -163,6 +163,7 @@ const P05_COMMIT_ACCESS_CALLS: Record<BusinessCommandKind, { calls: number; sour
   RecordExport: { calls: 7, source: 'p05 P12b 7/20' },
   RecordPrint: { calls: 7, source: 'p05 P12b 7/20' },
   RecordBackup: { calls: 20, source: 'platform cap 20/20: p05 has no per-kind figure' },
+  DeleteStudent: { calls: 16, source: 'p05 P1 DeleteStudent 16/20' },
 };
 
 /** Lease changes: operator `get` + `exists` + `existsAfter` on the update and 3 more on the event create; a renew reads the operator once (p05 P13c1). */
@@ -225,7 +226,7 @@ describeWithEmulator('P16d capacity: reads and writes per operation, measured on
   }, 180_000);
   afterAll(async () => { await env.cleanup(); });
 
-  // ---- A. the 27 command kinds: one committed command each, through the same steps as the matrix ----
+  // ---- A. the 28 command kinds: one committed command each, through the same steps as the matrix ----
   describe('commands', () => {
     const deps: KindScenarioDeps = {
       get writer() { return writer; },

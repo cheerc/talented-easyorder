@@ -8,7 +8,7 @@ export interface SearchableStudent {
   studentCode: string;
   displayName: string;
   aliases: readonly string[];
-  status: 'active' | 'inactive';
+  status: 'active' | 'inactive' | 'deleted';
 }
 
 /**

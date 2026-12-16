@@ -10,7 +10,7 @@ import type { createCloudReportActionRepository } from '../../cloudReportActionR
 import { shiftDay, taipeiToday, uuid } from './r02Scenario';
 
 /**
- * The one scenario that walks all 27 command kinds through the production writers, one step per kind (S01–S27 of
+ * The one scenario that walks all 28 command kinds through the production writers, one step per kind (S01–S28 of
  * `rulesMatrix.ts`). `cloudRulesMatrix.spec.ts` (P16b) captures each step's batch and attacks it; `cloudCapacity.spec.ts`
  * (P16d) commits each step and meters it. Both use the same steps, so what is measured is what the matrix proves is closed.
  * The steps only call the production repositories; the data they need comes from `deps`, which a spec fills in `beforeAll`.
@@ -20,6 +20,8 @@ export const gap = shiftDay(today, -2);
 export const alpha = uuid(900_001);
 export const beta = uuid(900_002);
 export const decoyStudent = uuid(900_010);
+/** The student S28 deletes: created with a zero balance, because only a zero-balance account can be deleted. */
+export const gamma = uuid(900_005);
 export const vendorA = uuid(900_003);
 export const vendorB = uuid(900_004);
 /** Ten aliases of 100 characters: the most a student may carry, so that every student-touching step runs at the Rules' worst case. */
@@ -203,6 +205,15 @@ export function buildKindSteps(D: KindScenarioDeps): KindStep[] {
     payload: { backupType: 'command-incremental', sourceSeq: backup!.toSeq, fromSeq: 0, toSeq: backup!.toSeq, sha256: backup!.sha256 } }), async () => {
     const exported = await D.backups.exportRange({ fromSeq: 0, generatedAt: '2026-10-23T03:00:00.000Z' });
     backup = { toSeq: exported.toSeq, sha256: await sha256Hex(await encryptBackup(exported.manifest, D.backupPassword)) };
+  });
+
+  // S28: deleting an account (a tombstone: the student keeps its document, its code index goes), on a student made for it
+  add('DeleteStudent', async () => D.writer.commitCommand({ commandId: D.id(), kind: 'DeleteStudent', leaseEpoch: D.epoch,
+    targets: { studentId: gamma }, expectedRevisions: { student: (await D.read(`students/${gamma}`)).revision },
+    payload: { reason: 'P1 delete account' } }), async () => {
+    D.ok(await D.writer.commitCommand({ commandId: D.id(), kind: 'CreateStudent', leaseEpoch: D.epoch,
+      targets: { studentId: gamma }, expectedRevisions: { student: 0 },
+      payload: { studentCode: '731904', displayName: 'P1 Gamma', aliases: (D.aliases ?? aliasSet)('丁'), openingBalance: { amount: 0, asOfDate: '2026-10-01', note: '' } } }), 'gamma');
   });
   return steps;
 }

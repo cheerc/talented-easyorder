@@ -20,6 +20,7 @@ export type RevisionExpectation = number;
 export interface CommandTargetsByKind {
   CreateStudent: { studentId: string };
   ChangeStudentCode: { studentId: string };
+  DeleteStudent: { studentId: string };
   EditStudent: { studentId: string };
   SetStudentStatus: { studentId: string };
   CorrectOpening: { studentId: string; dayId: string };
@@ -50,6 +51,7 @@ export interface CommandTargetsByKind {
 export interface CommandPayloadByKind {
   CreateStudent: { studentCode: string; displayName: string; aliases: string[]; openingBalance: { amount: number; asOfDate: string; note: string } };
   ChangeStudentCode: { studentCode: string; reason: string };
+  DeleteStudent: { reason: string };
   EditStudent: { displayName?: string; aliases?: string[] };
   SetStudentStatus: { status: 'active' | 'inactive'; reason: string };
   CorrectOpening: { amount: number; note: string; reason: string };
@@ -92,6 +94,7 @@ export interface CommandPayloadByKind {
 export interface ExpectedRevisionsByKind {
   CreateStudent: { student: 0 };
   ChangeStudentCode: { student: RevisionExpectation };
+  DeleteStudent: { student: RevisionExpectation };
   EditStudent: { student: RevisionExpectation };
   SetStudentStatus: { student: RevisionExpectation };
   CorrectOpening: { student: RevisionExpectation; day: RevisionExpectation };
@@ -137,6 +140,7 @@ export type EnabledCommandKind =
   | 'CreatePayment'
   | 'CreateStudent'
   | 'ChangeStudentCode'
+  | 'DeleteStudent'
   | 'EditStudent'
   | 'SetStudentStatus'
   | 'SaveVendor'
@@ -473,6 +477,14 @@ function normalizePayload(kind: EnabledCommandKind, value: unknown): CommandPayl
     }
     return { studentCode, reason } as CommandPayloadByKind['ChangeStudentCode'];
   }
+  if (kind === 'DeleteStudent') {
+    exactKeys(value, ['reason']);
+    const reason = value.reason;
+    if (typeof reason !== 'string' || reason.length < 1 || reason.length > 500) {
+      throw new InvalidCloudCommandInput('reason 必須為 1 至 500 字');
+    }
+    return { reason } as CommandPayloadByKind['DeleteStudent'];
+  }
   if (kind === 'EditStudent') {
     exactKeys(value, [], ['displayName', 'aliases']);
     if (!Object.hasOwn(value, 'displayName') && !Object.hasOwn(value, 'aliases')) {
@@ -650,6 +662,7 @@ export function normalizeEnabledCommandInput(
     'SaveVendor', 'RemoveVendor', 'SetDayMenu', 'SetOpeningCash', 'CreateCashMovement', 'CreateRefund', 'RecordBackup',
     'RecordExport', 'RecordPrint',
     'CorrectOpening', 'CloseDay', 'ReopenDay', 'BackfillOpeningCash', 'StartBackfill', 'RecordPostCloseEntry', ...TRANSACTION_MUTATION_KINDS,
+    'DeleteStudent',
   ].includes(input.kind)) {
     throw new InvalidCloudCommandInput('此命令種類尚未啟用');
   }
@@ -838,7 +851,8 @@ export function normalizeEnabledCommandInput(
     } as CanonicalEnabledInput;
   }
 
-  if (kind === 'CreateStudent' || kind === 'ChangeStudentCode' || kind === 'EditStudent' || kind === 'SetStudentStatus') {
+  if (kind === 'CreateStudent' || kind === 'ChangeStudentCode' || kind === 'EditStudent' || kind === 'SetStudentStatus'
+    || kind === 'DeleteStudent') {
     if (!isPlainRecord(input.targets)) throw new InvalidCloudCommandInput('targets 必須是固定物件');
     exactKeys(input.targets, ['studentId']);
     studentIdValue(input.targets.studentId, 'targets.studentId');
@@ -975,7 +989,7 @@ function validateReceiptStudent(value: unknown, label: string): Record<string, u
     || typeof student.displayName !== 'string' || student.displayName.length < 1 || student.displayName.length > 100
     || !Array.isArray(student.aliases) || student.aliases.length > 10
     || !student.aliases.every(alias => typeof alias === 'string' && alias.length > 0 && alias.length <= 100)
-    || (student.status !== 'active' && student.status !== 'inactive')
+    || (student.status !== 'active' && student.status !== 'inactive' && student.status !== 'deleted')
     || typeof student.lastCommandId !== 'string') {
     throw new InvalidCloudCommandInput(`${label} schema 不支援`);
   }
@@ -1687,12 +1701,30 @@ function validatePostCloseEntryReceipt(
   }
 }
 
+/**
+ * P1: a deleted account is a terminal tombstone. No command may start from one, and only
+ * DeleteStudent may produce one (mirrors `studentWriteCommand`'s `before.status != 'deleted'`).
+ */
+function assertNoDeletedStudentSnapshot(receipt: Record<string, unknown>, kind: EnabledCommandKind): void {
+  const studentStatus = (side: unknown): unknown => {
+    if (!isPlainRecord(side) || !isPlainRecord(side.student)) return undefined;
+    return side.student.status;
+  };
+  if (studentStatus(receipt.before) === 'deleted') {
+    throw new InvalidCloudCommandInput('已刪除的帳號不能再有任何異動');
+  }
+  if (studentStatus(receipt.after) === 'deleted' && kind !== 'DeleteStudent') {
+    throw new InvalidCloudCommandInput('只有刪除帳號命令可以把帳號改為已刪除');
+  }
+}
+
 function validateReceiptSnapshots(
   receipt: Record<string, unknown>,
   normalized: CanonicalEnabledInput,
 ): void {
   const committedAt = receipt.committedAt as Timestamp;
   const commandId = normalized.commandId;
+  assertNoDeletedStudentSnapshot(receipt, normalized.kind);
   if (normalized.kind === 'CloseDay' || normalized.kind === 'ReopenDay') {
     validateDaySettlementReceipt(receipt, normalized, committedAt);
     return;
@@ -1711,7 +1743,8 @@ function validateReceiptSnapshots(
   }
   const backupKind = normalized.kind === 'RecordBackup';
   const reportActionKind = normalized.kind === 'RecordExport' || normalized.kind === 'RecordPrint';
-  const studentKind = normalized.kind === 'CreateStudent' || normalized.kind === 'ChangeStudentCode' || normalized.kind === 'EditStudent' || normalized.kind === 'SetStudentStatus';
+  const studentKind = normalized.kind === 'CreateStudent' || normalized.kind === 'ChangeStudentCode' || normalized.kind === 'EditStudent' || normalized.kind === 'SetStudentStatus'
+    || normalized.kind === 'DeleteStudent';
   const vendorKind = normalized.kind === 'SaveVendor' || normalized.kind === 'RemoveVendor';
   const dayCommandKind = normalized.kind === 'SetDayMenu' || normalized.kind === 'SetOpeningCash';
   const snapshotKeys = backupKind || reportActionKind ? ['head'] : normalized.kind === 'EnsureDay' || dayCommandKind
@@ -1830,6 +1863,17 @@ function validateReceiptSnapshots(
         || !equalExcept(studentBefore, studentAfter, ['studentCode', 'revision', 'lastCommandId', 'updatedAt'])
         || receipt.reason !== codePayload.reason) {
         throw new InvalidCloudCommandInput('ChangeStudentCode receipt 欄位不一致');
+      }
+      return;
+    }
+    if (normalized.kind === 'DeleteStudent') {
+      const deletePayload = payload as CommandPayloadByKind['DeleteStudent'];
+      if ((studentBefore.status !== 'active' && studentBefore.status !== 'inactive')
+        || studentBefore.currentBalance !== 0
+        || studentAfter.status !== 'deleted'
+        || !equalExcept(studentBefore, studentAfter, ['status', 'revision', 'lastCommandId', 'updatedAt'])
+        || receipt.reason !== deletePayload.reason) {
+        throw new InvalidCloudCommandInput('DeleteStudent receipt 欄位不一致');
       }
       return;
     }
@@ -2113,6 +2157,7 @@ export function decodeEnabledCommandDoc(raw: unknown): StoredEnabledCommandDoc {
     'SaveVendor', 'RemoveVendor', 'SetDayMenu', 'SetOpeningCash', 'CreateCashMovement', 'CreateRefund', 'RecordBackup',
     'RecordExport', 'RecordPrint',
     'CorrectOpening', 'CloseDay', 'ReopenDay', 'BackfillOpeningCash', 'StartBackfill', 'RecordPostCloseEntry', ...TRANSACTION_MUTATION_KINDS,
+    'DeleteStudent',
   ].includes(raw.kind)) {
     throw new InvalidCloudCommandInput('此 command kind 尚未啟用');
   }
@@ -2127,7 +2172,7 @@ export function decodeEnabledCommandDoc(raw: unknown): StoredEnabledCommandDoc {
   if (raw.businessDate !== null) dateValue(raw.businessDate, 'receipt.businessDate');
   if (raw.studentId !== null && typeof raw.studentId !== 'string') throw new InvalidCloudCommandInput('receipt.studentId 不合法');
   if (raw.kind === 'SetStudentStatus' || raw.kind === 'RemoveVendor' || raw.kind === 'ChangeStudentCode'
-    || raw.kind === 'CreateCashMovement' || raw.kind === 'CreateRefund' || raw.kind === 'CorrectOpening'
+    || raw.kind === 'DeleteStudent' || raw.kind === 'CreateCashMovement' || raw.kind === 'CreateRefund' || raw.kind === 'CorrectOpening'
     || raw.kind === 'ReopenDay' || raw.kind === 'BackfillOpeningCash' || raw.kind === 'StartBackfill' || raw.kind === 'RecordPostCloseEntry'
     || isTransactionMutationKind(raw.kind)) {
     if (typeof raw.reason !== 'string' || raw.reason.length < 1 || raw.reason.length > 500) {
@@ -2169,7 +2214,8 @@ export function decodeEnabledCommandDoc(raw: unknown): StoredEnabledCommandDoc {
     expectedRevisions: raw.expectedRevisions,
     payload: raw.payload,
   });
-  if ((normalized.kind === 'RemoveVendor' || normalized.kind === 'ChangeStudentCode' || normalized.kind === 'CreateCashMovement'
+  if ((normalized.kind === 'RemoveVendor' || normalized.kind === 'ChangeStudentCode' || normalized.kind === 'DeleteStudent'
+    || normalized.kind === 'CreateCashMovement'
     || normalized.kind === 'CreateRefund' || normalized.kind === 'CorrectOpening' || normalized.kind === 'ReopenDay'
     || normalized.kind === 'BackfillOpeningCash' || normalized.kind === 'StartBackfill' || normalized.kind === 'RecordPostCloseEntry'
     || isTransactionMutationKind(normalized.kind))
@@ -2183,7 +2229,8 @@ export function decodeEnabledCommandDoc(raw: unknown): StoredEnabledCommandDoc {
     if (raw.businessDate !== normalized.payload.businessDate || raw.studentId !== null) {
       throw new InvalidCloudCommandInput('EnsureDay receipt 共用欄位不一致');
     }
-  } else if (normalized.kind === 'CreateStudent' || normalized.kind === 'ChangeStudentCode' || normalized.kind === 'EditStudent' || normalized.kind === 'SetStudentStatus') {
+  } else if (normalized.kind === 'CreateStudent' || normalized.kind === 'ChangeStudentCode' || normalized.kind === 'EditStudent' || normalized.kind === 'SetStudentStatus'
+    || normalized.kind === 'DeleteStudent') {
     if (raw.businessDate !== null || raw.studentId !== normalized.targets.studentId) {
       throw new InvalidCloudCommandInput('學生 receipt 共用欄位不一致');
     }

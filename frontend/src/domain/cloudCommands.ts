@@ -107,7 +107,8 @@ export type BusinessCommandKind =
   | 'RecordPostCloseEntry'
   | 'RecordExport'
   | 'RecordPrint'
-  | 'RecordBackup';
+  | 'RecordBackup'
+  | 'DeleteStudent';
 
 export const ALL_COMMAND_KINDS: readonly BusinessCommandKind[] = [
   'CreateStudent',
@@ -137,6 +138,7 @@ export const ALL_COMMAND_KINDS: readonly BusinessCommandKind[] = [
   'RecordExport',
   'RecordPrint',
   'RecordBackup',
+  'DeleteStudent',
 ] as const;
 
 export interface BaseCommand<TKind extends BusinessCommandKind, TPayload, TTargets> {
@@ -181,6 +183,13 @@ export type ChangeStudentCodeCommand = BaseCommand<
     studentCode: string;
     reason: string;
   },
+  { studentId: string }
+>;
+
+// 1c. DeleteStudent (P1)：餘額 0 的帳號改為已刪除墓碑，舊代號索引刪除、代號可重用。
+export type DeleteStudentCommand = BaseCommand<
+  'DeleteStudent',
+  { reason: string },
   { studentId: string }
 >;
 
@@ -430,6 +439,7 @@ export type RecordBackupCommand = BaseCommand<
 export type BusinessCommand =
   | CreateStudentCommand
   | ChangeStudentCodeCommand
+  | DeleteStudentCommand
   | EditStudentCommand
   | SetStudentStatusCommand
   | CorrectOpeningCommand

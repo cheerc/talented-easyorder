@@ -561,7 +561,7 @@ export interface FaceOrderDayCandidate {
 
 export interface FaceOrderStudentCandidate {
   studentId: string;
-  status: 'active' | 'inactive';
+  status: 'active' | 'inactive' | 'deleted';
   revision: number;
   openingBalance: {
     asOfDate: string;

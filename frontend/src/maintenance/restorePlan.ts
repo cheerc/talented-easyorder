@@ -44,10 +44,25 @@ function commandDocument(record: BackupCommandRecord): Record<string, unknown> {
   return document;
 }
 
-/** The `studentCodes/{code}` index as the Rules build it: the last Create/ChangeStudentCode that set the code, minus changed-away codes. */
+/**
+ * The `studentCodes/{code}` index as the Rules build it: the last Create/ChangeStudentCode that set the code, minus
+ * changed-away codes and minus the code of an account that DeleteStudent turned into a tombstone (P1).
+ */
 function deriveStudentCodes(records: BackupCommandRecord[]): Map<string, { studentId: string; lastCommandId: string; updatedAt: unknown }> {
   const codes = new Map<string, { studentId: string; lastCommandId: string; updatedAt: unknown }>();
   for (const record of records) {
+    if (record.kind === 'DeleteStudent') {
+      const studentId = record.targets.studentId;
+      const code = isRecord(record.before) && isRecord(record.before.student) ? record.before.student.studentCode : undefined;
+      if (typeof studentId !== 'string' || typeof code !== 'string') {
+        throw new RestorePlanError(`seq ${record.seq} 的 DeleteStudent 缺少 studentId 或原代號`);
+      }
+      if (codes.get(code)?.studentId !== studentId) {
+        throw new RestorePlanError(`seq ${record.seq} 的 DeleteStudent 要刪的代號 ${code} 不屬於該帳號`);
+      }
+      codes.delete(code);
+      continue;
+    }
     if (record.kind !== 'CreateStudent' && record.kind !== 'ChangeStudentCode') continue;
     const studentId = record.targets.studentId;
     const code = record.payload.studentCode;
@@ -104,7 +119,9 @@ export async function buildRestorePlan(chain: LoadedChain, replayed: Replayed, o
     .map(([path, data]) => ({ kind: 'create', path, data }));
 
   const derived = deriveStudentCodes(records);
-  const finalStudents = projections.filter(item => /^students\/[^/]+$/.test(item.path)).map(item => item.data);
+  // A deleted tombstone keeps its old code but has no index (the code may now belong to a new account).
+  const finalStudents = projections.filter(item => /^students\/[^/]+$/.test(item.path)).map(item => item.data)
+    .filter(student => student.status !== 'deleted');
   const finalCodes = new Map(finalStudents.map(student => [String(student.studentCode), String(student.studentId)]));
   const derivedCodes = new Map([...derived].map(([code, entry]) => [code, entry.studentId]));
   if (stableJson([...finalCodes].sort()) !== stableJson([...derivedCodes].sort())) {

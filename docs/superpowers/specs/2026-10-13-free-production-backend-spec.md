@@ -94,8 +94,8 @@ Firestore 時間為伺服器 Timestamp，repository adapter 輸出 UTC ISO `…Z
 | `system/accessLease` | §4 使用權 | AuthGate／登入交接 |
 | `accessEvents/{epoch}` | immutable：kind、holderUid、previousHolderUid、actorUid、actorEmail、at；編號等於租約新 epoch，與租約變更同交易寫入（§4.2） | 使用權稽核紀錄，P13d 稽核頁讀取；不是授權來源 |
 | `system/dataHead` | schemaVersion、datasetId、seq、lastCommandId、maintenance、goLiveDate | 全域 command 序號與復原隔離 |
-| `students/{studentId}` | studentId（UUID）、studentCode（正規化編號）、displayName、aliases、status、openingBalance `{amount,asOfDate,note,createdAt}`、currentBalance、createdAt、revision | `StudentAccount`；face 欄預設 none/0、不接受裝置寫入 |
-| `studentCodes/{studentCode}` | 唯一索引：studentId（UUID）、lastCommandId、updatedAt；保證 studentCode 不重複 | 唯一索引，CreateStudent 建立、ChangeStudentCode 原子換新刪舊 |
+| `students/{studentId}` | studentId（UUID）、studentCode（正規化編號）、displayName、aliases、status（`active`／`inactive`／`deleted`；`deleted` 只由 DeleteStudent 寫入，為終局墓碑，文件保留供報表與歷史解析）、openingBalance `{amount,asOfDate,note,createdAt}`、currentBalance、createdAt、revision | `StudentAccount`；face 欄預設 none/0、不接受裝置寫入 |
+| `studentCodes/{studentCode}` | 唯一索引：studentId（UUID）、lastCommandId、updatedAt；保證 studentCode 不重複 | 唯一索引，CreateStudent 建立、ChangeStudentCode 原子換新刪舊、DeleteStudent 原子刪除（代號即可重用） |
 | `vendors/{vendorId}` | name、phone、note、status、deleted、createdAt、revision | `Vendor`；正常清單排除 deleted |
 | `days/{YYYY-MM-DD}` | status、revision、menu 或 null、openingCash 或 null、開帳人／時間、totals、lastSettlementRevision | `menusByDate`、`DailyCashSession`、businessDateStatuses 的唯一雲端來源 |
 | `transactions/{transactionId}` | 現行有效交易欄位＋`status:active\|voided`、revision、createdAt、createdSeq、operatorUid/email、source、cash metadata | `LedgerTransaction`；不保存 afterBalance／同步佇列狀態為權威 |
@@ -129,6 +129,7 @@ readCommand(commandId: string): Promise<CommandReceipt | null>
 |---|---|---|
 | CreateStudent／EditStudent／SetStudentStatus | student（CreateStudent 另建 studentCodes 索引） | studentId 為 UUID 穩定鍵；CreateStudent 同步建立 studentCodes 唯一索引；不可直接改 balance；停用不刪歷史；SetStudentStatus 理由必填 1–500 字（停用仍保留編號） |
 | ChangeStudentCode | student＋studentCodes/{newCode}（create）＋studentCodes/{oldCode}（delete） | 理由必填 1–500 字（command.reason == payload.reason）；允許停用帳戶改號；原子刪舊建新索引；兩帳戶互換號碼須經暫時空號分兩次；舊索引刪除為 §6.3 唯一 client delete 例外 |
+| DeleteStudent（P1） | student（update）＋studentCodes/{oldCode}（delete） | 理由必填 1–500 字（command.reason == payload.reason）；帳號須為 active／inactive 且 currentBalance == 0；只改 status→`deleted`、revision、lastCommandId、updatedAt（代號、姓名、餘額、期初不變）；舊索引原子刪除、代號可給新帳號重用；`deleted` 為終局：之後任何學生寫入（訂餐、收款、退款、更正、期初更正、改名、改號、停用／恢復、再刪除）都由 Rules 拒絕；不能綁定刷臉；帳務不變（不產生交易、不影響現金） |
 | CorrectOpening | student＋期初日 day | 原日期不改、理由必填、該日須可寫；餘額加期初差額；不增加收現 |
 | SaveVendor／RemoveVendor | vendor | revision、防整陣列覆寫、移除須先停用 |
 | EnsureDay／SetDayMenu／SetOpeningCash | day | 合法台北日期、未關帳；opening 明確確認且非負，沿用既有 20,000 上限 |
@@ -154,7 +155,7 @@ readCommand(commandId: string): Promise<CommandReceipt | null>
 
 ### 6.3 伺服器 Rules 必須證明的事
 
-登入只保護入口，Rules 才是後端：除明列路徑外 deny all；禁止 normal client delete 任何財務／command／結帳文件（唯一例外：P06b 明文授權由 `ChangeStudentCode` 原子刪除 `studentCodes/{oldCode}` 索引文件，透過 `getAfter(commands/{commandId})` 驗證 `before.student.studentCode == oldCode` 且 `after.student.studentCode == newCode`），禁止跨欄位多塞值。command create 的規則集中檢查 Auth、allowlist、有效 lease、maintenance=false、schema、合法 kind 與所有固定 counterpart。每個投影文件自身規則須證明 **原 command 不存在且本次 getAfter(command) 存在**、path／before／after／revision 完全符合該 command；不能引用歷史 command 重放，也不能夾帶額外學生／交易變更。
+登入只保護入口，Rules 才是後端：除明列路徑外 deny all；禁止 normal client delete 任何財務／command／結帳文件（唯一例外：`studentCodes/{oldCode}` 索引文件，只能由 P06b `ChangeStudentCode` 或 P1 `DeleteStudent` 原子刪除；透過 `getAfter(commands/{commandId})` 驗證 `before.student.studentCode == oldCode`，且 ChangeStudentCode 的 `after.student.studentCode == newCode`、DeleteStudent 的 `after.student.status == 'deleted'` 且學生文件代號不變），禁止跨欄位多塞值。command create 的規則集中檢查 Auth、allowlist、有效 lease、maintenance=false、schema、合法 kind 與所有固定 counterpart。每個投影文件自身規則須證明 **原 command 不存在且本次 getAfter(command) 存在**、path／before／after／revision 完全符合該 command；不能引用歷史 command 重放，也不能夾帶額外學生／交易變更。
 
 最大一般帳務 commit 五份文件：command、dataHead、transaction、student、day。設計 call budget（不依賴規則快取）：command 規則讀 allowlist＋lease 共2，head／tx／student／day 各 before/after 共8，合計10；四個投影各查舊 command 不存在＋新 command 共2，合計8；整筆18，低於總20。新建目標用 exists-before 取代 get-before，不額外疊加；Rules helper 不得重複 get。菜單／帳戶驗證共用已讀 day/student，不能任意加第11個存取。正常交易 day 必須先由 EnsureDay 建立。
 
@@ -220,7 +221,7 @@ quota exceeded／permission denied／schema mismatch／maintenance 均阻止操�
 
 查詢策略：
 
-- 學生名單依 ID 載入（驗證規模500名），server snapshot 後按 `studentCode` 數值升冪排序，並自 `001` 列出至當前最大號的缺號列（停用帳戶算已使用，搜尋時隱藏缺號列）；F5 查帳由記憶體 `studentCode -> studentId` 對映直接查詢，不另讀 `studentCodes` 集合；同 UID 頁面共享訂閱協調為優化，不是安全依賴。
+- 學生名單依 ID 載入（驗證規模500名），server snapshot 後按 `studentCode` 數值升冪排序，並自 `001` 列出至當前最大號的缺號列（停用帳戶算已使用，搜尋時隱藏缺號列）；P1 起 `listCloudStudents` 也回傳已刪除墓碑（報表與帳戶歷史仍要解析它們的交易），墓碑不佔用代號，同代號可有一個墓碑加一個新帳號；畫面隱藏墓碑與不把它算作已使用號碼由 P2 交付；F5 查帳由記憶體 `studentCode -> studentId` 對映直接查詢，不另讀 `studentCodes` 集合；同 UID 頁面共享訂閱協調為優化，不是安全依賴。
 - 只監聽 lease、目前日期 day、必要學生 heads 與當日交易；不監聽全歷史／全 commands。歷史 query cursor 分頁，預設每頁100。另有一個只在「已確認持有」分頁存在的最新 command 回執監聽（#587，`commands` 依 `seq` 倒序取 1；刻意不監聽 `system/dataHead`，因為 SDK 對同一文件共用 watch target，會讓 repository 以 `getDocFromServer` 讀 head 的前後圍欄讀到稍舊的值）：每個 command 都新增一份回執，頁面只拿 `seq`／`targets`／`after.head.datasetId` 當「別台裝置寫入了」的提示，不授予權限；失去持有立即取消，監聽錯誤只回報空值（遮罩仍由租約流程負責）。櫃台頁在閒置（無草稿、對話框、進行中命令或復原）時，若回執 `seq` 恰好比快照多 1 個且同資料集，只讀該 command 改動的文件做增量補讀（與自己命令後的 `refreshSnapshot` 同一套檢查），否則整頁重讀（重讀前再確認一次閒置，並把搜尋框焦點放回）；補讀期間不清畫面。學生、供應商、日結、報表、查帳頁不自動重讀（表單可能有輸入），只在標題下方顯示「其他裝置已更新資料。」與「重新載入」，自己讀取或命令進行中不顯示。
 - 每個 list 查詢都必須帶 `limit`，且不得超過 500：Rules 的每個 `allow list` 以 `listWithinLimit()`（`request.query.limit != null && request.query.limit <= 500`）拒絕沒帶 limit 或超過 500 的查詢（P16c）。完整讀取靠 cursor 分頁，頁大小上限 200；一次讀完的集合（日結版本 200 個、未關帳日 200 天）以 `limit(上限 + 1)` 探測並在超出時 fail closed，`documentId in` 分塊以 `limit(分塊大小)`，不得改成無 limit 讀取。單一文件 `get` 與文件 listener 不受影響。
 - F2 週從台北週一開始，月為曆月；加總最多31個 day heads。原始明細與 CSV 分頁完整讀取，不能只匯出第一頁。

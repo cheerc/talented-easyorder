@@ -22,7 +22,7 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { listCloudStudents } from '../cloudStudentRepository';
+import { createCloudStudentRepository, listCloudStudents } from '../cloudStudentRepository';
 import { plainMessage } from './helpers/plainMessage';
 
 declare const process: { env: Record<string, string | undefined>; cwd: () => string };
@@ -235,5 +235,66 @@ describeWithEmulator('P06 server-only student-list repository and production Rul
     await seedStudents(1);
     const db = authedDb(operatorB);
     await assertFails(getDoc(doc(db, `students/${makeUuid(0)}`)));
+  });
+
+  describe('P06/P1 deleteStudent through the student repository', () => {
+    const goneId = makeUuid(0x9001);
+    const freshId = makeUuid(0x9002);
+    const commandOf = (index: number) => `00000000-0000-4000-8000-${(0x9100 + index).toString(16).padStart(12, '0')}`;
+    const repository = () => createCloudStudentRepository(authedDb(operatorA), { currentUser: () => fakeCurrentUser(operatorA) });
+    const createZero = async (studentId: string, commandId: string, displayName: string) => {
+      const created = await repository().createStudent({ commandId, leaseEpoch: 1, studentId, studentCode: '042', displayName,
+        aliases: [], openingBalance: { amount: 0, asOfDate: today, note: '' } });
+      expect(created, displayName).toMatchObject({ ok: true });
+    };
+
+    it('P06/P1.1: deletes a zero-balance student, replays the same command id, frees the code for a new account, and still lists the tombstone', async () => {
+      await createZero(goneId, commandOf(1), 'Synthetic Gone');
+      const before = (await withAdmin(async db => (await getDoc(doc(db, `students/${goneId}`))).data()))!;
+      const input = { commandId: commandOf(2), leaseEpoch: 1, studentId: goneId, expectedRevision: before.revision as number, reason: 'Synthetic left school' };
+      const deleted = await repository().deleteStudent(input);
+      expect(deleted).toMatchObject({ ok: true, receipt: { commandId: commandOf(2), kind: 'DeleteStudent', seq: 2 } });
+      const replayed = await repository().deleteStudent(input);
+      expect(replayed).toMatchObject({ ok: true, receipt: { commandId: commandOf(2), kind: 'DeleteStudent', seq: 2 } });
+
+      const [gone, index, head] = await withAdmin(async db => Promise.all([
+        getDoc(doc(db, `students/${goneId}`)), getDoc(doc(db, 'studentCodes/042')), getDoc(doc(db, 'system/dataHead')),
+      ]));
+      expect(gone.data()).toMatchObject({ status: 'deleted', studentCode: '042', displayName: 'Synthetic Gone', currentBalance: 0,
+        revision: (before.revision as number) + 1, lastCommandId: commandOf(2) });
+      expect(index.exists()).toBe(false);
+      expect(head.data()).toMatchObject({ seq: 2, lastCommandId: commandOf(2) });
+
+      // The code is free again: a new account takes it with the ordinary CreateStudent.
+      await createZero(freshId, commandOf(3), 'Synthetic Fresh');
+      const newIndex = await withAdmin(async db => getDoc(doc(db, 'studentCodes/042')));
+      expect(newIndex.data()?.studentId).toBe(freshId);
+
+      const list = await listCloudStudents(authedDb(operatorA), { currentUser: () => fakeCurrentUser(operatorA) });
+      expect(list.seq).toBe(3);
+      expect(list.students.map(student => [student.studentId, student.studentCode, student.status]).sort()).toEqual([
+        [goneId, '042', 'deleted'], [freshId, '042', 'active'],
+      ].sort());
+    });
+
+    it('P06/P1.2: refuses a nonzero balance, an account already deleted, and a blank reason before anything is written', async () => {
+      await createZero(goneId, commandOf(11), 'Synthetic Balance');
+      await withAdmin(async db => updateDoc(doc(db, `students/${goneId}`), { currentBalance: 30 }));
+      const revision = 1;
+      expect(await repository().deleteStudent({ commandId: commandOf(12), leaseEpoch: 1, studentId: goneId, expectedRevision: revision, reason: 'Synthetic' }))
+        .toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+      await withAdmin(async db => updateDoc(doc(db, `students/${goneId}`), { currentBalance: -30 }));
+      expect(await repository().deleteStudent({ commandId: commandOf(13), leaseEpoch: 1, studentId: goneId, expectedRevision: revision, reason: 'Synthetic' }))
+        .toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+      await withAdmin(async db => updateDoc(doc(db, `students/${goneId}`), { currentBalance: 0 }));
+      await expect(Promise.resolve().then(() => repository().deleteStudent({ commandId: commandOf(14), leaseEpoch: 1, studentId: goneId, expectedRevision: revision, reason: '' })))
+        .rejects.toThrow();
+      expect(await repository().deleteStudent({ commandId: commandOf(15), leaseEpoch: 1, studentId: goneId, expectedRevision: revision, reason: 'Synthetic' }))
+        .toMatchObject({ ok: true });
+      expect(await repository().deleteStudent({ commandId: commandOf(16), leaseEpoch: 1, studentId: goneId, expectedRevision: revision + 1, reason: 'Synthetic again' }))
+        .toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+      const head = await withAdmin(async db => getDoc(doc(db, 'system/dataHead')));
+      expect(head.data()).toMatchObject({ seq: 2, lastCommandId: commandOf(15) });
+    });
   });
 });

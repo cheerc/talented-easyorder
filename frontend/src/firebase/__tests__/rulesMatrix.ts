@@ -58,6 +58,7 @@ export const KIND_MATRIX: Partial<Record<BusinessCommandKind, KindMatrixEntry>> 
   RecordExport: { step: 'S25 RecordExport', notApplicable: {} },
   RecordPrint: { step: 'S26 RecordPrint', notApplicable: {} },
   RecordBackup: { step: 'S27 RecordBackup', notApplicable: {} },
+  DeleteStudent: { step: 'S28 DeleteStudent', notApplicable: {} },
 };
 
 export type Readers = 'holder' | 'approved' | 'self' | 'self-or-holder' | 'holder-or-face-device' | 'none';

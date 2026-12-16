@@ -17,7 +17,7 @@ import { R02_LEASE_EPOCH, R02_OPERATOR, operatorUser, seedEmptySource, uuid } fr
 /**
  * P16e storage footprints: what every committed command adds to the database, in bytes, by the official size formulas
  * (`maintenance/capacityModel.ts`: Firestore storage-size page) applied to the documents the production writer really creates on
- * the real Rules, with the index entries of the checked-in `firestore.indexes.json`. The 27 command kinds run the same steps as
+ * the real Rules, with the index entries of the checked-in `firestore.indexes.json`. The 28 command kinds run the same steps as
  * the P16b matrix and the P16d table; each step's footprint is the documents it created (a document it only updated is already
  * counted where it was created). The lease events come from the production lease functions. The result must equal the checked-in
  * `docs/ops/p16-storage-footprints.json`; the gate (`maintenance/capacityGate.ts`) projects two years from it.
@@ -43,7 +43,7 @@ interface Profile {
   kinds: Record<string, Created[]>;
   /** One lease event (`accessEvents`) of an acquire and of a release. */
   leaseEvents: { acquire: Created[]; release: Created[] };
-  /** The largest command document of all 27 kinds (the limit is 64 KiB with its before/after). */
+  /** The largest command document of all 28 kinds (the limit is 64 KiB with its before/after). */
   maxCommand: { kind: string; documentBytes: number };
 }
 interface Footprints {
@@ -164,7 +164,7 @@ describeWithEmulator('P16e storage footprints: what each command adds to the dat
           if (item.collection === 'commands' && item.documentBytes > result.maxCommand.documentBytes) result.maxCommand = { kind: step.kind, documentBytes: item.documentBytes };
         }
       }
-      expect(Object.keys(result.kinds)).toHaveLength(27);
+      expect(Object.keys(result.kinds)).toHaveLength(28);
     }, 600_000);
 
     it(`${profile.name}: sizes the access events of a lease acquire and release`, async () => {

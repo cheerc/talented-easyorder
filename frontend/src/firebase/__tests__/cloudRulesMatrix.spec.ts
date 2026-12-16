@@ -22,7 +22,7 @@ import { R02_LEASE_EPOCH, R02_OPERATOR, operatorUser, seedEmptySource, uuid } fr
 import { COLLECTION_MATRIX, KIND_MATRIX, MUTATIONS, type CollectionMatrixEntry, type MutationId, type Readers } from './rulesMatrix';
 
 /**
- * P16b: the allow / deny matrix of the real `firestore.rules` for all 27 command kinds (plan R4–R6), plus a read and bare
+ * P16b: the allow / deny matrix of the real `firestore.rules` for all 28 command kinds (plan R4–R6), plus a read and bare
  * write matrix for every `match` block. Each kind is run through a production writer, whose batch is captured at its
  * `runTransaction` and sent again with raw `writeBatch` under a different identity, lease state or content. The
  * unchanged batch is sent last and must be accepted, so every refusal is caused by the one thing that was changed.
@@ -287,7 +287,7 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
     backupPassword: 'p16b-matrix-password',
     read, id, ok, headSeq, revisions,
   };
-  // S01–S27: the steps are shared with the capacity spec (helpers/kindScenario.ts).
+  // S01–S28: the steps are shared with the capacity spec (helpers/kindScenario.ts).
   for (const scenarioStep of buildKindSteps(deps)) step(scenarioStep.kind, scenarioStep.run, scenarioStep.setup);
 
   // The longest text every free-text field accepts (schema limits: names, aliases and phone 100, notes and reasons 500),
@@ -336,6 +336,13 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
     await commit('CorrectOpening', async commandId => writer.commitCommand({ commandId, kind: 'CorrectOpening', leaseEpoch: EPOCH,
       targets: { studentId: big, dayId: today }, expectedRevisions: { student: await bigRevision(), day: await dayRevision() },
       payload: { amount: 5, note: text('核', 500), reason: text('正', 500) } }));
+    const bigGone = uuid(900_023);
+    await commit('CreateStudent', commandId => writer.commitCommand({ commandId, kind: 'CreateStudent', leaseEpoch: EPOCH,
+      targets: { studentId: bigGone }, expectedRevisions: { student: 0 },
+      payload: { studentCode: '731922', displayName: text('刪', 100), aliases: aliases('丁'), openingBalance: { amount: 0, asOfDate: today, note: text('備', 500) } } }));
+    await commit('DeleteStudent', async commandId => writer.commitCommand({ commandId, kind: 'DeleteStudent', leaseEpoch: EPOCH,
+      targets: { studentId: bigGone }, expectedRevisions: { student: (await read(`students/${bigGone}`)).revision },
+      payload: { reason: text('刪', 500) } }));
 
     await commit('SaveVendor', commandId => writer.commitCommand({ commandId, kind: 'SaveVendor', leaseEpoch: EPOCH,
       targets: { vendorId: bigVendor }, expectedRevisions: { vendor: 0 },
@@ -499,6 +506,187 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
     await replayBatch(sdk, dbFor(OP), orderWrites);
     expect((await read(`students/${created}`)).aliases).toEqual(['fine', 'also fine']);
   }, 180_000);
+
+  // P1 DeleteStudent (plan §5.2, acceptance 1–3): a tombstone. Each refusal changes one thing in a batch the production writer
+  // produced, and the unchanged batch is accepted last, so every refusal is caused by the one change.
+  describe('P1 DeleteStudent', () => {
+    const zeroStudent = async (studentId: string, studentCode: string, asOfDate = '2026-10-01') => {
+      await ensureToday();
+      ok(await writer.commitCommand({ commandId: id(), kind: 'CreateStudent', leaseEpoch: EPOCH, targets: { studentId },
+        expectedRevisions: { student: 0 }, payload: { studentCode, displayName: `P1 ${studentCode}`, aliases: ['p1'],
+          openingBalance: { amount: 0, asOfDate, note: '' } } }), `student ${studentCode}`);
+    };
+    const deleteInput = async (studentId: string, reason = 'P1 delete account') => ({
+      commandId: id(), kind: 'DeleteStudent' as const, leaseEpoch: EPOCH, targets: { studentId },
+      expectedRevisions: { student: (await read(`students/${studentId}`)).revision }, payload: { reason },
+    });
+    const captureDelete = async (studentId: string) => {
+      const writes = await captureBatch(async () => writer.commitCommand(await deleteInput(studentId)));
+      localStorage.clear();
+      return writes;
+    };
+    /**
+     * `stored` is what the student document holds when the batch is sent (it goes into the stored document, the command's
+     * before and after, and the student update, so the batch agrees with the data); `forged` changes the after alone.
+     */
+    const variant = (writes: CapturedWrite[], change: { stored?: DocumentData; forged?: DocumentData; command?: DocumentData; payload?: DocumentData }) =>
+      writes.map(write => {
+        if (write.path.startsWith('students/')) return { ...write, data: { ...write.data, ...change.stored, ...change.forged } };
+        if (write.path.startsWith('commands/')) {
+          const data = write.data as { before: { student: DocumentData }; after: { student: DocumentData }; payload: DocumentData };
+          return { ...write, data: { ...data, ...change.command,
+            before: { ...data.before, student: { ...data.before.student, ...change.stored } },
+            after: { ...data.after, student: { ...data.after.student, ...change.stored, ...change.forged } },
+            payload: { ...data.payload, ...change.payload } } };
+        }
+        return write;
+      });
+    /** Sends `writes` while the student document holds `stored`, expects a refusal, and puts the student back as it was. */
+    const deniedWith = async (label: string, studentId: string, writes: CapturedWrite[], stored: DocumentData = {}) => {
+      const original = (await adminData(`students/${studentId}`))!;
+      await admin(db => updateDoc(doc(db, `students/${studentId}`), stored));
+      try {
+        await assertDenied(replayBatch(sdk, dbFor(OP), writes), `DeleteStudent ${label}`);
+      } finally {
+        await admin(db => setDoc(doc(db, `students/${studentId}`), original));
+      }
+    };
+
+    it('P1.1: deletes a zero-balance active student and a zero-balance inactive student; only the status changes and the code index goes', async () => {
+      const active = uuid(900_050); const inactive = uuid(900_051);
+      await zeroStudent(active, '731940');
+      await zeroStudent(inactive, '731941');
+      ok(await writer.commitCommand({ commandId: id(), kind: 'SetStudentStatus', leaseEpoch: EPOCH, targets: { studentId: inactive },
+        expectedRevisions: { student: (await read(`students/${inactive}`)).revision }, payload: { status: 'inactive', reason: 'P1 pause' } }), 'inactive');
+      for (const [studentId, code] of [[active, '731940'], [inactive, '731941']] as const) {
+        await restoreBase();
+        const before = (await adminData(`students/${studentId}`))!;
+        const headBefore = (await adminData('system/dataHead'))!;
+        const input = await deleteInput(studentId);
+        ok(await writer.commitCommand(input), `delete ${code}`);
+        const after = (await adminData(`students/${studentId}`))!;
+        expect(after.status).toBe('deleted');
+        expect(after.revision).toBe((before.revision as number) + 1);
+        expect(after.lastCommandId).toBe(input.commandId);
+        const unchanged = (data: DocumentData) => {
+          const rest: DocumentData = { ...data };
+          for (const key of ['status', 'revision', 'lastCommandId', 'updatedAt']) delete rest[key];
+          return rest;
+        };
+        expect(unchanged(after)).toEqual(unchanged(before));
+        expect(after.studentCode).toBe(code);
+        expect(await adminExists(`studentCodes/${code}`)).toBe(false);
+        const headAfter = (await adminData('system/dataHead'))!;
+        expect(headAfter.seq).toBe((headBefore.seq as number) + 1);
+        expect(headAfter.lastCommandId).toBe(input.commandId);
+        const command = (await adminData(`commands/${input.commandId}`))!;
+        expect(command).toMatchObject({ kind: 'DeleteStudent', reason: 'P1 delete account', studentId, businessDate: null,
+          targets: { studentId }, payload: { reason: 'P1 delete account' } });
+      }
+    }, 180_000);
+
+    it('P1.2: refuses a nonzero balance, a missing or too long reason, an account already deleted, a forged after, a missing or wrong index delete, and maintenance', async () => {
+      const target = uuid(900_052); const other = uuid(900_053);
+      await zeroStudent(target, '731942');
+      await zeroStudent(other, '731943');
+      await restoreBase();
+      const writes = await captureDelete(target);
+      const commandId = writes.find(write => write.path.startsWith('commands/'))!.path.slice('commands/'.length);
+      const headBefore = (await adminData('system/dataHead'))!;
+
+      await deniedWith('balance +50', target, variant(writes, { stored: { currentBalance: 50 } }), { currentBalance: 50 });
+      await deniedWith('balance -50', target, variant(writes, { stored: { currentBalance: -50 } }), { currentBalance: -50 });
+      await deniedWith('empty reason', target, variant(writes, { command: { reason: '' }, payload: { reason: '' } }));
+      await deniedWith('501-character reason', target, variant(writes, { command: { reason: 'x'.repeat(501) }, payload: { reason: 'x'.repeat(501) } }));
+      await deniedWith('reason differs from the payload', target, variant(writes, { command: { reason: 'P1 another reason' } }));
+      await deniedWith('account already deleted', target, variant(writes, { stored: { status: 'deleted' } }), { status: 'deleted' });
+      await deniedWith('after renames the student', target, variant(writes, { forged: { displayName: 'P1 forged name' } }));
+      await deniedWith('after changes the balance', target, variant(writes, { forged: { currentBalance: 10 } }));
+      await deniedWith('after changes the code', target, variant(writes, { forged: { studentCode: '731949' } }));
+      await deniedWith('after keeps the student active', target, variant(writes, { forged: { status: 'active' } }));
+      await deniedWith('after makes the student inactive', target, variant(writes, { forged: { status: 'inactive' } }));
+      await deniedWith('the code index is not deleted', target, writes.filter(write => !write.path.startsWith('studentCodes/')));
+      await deniedWith('another student\'s index is deleted instead', target,
+        writes.map(write => (write.path.startsWith('studentCodes/') ? { ...write, path: 'studentCodes/731943' } : write)));
+      await deniedWith('another student\'s index is deleted as well', target, [...writes, { kind: 'delete', path: 'studentCodes/731943' }]);
+      await admin(db => updateDoc(doc(db, 'system/dataHead'), { maintenance: true }));
+      try {
+        await assertDenied(replayBatch(sdk, dbFor(OP), writes), 'DeleteStudent during maintenance');
+      } finally {
+        await admin(db => updateDoc(doc(db, 'system/dataHead'), { maintenance: false }));
+      }
+      // Holder, lease and actor refusals (M1–M6) and a replay (M10) are run for this kind by S28 of the matrix.
+      expect(await adminExists(`commands/${commandId}`)).toBe(false);
+      expect(await adminExists('studentCodes/731942')).toBe(true);
+      expect(await adminExists('studentCodes/731943')).toBe(true);
+      expect(await adminData('system/dataHead')).toEqual(headBefore);
+
+      // Positive control: the unchanged batch.
+      await replayBatch(sdk, dbFor(OP), writes);
+      expect((await adminData(`students/${target}`))!.status).toBe('deleted');
+      expect(await adminExists('studentCodes/731942')).toBe(false);
+      expect((await adminData(`students/${other}`))!.status).toBe('active');
+    }, 180_000);
+
+    it('P1.3: refuses every student command on a deleted account (the only difference from an accepted batch is the status)', async () => {
+      const ghost = uuid(900_054);
+      await zeroStudent(ghost, '731944', today);
+      await restoreBase();
+      ok(await writer.commitCommand(await deleteInput(ghost)), 'delete ghost');
+      // Production writers refuse a deleted account before the Rules see anything.
+      const refused = await writer.commitCommand({ commandId: id(), kind: 'EditStudent', leaseEpoch: EPOCH, targets: { studentId: ghost },
+        expectedRevisions: { student: (await read(`students/${ghost}`)).revision }, payload: { displayName: 'P1 back' } });
+      expect(refused).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+
+      /** Lets the production writer build a batch: the student is made active again (with its index) only while the batch is captured. */
+      const captureWhileActive = async (run: () => Promise<unknown>) => {
+        const tomb = (await adminData(`students/${ghost}`))!;
+        await admin(async db => {
+          await updateDoc(doc(db, `students/${ghost}`), { status: 'active' });
+          await setDoc(doc(db, `studentCodes/${tomb.studentCode}`), { studentId: ghost, lastCommandId: tomb.lastCommandId, updatedAt: tomb.updatedAt });
+        });
+        const writes = await captureBatch(run);
+        localStorage.clear();
+        expect(writes.some(write => write.path.startsWith('commands/')), 'captured a command').toBe(true);
+        return writes;
+      };
+      const rev = async () => revisions(ghost, today);
+      const cases: Array<{ label: string; run: () => Promise<unknown> }> = [
+        { label: 'CreatePayment', run: async () => { const r = await rev(); return orders.createPayment({ commandId: id(), transactionId: id(), leaseEpoch: EPOCH,
+          studentId: ghost, dayId: today, expectedStudentRevision: r.student, expectedDayRevision: r.day, paidAmount: 30, note: '' }); } },
+        { label: 'CreateRefund', run: async () => { const r = await rev(); return orders.createRefund({ commandId: id(), transactionId: id(), leaseEpoch: EPOCH,
+          studentId: ghost, dayId: today, expectedStudentRevision: r.student, expectedDayRevision: r.day, amount: 10, reason: 'P1 refund' }); } },
+        { label: 'CreateOrder', run: async () => { const r = await rev(); return orders.createOrder({ commandId: id(), transactionId: id(), leaseEpoch: EPOCH,
+          studentId: ghost, dayId: today, expectedStudentRevision: r.student, expectedDayRevision: r.day, mealKind: 'other', mealPrice: 80, paidAmount: 100,
+          menuRevision: null, otherItemName: 'x', note: '' }); } },
+        { label: 'EditStudent', run: async () => writer.commitCommand({ commandId: id(), kind: 'EditStudent', leaseEpoch: EPOCH, targets: { studentId: ghost },
+          expectedRevisions: { student: (await rev()).student }, payload: { displayName: 'P1 back' } }) },
+        { label: 'SetStudentStatus', run: async () => writer.commitCommand({ commandId: id(), kind: 'SetStudentStatus', leaseEpoch: EPOCH, targets: { studentId: ghost },
+          expectedRevisions: { student: (await rev()).student }, payload: { status: 'inactive', reason: 'P1 pause' } }) },
+        { label: 'ChangeStudentCode', run: async () => writer.commitCommand({ commandId: id(), kind: 'ChangeStudentCode', leaseEpoch: EPOCH, targets: { studentId: ghost },
+          expectedRevisions: { student: (await rev()).student }, payload: { studentCode: '731945', reason: 'P1 new code' } }) },
+        { label: 'CorrectOpening', run: async () => { const r = await rev(); return writer.commitCommand({ commandId: id(), kind: 'CorrectOpening', leaseEpoch: EPOCH,
+          targets: { studentId: ghost, dayId: today }, expectedRevisions: { student: r.student, day: r.day }, payload: { amount: 5, note: '', reason: 'P1 opening' } }); } },
+      ];
+      for (const item of cases) {
+        await restoreBase();
+        const writes = await captureWhileActive(item.run);
+        const headBefore = (await adminData('system/dataHead'))!;
+        // Refused: the student is deleted, and the batch says so.
+        await deniedWith(item.label, ghost, variant(writes, { stored: { status: 'deleted' } }), { status: 'deleted' });
+        expect(await adminData('system/dataHead'), `${item.label} changed the head`).toEqual(headBefore);
+        // Positive control: on the active student the very same batch is accepted.
+        await replayBatch(sdk, dbFor(OP), writes);
+        expect((await adminData('system/dataHead'))!.seq, `${item.label} accepted on an active student`).toBe((headBefore.seq as number) + 1);
+        // Back to a tombstone for the next kind.
+        const now = (await adminData(`students/${ghost}`))!;
+        await admin(async db => {
+          await updateDoc(doc(db, `students/${ghost}`), { status: 'deleted' });
+          await deleteDoc(doc(db, `studentCodes/${now.studentCode}`));
+        });
+      }
+    }, 300_000);
+  });
 
   describe('collections', () => {
     const resolve = async (template: string): Promise<string> => {

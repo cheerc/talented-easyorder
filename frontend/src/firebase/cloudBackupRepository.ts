@@ -32,7 +32,7 @@ export interface CloudBackupExport {
 function recordFromSnapshot(snapshot: QueryDocumentSnapshot, datasetId: string, schemaVersion: number): BackupCommandRecord {
   const raw = snapshot.data();
   const allowedKinds = new Set([
-    'EnsureDay', 'CreateStudent', 'ChangeStudentCode', 'EditStudent', 'SetStudentStatus', 'CorrectOpening',
+    'EnsureDay', 'CreateStudent', 'ChangeStudentCode', 'DeleteStudent', 'EditStudent', 'SetStudentStatus', 'CorrectOpening',
     'SaveVendor', 'RemoveVendor', 'SetDayMenu', 'SetOpeningCash', 'CreateOrder', 'CreatePayment',
     'CreateCashMovement', 'CreateRefund', 'CorrectTransaction', 'VoidTransaction', 'CancelKeepDeposit',
     'CancelRefund', 'Undo', 'CloseDay', 'ReopenDay', 'BackfillOpeningCash', 'StartBackfill', 'RecordPostCloseEntry', 'RecordExport', 'RecordPrint', 'RecordBackup',

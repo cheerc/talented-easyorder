@@ -1,5 +1,6 @@
+import { Timestamp } from 'firebase/firestore';
 import { describe, expect, it } from 'vitest';
-import { normalizeEnabledCommandInput } from '../cloudCommandSchema';
+import { decodeEnabledCommandDoc, fingerprintCommandInput, normalizeEnabledCommandInput } from '../cloudCommandSchema';
 
 const commandId = '11111111-1111-4111-8111-111111111111';
 const studentId = '22222222-2222-4222-8222-222222222222';
@@ -182,5 +183,110 @@ describe('student command input contract', () => {
     ['a missing day revision', { amount: 80, note: '', reason: '更正' }, { expectedRevisions: { student: 3 } }],
   ])('CorrectOpening rejects %s', (_label, payload, overrides) => {
     expect(() => normalizeEnabledCommandInput(correctOpening(payload, overrides))).toThrow();
+  });
+});
+
+function deleteStudent(payload: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
+  return {
+    commandId,
+    kind: 'DeleteStudent',
+    leaseEpoch: 1,
+    targets: { studentId },
+    expectedRevisions: { student: 4 },
+    payload,
+    ...overrides,
+  };
+}
+
+/** A consistent DeleteStudent receipt (P1); `before` and `after` patch the student snapshots to break it in one place. */
+async function deleteReceipt(options: { before?: Record<string, unknown>; after?: Record<string, unknown>; reason?: string } = {}) {
+  const committedAt = Timestamp.fromDate(new Date('2026-12-16T04:00:00.000Z'));
+  const earlier = Timestamp.fromDate(new Date('2026-12-15T01:00:00.000Z'));
+  const payload = { reason: '已離校' };
+  const fingerprint = await fingerprintCommandInput(normalizeEnabledCommandInput(deleteStudent(payload)));
+  const priorId = '66666666-6666-4666-8666-666666666666';
+  const head = (seq: number, last: string | null, at: Timestamp) => ({
+    schemaVersion: 1, datasetId: 'synthetic', seq, lastCommandId: last, maintenance: false, goLiveDate: '2026-10-01', updatedAt: at,
+  });
+  const student = {
+    studentId, studentCode: '042', displayName: 'Synthetic Student', aliases: ['syn'], status: 'active',
+    openingBalance: { amount: 0, asOfDate: '2026-10-01', note: '', createdAt: earlier }, currentBalance: 0,
+    createdAt: earlier, revision: 4, lastCommandId: priorId, updatedAt: earlier,
+  };
+  return {
+    commandId, kind: 'DeleteStudent', seq: 9, leaseEpoch: 1,
+    actor: { uid: 'synthetic-uid', email: 'synthetic@example.test' }, committedAt,
+    businessDate: null, studentId, targets: { studentId }, expectedRevisions: { student: 4 },
+    before: { head: head(8, priorId, earlier), student: { ...student, ...options.before } },
+    after: {
+      head: head(9, commandId, committedAt),
+      student: { ...student, ...options.before, status: 'deleted', revision: 5, lastCommandId: commandId, updatedAt: committedAt, ...options.after },
+    },
+    reason: options.reason ?? payload.reason,
+    cashEffect: { before: 0, after: 0, delta: 0, reasonKind: 'none', refundAmount: 0 },
+    payload, inputFingerprint: fingerprint,
+  };
+}
+
+describe('P1 DeleteStudent schema (mirror of the Rules)', () => {
+  it('normalizes the student target, revision and a required 1–500 character reason', () => {
+    expect(normalizeEnabledCommandInput(deleteStudent({ reason: '已離校' }))).toEqual(deleteStudent({ reason: '已離校' }));
+    expect(normalizeEnabledCommandInput(deleteStudent({ reason: 'x'.repeat(500) })).kind).toBe('DeleteStudent');
+  });
+
+  it.each([
+    ['a missing reason', {}, {}],
+    ['an empty reason', { reason: '' }, {}],
+    ['a 501-char reason', { reason: 'x'.repeat(501) }, {}],
+    ['an extra payload field', { reason: 'ok', status: 'deleted' }, {}],
+    ['a zero revision', { reason: 'ok' }, { expectedRevisions: { student: 0 } }],
+    ['a day target', { reason: 'ok' }, { targets: { studentId, dayId: '2026-10-12' } }],
+    ['a cashier target', { reason: 'ok' }, { targets: { studentId: '__cashier__' } }],
+  ])('rejects %s', (_label, payload, overrides) => {
+    expect(() => normalizeEnabledCommandInput(deleteStudent(payload, overrides))).toThrow();
+  });
+
+  it('decodes a consistent receipt from an active or an inactive zero-balance student', async () => {
+    expect(decodeEnabledCommandDoc(await deleteReceipt()).kind).toBe('DeleteStudent');
+    expect(decodeEnabledCommandDoc(await deleteReceipt({ before: { status: 'inactive' } })).kind).toBe('DeleteStudent');
+  });
+
+  it.each([
+    ['a positive balance', { before: { currentBalance: 30 } }],
+    ['a negative balance', { before: { currentBalance: -30 } }],
+    ['an account already deleted', { before: { status: 'deleted' } }],
+    ['an after that is still active', { after: { status: 'active' } }],
+    ['an after that renames the student', { after: { displayName: 'Forged' } }],
+    ['an after that changes the balance', { after: { currentBalance: 5 } }],
+    ['an after that changes the code', { after: { studentCode: '043' } }],
+    ['a reason that differs from the payload', { reason: '另一個理由' }],
+  ])('rejects a receipt with %s', async (_label, options) => {
+    await expect(deleteReceipt(options).then(raw => decodeEnabledCommandDoc(raw))).rejects.toThrow();
+  });
+
+  it('rejects any other student receipt whose student is deleted before or after', async () => {
+    const committedAt = Timestamp.fromDate(new Date('2026-12-16T04:00:00.000Z'));
+    const earlier = Timestamp.fromDate(new Date('2026-12-15T01:00:00.000Z'));
+    const payload = { displayName: 'Renamed' };
+    const input = { commandId, kind: 'EditStudent', leaseEpoch: 1, targets: { studentId }, expectedRevisions: { student: 4 }, payload };
+    const fingerprint = await fingerprintCommandInput(normalizeEnabledCommandInput(input));
+    const priorId = '66666666-6666-4666-8666-666666666666';
+    const head = (seq: number, last: string | null, at: Timestamp) => ({
+      schemaVersion: 1, datasetId: 'synthetic', seq, lastCommandId: last, maintenance: false, goLiveDate: '2026-10-01', updatedAt: at,
+    });
+    const student = (status: string) => ({
+      studentId, studentCode: '042', displayName: 'Synthetic Student', aliases: [], status,
+      openingBalance: { amount: 0, asOfDate: '2026-10-01', note: '', createdAt: earlier }, currentBalance: 0,
+      createdAt: earlier, revision: 4, lastCommandId: priorId, updatedAt: earlier,
+    });
+    const edit = (status: string) => ({
+      ...input, seq: 9, actor: { uid: 'synthetic-uid', email: 'synthetic@example.test' }, committedAt, businessDate: null, studentId,
+      before: { head: head(8, priorId, earlier), student: student(status) },
+      after: { head: head(9, commandId, committedAt),
+        student: { ...student(status), displayName: 'Renamed', revision: 5, lastCommandId: commandId, updatedAt: committedAt } },
+      reason: null, cashEffect: { before: 0, after: 0, delta: 0, reasonKind: 'none', refundAmount: 0 }, inputFingerprint: fingerprint,
+    });
+    expect(decodeEnabledCommandDoc(edit('active')).kind).toBe('EditStudent');
+    expect(() => decodeEnabledCommandDoc(edit('deleted'))).toThrow();
   });
 });

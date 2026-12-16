@@ -781,6 +781,31 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
       await assertSucceeds(updateDoc(ref, { ...remove, studentCode: deleteField() }));
     });
 
+    it('P1：不能綁到已刪除的帳號；同編號的新帳號可以綁（唯一差別是帳號狀態）', async () => {
+      const STUDENT_C = '44444444-4444-4444-8444-444444444444';
+      const sDb = staffDb(STAFF_A);
+      const ref = doc(sDb, `faceBindings/${ENROLLMENT_A}`);
+      await admin(async db => {
+        await setDoc(doc(db, `faceBindings/${ENROLLMENT_A}`), makeBindingDoc({
+          state: 'pending', bindingRevision: 1, studentId: null, decisionLeaseEpoch: null, decidedAt: null,
+        }));
+        await updateDoc(doc(db, `students/${STUDENT_B}`), { status: 'deleted', currentBalance: 0 });
+        const student = (await getDoc(doc(db, `students/${STUDENT_B}`))).data()!;
+        await setDoc(doc(db, `students/${STUDENT_C}`), { ...student, studentId: STUDENT_C, status: 'active', displayName: '合成學員丙' });
+      });
+      const bind = (studentId: string, bindingRevision: number) => updateDoc(ref, {
+        state: 'bound', studentId, studentCode: '002', bindingRevision, decisionLeaseEpoch: EPOCH, decidedAt: serverTimestamp(),
+      });
+      await assertFails(bind(STUDENT_B, 2));
+      await assertSucceeds(bind(STUDENT_C, 2));
+      // Positive control: the same decision on the old account is accepted once it is not deleted.
+      await admin(db => updateDoc(doc(db, `students/${STUDENT_B}`), { status: 'active' }));
+      await assertSucceeds(bind(STUDENT_B, 3));
+      await admin(db => updateDoc(doc(db, `students/${STUDENT_B}`), { status: 'deleted' }));
+      await assertSucceeds(bind(STUDENT_C, 4));
+      await assertFails(bind(STUDENT_B, 5));
+    });
+
     it('拒絕舊版本、篡改平板欄位、綁不存在學生、tombstone 復用、舊 epoch 心跳與綁定決策、舊臉版本事件', async () => {
       const sDb = staffDb(STAFF_A);
       await admin(async db => {

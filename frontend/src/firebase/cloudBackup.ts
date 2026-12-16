@@ -62,7 +62,7 @@ export class BackupValidationError extends Error {
 }
 
 const TARGET_KEYS_BY_KIND: Record<string, string[]> = {
-  EnsureDay: ['dayId'], CreateStudent: ['studentId'], ChangeStudentCode: ['studentId'],
+  EnsureDay: ['dayId'], CreateStudent: ['studentId'], ChangeStudentCode: ['studentId'], DeleteStudent: ['studentId'],
   EditStudent: ['studentId'], SetStudentStatus: ['studentId'], CorrectOpening: ['studentId', 'dayId'],
   SaveVendor: ['vendorId'], RemoveVendor: ['vendorId'], SetDayMenu: ['dayId'], SetOpeningCash: ['dayId'],
   CreateOrder: ['transactionId', 'studentId', 'dayId'], CreatePayment: ['transactionId', 'studentId', 'dayId'],
@@ -74,7 +74,7 @@ const TARGET_KEYS_BY_KIND: Record<string, string[]> = {
   RecordExport: [], RecordPrint: [], RecordBackup: [],
 };
 const REVISION_KEYS_BY_KIND: Record<string, string[]> = {
-  EnsureDay: ['day'], CreateStudent: ['student'], ChangeStudentCode: ['student'], EditStudent: ['student'],
+  EnsureDay: ['day'], CreateStudent: ['student'], ChangeStudentCode: ['student'], DeleteStudent: ['student'], EditStudent: ['student'],
   SetStudentStatus: ['student'], CorrectOpening: ['day', 'student'], SaveVendor: ['vendor'], RemoveVendor: ['vendor'],
   SetDayMenu: ['day', 'headSeq'], SetOpeningCash: ['day'], CreateOrder: ['day', 'student', 'transaction'],
   CreatePayment: ['day', 'student', 'transaction'], CreateCashMovement: ['day', 'transaction'],
@@ -86,7 +86,7 @@ const REVISION_KEYS_BY_KIND: Record<string, string[]> = {
   RecordExport: [], RecordPrint: [], RecordBackup: [],
 };
 const PROJECTIONS_BY_KIND: Record<string, string[]> = {
-  EnsureDay: ['day'], CreateStudent: ['student'], ChangeStudentCode: ['student'], EditStudent: ['student'],
+  EnsureDay: ['day'], CreateStudent: ['student'], ChangeStudentCode: ['student'], DeleteStudent: ['student'], EditStudent: ['student'],
   SetStudentStatus: ['student'], CorrectOpening: ['day', 'student'], SaveVendor: ['vendor'], RemoveVendor: ['vendor'],
   SetDayMenu: ['day'], SetOpeningCash: ['day'], CreateOrder: ['day', 'student', 'transaction'],
   CreatePayment: ['day', 'student', 'transaction'], CreateCashMovement: ['day', 'transaction'],
@@ -104,7 +104,7 @@ const PROJECTIONS_BY_KIND: Record<string, string[]> = {
 // the `__cashier__` sentinel and has no student projection or student revision; every other row adds them.
 const MUTATION_KINDS = new Set<string>(TRANSACTION_MUTATION_KINDS);
 const DECODABLE_COMMAND_KINDS = new Set([
-  'EnsureDay', 'CreateStudent', 'ChangeStudentCode', 'EditStudent', 'SetStudentStatus', 'SaveVendor',
+  'EnsureDay', 'CreateStudent', 'ChangeStudentCode', 'DeleteStudent', 'EditStudent', 'SetStudentStatus', 'SaveVendor',
   'RemoveVendor', 'SetDayMenu', 'SetOpeningCash', 'CreateOrder', 'CreatePayment', 'CreateCashMovement',
   'CreateRefund', ...MUTATION_KINDS, 'RecordBackup', 'CorrectOpening', 'CloseDay', 'ReopenDay', 'BackfillOpeningCash', 'StartBackfill',
   'RecordPostCloseEntry', 'RecordExport', 'RecordPrint',
@@ -210,7 +210,7 @@ function validateProjectionSnapshot(
   } else if (projection === 'student') {
     if (value.studentId !== target.studentId || !signedSafeInteger(value.currentBalance)
       || !isPlainRecord(value.openingBalance) || !signedSafeInteger(value.openingBalance.amount)
-      || !validBusinessDate(value.openingBalance.asOfDate) || !['active', 'inactive'].includes(String(value.status))
+      || !validBusinessDate(value.openingBalance.asOfDate) || !['active', 'inactive', 'deleted'].includes(String(value.status))
       || !isSerializedTimestamp(value.openingBalance.createdAt) || !isSerializedTimestamp(value.createdAt)
       || !isSerializedTimestamp(value.updatedAt)) {
       throw new BackupValidationError(`command seq ${record.seq} student identity/balance schema 無效`);
@@ -510,7 +510,7 @@ function validateManifest(value: unknown): asserts value is BackupManifest {
   const ids = new Set<string>();
   const payloadFieldsByKind: Record<string, { required: string[]; optional?: string[] }> = {
     EnsureDay: { required: ['businessDate'] }, CreateStudent: { required: ['studentCode', 'displayName', 'aliases', 'openingBalance'] },
-    ChangeStudentCode: { required: ['studentCode', 'reason'] }, EditStudent: { required: [], optional: ['displayName', 'aliases'] },
+    ChangeStudentCode: { required: ['studentCode', 'reason'] }, DeleteStudent: { required: ['reason'] }, EditStudent: { required: [], optional: ['displayName', 'aliases'] },
     SetStudentStatus: { required: ['status', 'reason'] }, CorrectOpening: { required: ['amount', 'note', 'reason'] },
     SaveVendor: { required: ['vendorId', 'name', 'phone', 'note', 'status'] }, RemoveVendor: { required: ['reason'] },
     SetDayMenu: { required: ['selectionDate', 'itemName', 'price', 'vendorId', 'vendorNameSnapshot', 'inheritedFromDate'] },
@@ -697,6 +697,16 @@ function validateManifest(value: unknown): asserts value is BackupManifest {
         if (Number(studentAfter.currentBalance) - Number(studentBefore.currentBalance)
           !== Number(openingAfter.amount) - Number(openingBefore.amount)) {
           throw new BackupValidationError(`command seq ${seq} CorrectOpening 餘額差額不一致`);
+        }
+      } else if (record.kind === 'DeleteStudent') {
+        // P1: only a zero-balance active／inactive account becomes a tombstone, and nothing but its status changes.
+        const studentBefore = beforeStudent as Record<string, unknown>;
+        const studentAfter = afterStudent as Record<string, unknown>;
+        if (!['active', 'inactive'].includes(String(studentBefore.status)) || studentBefore.currentBalance !== 0
+          || studentAfter.status !== 'deleted' || studentAfter.currentBalance !== 0
+          || studentAfter.studentCode !== studentBefore.studentCode || studentAfter.displayName !== studentBefore.displayName
+          || !sameValue(studentAfter.openingBalance, studentBefore.openingBalance)) {
+          throw new BackupValidationError(`command seq ${seq} DeleteStudent 學生快照無效`);
         }
       } else if (projections.includes('transaction')) {
         const expectedDelta = balanceContribution(after.transaction) - balanceContribution(before.transaction);

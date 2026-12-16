@@ -239,7 +239,7 @@ export interface CloudAccountHistory {
   scope: { studentId: string };
   complete: true;
   student: CloudReportStudent;
-  studentStatus: 'active' | 'inactive';
+  studentStatus: 'active' | 'inactive' | 'deleted';
   studentRevision: number;
   openingBalance: number;
   currentBalance: number;

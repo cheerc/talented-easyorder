@@ -58,6 +58,24 @@ Given a student is deactivated
 When an admin searches from the student management screen with "include inactive" enabled
 Then the inactive student is visible and can be reactivated.
 
+### Account Deletion（雲端 `DeleteStudent`，P1 已交付資料與 Rules 契約；畫面入口為 P2）
+
+Given a cloud account is `active` or `inactive` and its `currentBalance` is 0
+When a `DeleteStudent` command commits with a 1–500 character reason
+Then the student document stays (status becomes `deleted`; code, name, aliases, balance and opening are unchanged), its `studentCodes/{code}` index is deleted in the same transaction, and the code can be given to a new account.
+
+Given a cloud account's `currentBalance` is not 0
+When a `DeleteStudent` command is attempted
+Then the client rejects it (`INVALID_INPUT`) and the Rules deny it; the balance must be settled first.
+
+Given a cloud account is `deleted`
+When any student write is attempted (order, payment, refund, transaction correction/void/undo, opening correction, rename, code change, status change, a second delete) or a face binding points to it
+Then the Rules deny it and the client rejects it (`INVALID_INPUT`); deletion is terminal and has no restore command.
+
+Given a deleted account has transactions
+When reports, account history, backup or restore read the data
+Then the tombstone is still read and its transactions still resolve to it (report snapshots keep the name at the time); backup replay and restore treat the tombstone's code as free (no index), so a reused code belongs to the new account.
+
 ### Balance Integrity
 
 Given an order, payment, or expense transaction is committed
