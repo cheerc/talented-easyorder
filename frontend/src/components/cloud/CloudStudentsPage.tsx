@@ -10,6 +10,7 @@ import {
   type CloudStudentRecord,
 } from '../../firebase/cloudStudentRepository';
 import { getCloudRecoveryReader } from '../../firebase/cloudRecoveryReader';
+import { createFaceBridgeRepository } from '../../firebase/faceBridgeRepository';
 import { Callout } from '../ui/Callout';
 import { CommandProgress } from '../ui/CommandProgress';
 import { EmptyState } from '../ui/EmptyState';
@@ -20,6 +21,7 @@ import { Toast } from '../ui/Toast';
 import { CloudAccountBalance } from './CloudAccountBalance';
 import { DataUpdatedNotice } from './DataUpdatedNotice';
 import { formatAccountBalanceText } from './accountBalance';
+import { StudentDeleteDialog, type StudentDeleteBindings } from './StudentDeleteDialog';
 import './CloudStudentsPage.css';
 
 export interface CloudStudentsPageProps {
@@ -83,6 +85,27 @@ type PreparedCommand =
       commandId: string;
       studentCode: string;
       dayId: string;
+    }
+  | {
+      /** P2: the full refund before a delete (R3); the counter's `CreateRefund`, recovered like every command here. */
+      kind: 'refund';
+      commandId: string;
+      transactionId: string;
+      studentId: string;
+      studentCode: string;
+      dayId: string;
+      expectedStudentRevision: number;
+      expectedDayRevision: number;
+      amount: number;
+      reason: string;
+    }
+  | {
+      kind: 'delete';
+      commandId: string;
+      studentId: string;
+      studentCode: string;
+      expectedRevision: number;
+      reason: string;
     }
   | {
       kind: 'opening';
@@ -150,7 +173,29 @@ interface PageState {
   openingReason: string;
   openingDay: OpeningDayView;
   recovery: RecoveryState | null;
+  /**
+   * P2 刪除帳號 dialog. Not a draft: it stays open across the refund's receipt so the operator can continue, and only an
+   * access loss, the delete itself or the operator closes it.
+   */
+  deleteDialog: DeleteDialogState | null;
 }
+
+interface DeleteDialogState {
+  /** The account as last read from the server; the dialog prefers the current list's copy when there is one. */
+  student: CloudStudentRecord;
+  reason: string;
+  bindings: StudentDeleteBindings | null;
+  bindingsError: string;
+  running: boolean;
+  step: string;
+  error: string;
+}
+
+type CommandOutcome =
+  | { status: 'confirmed'; snapshot: CloudStudentList }
+  | { status: 'pending' }
+  | { status: 'failed'; error: unknown }
+  | { status: 'aborted' };
 
 interface StudentCommandOperation {
   token: symbol;
@@ -174,6 +219,10 @@ interface StudentCommandOperation {
   completed: boolean;
   timerId: number | null;
 };
+
+/** The Rules' cap on student documents, deleted ones included (P1, plan risk 1). */
+const MAX_STUDENT_DOCUMENTS = 500;
+const STUDENT_DOCUMENTS_WARNING = 450;
 
 const freshCreateDraft = (): CreateDraft => ({
   studentCode: '',
@@ -231,6 +280,21 @@ function intentFor(command: PreparedCommand, leaseEpoch: number): CloudStudentCo
     kind: 'ensure-day',
     input: { commandId: command.commandId, leaseEpoch, dayId: command.dayId },
   };
+  if (command.kind === 'refund') return {
+    kind: 'refund',
+    input: {
+      commandId: command.commandId, transactionId: command.transactionId, leaseEpoch, studentId: command.studentId,
+      dayId: command.dayId, expectedStudentRevision: command.expectedStudentRevision,
+      expectedDayRevision: command.expectedDayRevision, amount: command.amount, reason: command.reason,
+    },
+  };
+  if (command.kind === 'delete') return {
+    kind: 'delete',
+    input: {
+      commandId: command.commandId, leaseEpoch, studentId: command.studentId,
+      expectedRevision: command.expectedRevision, reason: command.reason,
+    },
+  };
   return {
     kind: 'correct-opening',
     input: {
@@ -269,6 +333,7 @@ const initialPageState = (identityKey: string, scopeVersion = 0): PageState => (
   openingReason: '',
   openingDay: { state: 'loading' },
   recovery: null,
+  deleteDialog: null,
 });
 
 function clearDrafts(): Pick<PageState,
@@ -359,6 +424,8 @@ function commandLabel(command: PreparedCommand): string {
   if (command.kind === 'code') return `改編號 ${command.studentCode} → ${command.newStudentCode}`;
   if (command.kind === 'opening-day') return `建立期初日營業日 ${command.dayId}（${command.studentCode} 期初更正前置）`;
   if (command.kind === 'opening') return `更正 ${command.studentCode} 期初為 ${formatAccountBalanceText(command.amount)}`;
+  if (command.kind === 'refund') return `退款 ${command.studentCode} ${formatAccountBalanceText(command.amount)}（刪除帳號前）`;
+  if (command.kind === 'delete') return `刪除帳號 ${command.studentCode}`;
   return command.status === 'inactive' ? `停用 ${command.studentCode}` : `恢復 ${command.studentCode}`;
 }
 
@@ -436,6 +503,7 @@ function OpeningCorrectionForm({
 export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationStateChange, onDraftCleared }: CloudStudentsPageProps) {
   const recoveryReader = useMemo(() => getCloudRecoveryReader(db), [db]);
   const repository = useMemo(() => createCloudStudentRepository(db, { recoveryReader }), [db, recoveryReader]);
+  const faceRepository = useMemo(() => createFaceBridgeRepository(db), [db]);
   let currentUid: string | null = null;
   try { currentUid = getAuth(db.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
   const [pageState, setPageStateRaw] = useState<PageState>(() => initialPageState(identityKey));
@@ -447,6 +515,8 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
   const pendingCommandIdRef = useRef<string | null>(null);
   const openingDayRequestRef = useRef(0);
   const operationRef = useRef<StudentCommandOperation | null>(null);
+  /** P2: one delete flow at a time; a second press while it runs does nothing. */
+  const deleteRunningRef = useRef(false);
   const scopeRef = useRef({ db, uid: currentUid, identityKey, leaseEpoch, version: 0 });
 
   if (scopeRef.current.db !== db || scopeRef.current.uid !== currentUid
@@ -536,6 +606,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       return {
         ...previous,
         ...clearDrafts(),
+        deleteDialog: null,
         authorizationRevoked: true,
         snapshot: null,
         loading: false,
@@ -547,13 +618,14 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
     });
   }, [isCurrent, onNavigationStateChange]);
 
-  const loadSnapshot = useCallback(async (confirmedReceipt?: CommandReceipt) => {
+  /** Reads the whole list from the server; returns it once it is on the page, or null when it was not (P2 continues from it). */
+  const loadSnapshot = useCallback(async (confirmedReceipt?: CommandReceipt): Promise<CloudStudentList | null> => {
     const key = identityKey;
     const generation = generationRef.current;
     const operation = operationRef.current;
-    if (operation && !confirmedReceipt) return;
-    if (confirmedReceipt && operation && operation.command.commandId !== confirmedReceipt.commandId) return;
-    if (revokedIdentityRef.current === key) return;
+    if (operation && !confirmedReceipt) return null;
+    if (confirmedReceipt && operation && operation.command.commandId !== confirmedReceipt.commandId) return null;
+    if (revokedIdentityRef.current === key) return null;
     const requestId = ++listRequestRef.current;
     updateFor(key, generation, previous => ({
       ...previous,
@@ -569,13 +641,13 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
 
     try {
       const snapshot = await repository.list();
-      if (!isCurrent(key, generation) || requestId !== listRequestRef.current) return;
+      if (!isCurrent(key, generation) || requestId !== listRequestRef.current) return null;
       const confirmedOperation = operationRef.current;
       const resolvesOperation = confirmedReceipt
         && confirmedOperation?.command.commandId === confirmedReceipt.commandId
         && !confirmedOperation.completed;
       if (resolvesOperation && confirmedOperation) {
-        if (!ownsOperation(confirmedOperation)) return;
+        if (!ownsOperation(confirmedOperation)) return null;
         if (snapshot.datasetId !== confirmedOperation.datasetId) {
           onNavigationStateChange?.(key, 'recovering');
           updateFor(key, generation, previous => ({
@@ -595,7 +667,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
             },
             notice: '',
           }));
-          return;
+          return null;
         }
       }
       if (resolvesOperation) {
@@ -627,11 +699,12 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
             : previous.toast,
         };
       });
+      return snapshot;
     } catch (error) {
-      if (!isCurrent(key, generation) || requestId !== listRequestRef.current) return;
+      if (!isCurrent(key, generation) || requestId !== listRequestRef.current) return null;
       if (isAuthorizationLoss(error)) {
         revokeAuthorization(key, generation, confirmedReceipt?.commandId ?? null, error);
-        return;
+        return null;
       }
       updateFor(key, generation, previous => {
         const recovery = confirmedReceipt && previous.recovery?.commandId === confirmedReceipt.commandId
@@ -651,6 +724,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
           notice: '',
         };
       });
+      return null;
     }
   }, [identityKey, isCurrent, onDraftCleared, onNavigationStateChange, ownsOperation, repository, revokeAuthorization, updateFor]);
 
@@ -726,11 +800,13 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
     }));
   };
 
-  const settleWithReceipt = async (operation: StudentCommandOperation, receipt: CommandReceipt, clearJournal = false) => {
-    if (!ownsOperation(operation) || operation.receipt) return;
+  const settleWithReceipt = async (
+    operation: StudentCommandOperation, receipt: CommandReceipt, clearJournal = false,
+  ): Promise<CloudStudentList | null> => {
+    if (!ownsOperation(operation) || operation.receipt) return null;
     if (receipt.commandId !== operation.command.commandId) {
       showUnknownResult(operation, '伺服器回傳的命令編號不符，尚未確認完成；請重新查詢原命令。');
-      return;
+      return null;
     }
     clearOperationTimer(operation);
     operation.receipt = receipt;
@@ -767,26 +843,36 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
         // Local cleanup is best-effort and cannot change the confirmed business result.
       });
     }
-    await loadSnapshot(receipt);
+    return loadSnapshot(receipt);
   };
 
-  const runPreparedCommand = async (command: PreparedCommand, retryOperation?: StudentCommandOperation) => {
+  /**
+   * Sends one frozen command and reports how it ended. `datasetIdOverride` is for the P2 delete flow, which runs after awaits
+   * where this render's `page` is stale: it passes the dataset of the list it has just read instead.
+   */
+  const runPreparedCommand = async (
+    command: PreparedCommand,
+    retryOperation?: StudentCommandOperation,
+    datasetIdOverride?: string,
+  ): Promise<CommandOutcome> => {
     let operation = retryOperation;
     if (operation) {
       if (!ownsOperation(operation) || !operation.attemptSettled || !operation.retryAuthorized
-        || operation.receipt || operation.checking) return;
+        || operation.receipt || operation.checking) return { status: 'aborted' };
       operation.retryAuthorized = false;
       operation.command = freezePreparedCommand(operation.command);
     } else {
-      if (operationRef.current || page.recovery || !page.snapshot) return;
+      if (operationRef.current) return { status: 'aborted' };
+      const datasetId = datasetIdOverride ?? (page.recovery ? null : page.snapshot?.datasetId ?? null);
+      if (!datasetId) return { status: 'aborted' };
       const key = identityKey;
       const generation = generationRef.current;
-      if (revokedIdentityRef.current === key) return;
+      if (revokedIdentityRef.current === key) return { status: 'aborted' };
       if (!key || !Number.isSafeInteger(leaseEpoch) || leaseEpoch < 1) {
         revokeAuthorization(key, generation, command.commandId, {
           code: 'LEASE_LOST', message: '目前沒有有效的登入，學生資料已清除。請重新登入。',
         });
-        return;
+        return { status: 'aborted' };
       }
       let uid: string | null = null;
       try { uid = getAuth(db.app).currentUser?.uid ?? null; } catch { /* no initialized Auth means no safe command scope */ }
@@ -794,7 +880,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
         revokeAuthorization(key, generation, command.commandId, {
           code: 'UNAUTHORIZED', message: '目前登入身分尚未確認，學生資料已清除。請重新登入操作員帳號。',
         });
-        return;
+        return { status: 'aborted' };
       }
       const frozenCommand = freezePreparedCommand(command);
       operation = {
@@ -805,7 +891,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
         app: db.app,
         uid,
         leaseEpoch,
-        datasetId: page.snapshot.datasetId,
+        datasetId,
         command: frozenCommand,
         intent: intentFor(frozenCommand, leaseEpoch),
         attempt: 0,
@@ -824,7 +910,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       onNavigationStateChange?.(key, 'recovering');
     }
 
-    if (!ownsOperation(operation)) return;
+    if (!ownsOperation(operation)) return { status: 'aborted' };
     beginAttempt(operation);
     updateFor(operation.identityKey, operation.generation, previous => ({
       ...previous,
@@ -850,18 +936,18 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
     operation.attemptPromise = attemptPromise;
     try {
       const result = await attemptPromise;
-      if (!ownsOperation(operation) || operation.attempt !== attemptNumber) return;
+      if (!ownsOperation(operation) || operation.attempt !== attemptNumber) return { status: 'pending' };
       operation.attemptSettled = true;
       clearOperationTimer(operation);
-      if (operation.receipt || operation.completed) return;
+      if (operation.receipt || operation.completed) return { status: 'pending' };
       if (!result.ok) {
         if (isAuthorizationLoss(result.error)) {
           revokeAuthorization(operation.identityKey, operation.generation, operation.command.commandId, result.error);
-          return;
+          return { status: 'aborted' };
         }
         if (result.error.code === 'UNKNOWN_RESULT' || result.error.code === 'OFFLINE') {
           showUnknownResult(operation, '操作回應不確定；請唯讀查詢原命令結果，查詢錯誤或找不到結果都不會自動重送。');
-          return;
+          return { status: 'pending' };
         }
         if (result.error.code === 'LOCAL_STORAGE_UNAVAILABLE') {
           operation.completed = true;
@@ -872,7 +958,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
             actionError: '尚未送出，無法安全保存確認編號；請重試本機儲存檢查，或改用紙本流程。',
             recovery: null,
           }));
-          return;
+          return { status: 'failed', error: result.error };
         }
         operation.completed = true;
         operationRef.current = null;
@@ -885,17 +971,18 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
           actionError: displayError(result.error),
           recovery: null,
         }));
-        return;
+        return { status: 'failed', error: result.error };
       }
-      await settleWithReceipt(operation, result.receipt);
+      const confirmed = await settleWithReceipt(operation, result.receipt);
+      return confirmed ? { status: 'confirmed', snapshot: confirmed } : { status: 'pending' };
     } catch (error) {
-      if (!ownsOperation(operation) || operation.attempt !== attemptNumber) return;
+      if (!ownsOperation(operation) || operation.attempt !== attemptNumber) return { status: 'pending' };
       operation.attemptSettled = true;
       clearOperationTimer(operation);
-      if (operation.receipt || operation.completed) return;
+      if (operation.receipt || operation.completed) return { status: 'pending' };
       if (isAuthorizationLoss(error)) {
         revokeAuthorization(operation.identityKey, operation.generation, operation.command.commandId, error);
-        return;
+        return { status: 'aborted' };
       }
       const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'UNKNOWN_RESULT';
       if (code === 'LOCAL_STORAGE_UNAVAILABLE') {
@@ -907,9 +994,10 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
           actionError: '尚未送出，無法安全保存確認編號；請重試本機儲存檢查，或改用紙本流程。',
           recovery: null,
         }));
-        return;
+        return { status: 'failed', error };
       }
       showUnknownResult(operation, '操作回應不確定；請唯讀查詢原命令結果，查詢錯誤或找不到結果都不會自動重送。');
+      return { status: 'pending' };
     } finally {
       if (operation.attemptPromise === attemptPromise) operation.attemptPromise = null;
     }
@@ -938,7 +1026,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       setPageState(previous => ({ ...previous, actionError: '學員編號必須是有效數字編號（001–999999）。' }));
       return;
     }
-    if (page.snapshot.students.some(student => student.studentCode === studentCode)) {
+    if (page.snapshot.students.some(student => student.status !== 'deleted' && student.studentCode === studentCode)) {
       setPageState(previous => ({ ...previous, actionError: `學員編號 ${studentCode} 已存在。` }));
       return;
     }
@@ -999,7 +1087,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       setPageState(previous => ({ ...previous, actionError: '新編號與原編號相同，無需變更。' }));
       return;
     }
-    const existing = page.snapshot.students.find(s => s.studentCode === studentCode);
+    const existing = page.snapshot.students.find(s => s.status !== 'deleted' && s.studentCode === studentCode);
     if (existing) {
       setPageState(previous => ({
         ...previous,
@@ -1023,6 +1111,181 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       newStudentCode: studentCode,
       reason,
     });
+  };
+
+  // ---- P2 刪除帳號：退款 → 移除刷臉綁定 → 重讀綁定 → DeleteStudent（R3、R5）----
+  // Every press starts again from the server: it re-reads the list and the bindings, so a step that already happened is
+  // skipped (a refunded account has a zero balance; a removed binding is no longer listed).
+
+  const updateDeleteDialog = (key: string, generation: number, studentId: string, change: Partial<DeleteDialogState>) => {
+    updateFor(key, generation, previous => (previous.deleteDialog?.student.studentId === studentId
+      ? { ...previous, deleteDialog: { ...previous.deleteDialog, ...change } }
+      : previous));
+  };
+
+  /** Reads the account's face bindings from the server; null when it failed (the dialog says why) or access was lost. */
+  const readDeleteBindings = async (key: string, generation: number, studentId: string) => {
+    try {
+      const result = await faceRepository.readStudentBindings(studentId);
+      if (!isCurrent(key, generation)) return null;
+      updateDeleteDialog(key, generation, studentId, {
+        bindings: { count: result.bindings.length, overflow: result.overflow },
+        bindingsError: '',
+      });
+      return result;
+    } catch (error) {
+      if (!isCurrent(key, generation)) return null;
+      if (isAuthorizationLoss(error)) {
+        revokeAuthorization(key, generation, null, error);
+        return null;
+      }
+      updateDeleteDialog(key, generation, studentId, {
+        bindings: null,
+        bindingsError: `刷臉綁定讀取未完成：${displayError(error)}`,
+      });
+      return null;
+    }
+  };
+
+  const openDelete = (student: CloudStudentRecord) => {
+    if (operationRef.current || page.recovery || deleteRunningRef.current) return;
+    const key = identityKey;
+    const generation = generationRef.current;
+    setPageState(previous => ({
+      ...previous,
+      actionError: '',
+      deleteDialog: { student, reason: '', bindings: null, bindingsError: '', running: false, step: '', error: '' },
+    }));
+    void readDeleteBindings(key, generation, student.studentId);
+  };
+
+  const closeDelete = () => {
+    if (deleteRunningRef.current || operationRef.current) return;
+    setPageState(previous => ({ ...previous, deleteDialog: null }));
+  };
+
+  const submitDelete = async () => {
+    const dialog = page.deleteDialog;
+    if (!dialog || deleteRunningRef.current || operationRef.current || page.recovery) return;
+    const reason = dialog.reason.trim();
+    const studentId = dialog.student.studentId;
+    const key = identityKey;
+    const generation = generationRef.current;
+    const set = (change: Partial<DeleteDialogState>) => updateDeleteDialog(key, generation, studentId, change);
+    const stop = (message: string) => set({ running: false, step: '', error: message });
+    const resumeHint = '帳戶仍保留；再按「確認刪除」會重新讀取伺服器狀態，從中斷處繼續。';
+    const pendingHint = '上一步結果確認中；確認後再按「確認刪除」，會重新讀取伺服器狀態，從中斷處繼續。';
+    if (!reason || reason.length > 500) {
+      stop('請輸入刪除理由（1 至 500 字）。');
+      return;
+    }
+    deleteRunningRef.current = true;
+    try {
+      set({ running: true, step: '正在讀取伺服器上的最新帳戶…', error: '' });
+      let list = await loadSnapshot();
+      if (!isCurrent(key, generation)) return;
+      if (!list) { stop('伺服器名單尚未讀取完成，沒有送出任何操作。'); return; }
+      let student = list.students.find(item => item.studentId === studentId);
+      if (!student) { stop('伺服器名單找不到這個帳戶，沒有送出任何操作。'); return; }
+      if (student.status === 'deleted') { set({ running: false, step: '', error: '' }); return; }
+      set({ student });
+      if (student.currentBalance < 0) {
+        stop(`尚有欠款 ${Math.abs(student.currentBalance)} 元，請先收款再刪除。`);
+        return;
+      }
+
+      set({ step: '正在讀取刷臉綁定…' });
+      const bindings = await readDeleteBindings(key, generation, studentId);
+      if (!isCurrent(key, generation)) return;
+      if (!bindings) { stop(''); return; }
+      if (bindings.overflow) { stop(''); return; }
+
+      if (student.currentBalance > 0) {
+        const amount = student.currentBalance;
+        set({ step: `正在退款 ${formatAccountBalanceText(amount)}…` });
+        const dayId = clientTaipeiDate();
+        let day: Awaited<ReturnType<typeof repository.readOpeningDay>>;
+        try {
+          day = await repository.readOpeningDay(dayId);
+        } catch (error) {
+          if (!isCurrent(key, generation)) return;
+          if (isAuthorizationLoss(error)) { revokeAuthorization(key, generation, null, error); return; }
+          stop(`今天的營業日讀取未完成：${displayError(error)}`);
+          return;
+        }
+        if (!isCurrent(key, generation)) return;
+        if (!day || day.status === 'closed') {
+          stop('今天要先開帳（或重開）才能退款。請到「今日設定 › 菜單與開帳」處理後，再按「確認刪除」。');
+          return;
+        }
+        const commandId = makeCommandId();
+        const transactionId = makeCommandId();
+        if (!commandId || !transactionId) { stop('瀏覽器無法建立安全的命令編號，沒有送出操作。'); return; }
+        const refund = await runPreparedCommand({
+          kind: 'refund', commandId, transactionId, studentId, studentCode: student.studentCode, dayId,
+          expectedStudentRevision: student.revision, expectedDayRevision: day.revision, amount, reason,
+        }, undefined, list.datasetId);
+        if (!isCurrent(key, generation)) return;
+        if (refund.status === 'failed') {
+          stop(`退款未完成：${displayError(refund.error)}。${resumeHint}`);
+          void loadSnapshot();
+          return;
+        }
+        if (refund.status !== 'confirmed') { stop(pendingHint); return; }
+        list = refund.snapshot;
+        student = list.students.find(item => item.studentId === studentId);
+        if (!student || student.currentBalance !== 0) {
+          stop(`退款後帳戶結餘不是 0，沒有刪除帳號。${resumeHint}`);
+          return;
+        }
+        set({ student });
+      }
+
+      for (const [index, binding] of bindings.bindings.entries()) {
+        set({ step: `正在移除刷臉綁定（${index + 1}／${bindings.bindings.length}）…` });
+        try {
+          await faceRepository.removeBinding({
+            enrollmentId: binding.enrollmentId,
+            expectedBindingRevision: binding.bindingRevision,
+            leaseEpoch,
+          });
+        } catch (error) {
+          if (!isCurrent(key, generation)) return;
+          if (isAuthorizationLoss(error)) { revokeAuthorization(key, generation, null, error); return; }
+          stop(`移除刷臉綁定未完成：${displayError(error)}。${resumeHint}`);
+          void readDeleteBindings(key, generation, studentId);
+          return;
+        }
+        if (!isCurrent(key, generation)) return;
+      }
+
+      set({ step: '正在確認刷臉綁定已全部移除…' });
+      const remaining = await readDeleteBindings(key, generation, studentId);
+      if (!isCurrent(key, generation)) return;
+      if (!remaining) { stop(''); return; }
+      if (remaining.overflow || remaining.bindings.length > 0) {
+        stop(`仍有刷臉綁定，沒有刪除帳號。${resumeHint}`);
+        return;
+      }
+
+      set({ step: '正在刪除帳號…' });
+      const commandId = makeCommandId();
+      if (!commandId) { stop('瀏覽器無法建立安全的命令編號，沒有送出操作。'); return; }
+      const deleted = await runPreparedCommand({
+        kind: 'delete', commandId, studentId, studentCode: student.studentCode,
+        expectedRevision: student.revision, reason,
+      }, undefined, list.datasetId);
+      if (!isCurrent(key, generation)) return;
+      if (deleted.status === 'failed') {
+        stop(`刪除帳號未完成：${displayError(deleted.error)}。${resumeHint}`);
+        void loadSnapshot();
+        return;
+      }
+      if (deleted.status !== 'confirmed') { stop(pendingHint); return; }
+      set({ running: false, step: '', error: '' });
+    } finally {
+      deleteRunningRef.current = false;
+    }
   };
 
   const beginEdit = (student: CloudStudentRecord) => {
@@ -1317,15 +1580,20 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
   const showingStale = page.snapshot === null && snapshot !== null;
   const busy = page.recovery !== null || showingStale;
 
+  // P2: a deleted account (tombstone) stays in the server list for old transactions and the report, but this page never shows
+  // it: its code is free again (shown as unused) and may already belong to a new account.
+  const liveStudents = useMemo(() => snapshot?.students.filter(student => student.status !== 'deleted') ?? [], [snapshot]);
+  const studentDocumentCount = snapshot?.students.length ?? 0;
+  const deletedStudentCount = studentDocumentCount - liveStudents.length;
+
   const sortedStudents = useMemo(() => {
-    if (!snapshot) return [];
-    return [...snapshot.students].sort((a, b) => {
+    return [...liveStudents].sort((a, b) => {
       const na = parseInt(a.studentCode, 10);
       const nb = parseInt(b.studentCode, 10);
       if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return na - nb;
       return a.studentCode.localeCompare(b.studentCode);
     });
-  }, [snapshot]);
+  }, [liveStudents]);
 
   type DisplayRow =
     | { type: 'student'; student: CloudStudentRecord }
@@ -1421,6 +1689,16 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
     closeCreate();
   };
 
+  const deleteDialogStudent = page.deleteDialog
+    ? snapshot?.students.find(student => student.studentId === page.deleteDialog!.student.studentId) ?? null
+    : null;
+  const deleteDialogDone = page.deleteDialog !== null && !page.deleteDialog.running && page.snapshot !== null
+    && page.recovery === null && deleteDialogStudent?.status === 'deleted';
+  useEffect(() => {
+    // The delete is confirmed (directly or through the recovery panel) once the server list shows the account deleted.
+    if (deleteDialogDone) updateFor(identityKey, generationRef.current, previous => ({ ...previous, deleteDialog: null }));
+  }, [deleteDialogDone, identityKey, updateFor]);
+
   const recoveryPanel = showRecoveryPanel && recovery && (
     <section className="cloud-students__recovery" aria-label="命令結果確認" role="alert">
       <strong>{recovery.phase === 'receipt'
@@ -1500,8 +1778,8 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
         onReload={() => void loadSnapshot(page.recovery?.phase === 'receipt' ? page.recovery.receipt : undefined)}
       />
 
-      {page.loadError && <div className="cloud-students__alert" role="alert">{page.loadError}</div>}
-      {page.actionError && !page.createOpen && <div className="cloud-students__alert" role="alert">{page.actionError}</div>}
+      {page.loadError && !page.deleteDialog && <div className="cloud-students__alert" role="alert">{page.loadError}</div>}
+      {page.actionError && !page.createOpen && !page.deleteDialog && <div className="cloud-students__alert" role="alert">{page.actionError}</div>}
       {page.authorizationRevoked && (
         <Callout variant="warn" role="status" className="cloud-students__callout">
           登入狀態已失效。請重新登入；若登入狀態尚未更新，重新載入整頁會再次向伺服器驗證。
@@ -1510,7 +1788,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       {page.notice && <div className="cloud-students__notice" role="status">{page.notice}</div>}
       <Toast message={page.toast} durationMs={/更正期初/.test(page.toast) ? 8000 : 4000} />
 
-      {!page.createOpen && recoveryPanel}
+      {!page.createOpen && !page.deleteDialog && recoveryPanel}
 
       {page.loading && !showingStale && <div className="cloud-students__loading" role="status">正在從伺服器載入完整學生名單…</div>}
 
@@ -1526,8 +1804,14 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
               placeholder="輸入編號、姓名或別名"
               disabled={busy}
             />
-            <span className="cloud-students__count">{visibleStudentCount} / {snapshot.students.length} 位</span>
+            <span className="cloud-students__count">{visibleStudentCount} / {liveStudents.length} 位</span>
           </section>
+          <p className="cloud-students__documents">{`學生文件 ${studentDocumentCount}／${MAX_STUDENT_DOCUMENTS}（含已刪除 ${deletedStudentCount}）`}</p>
+          {studentDocumentCount >= STUDENT_DOCUMENTS_WARNING && (
+            <Callout variant="warn" className="cloud-students__callout">
+              <p>學生文件接近 500 上限（已刪除的帳號也佔名額），到上限後不能再新增學生。請聯絡系統維護者。</p>
+            </Callout>
+          )}
 
           <section className="cloud-students__list" aria-label="學生名單">
             {displayRows.length === 0 ? (
@@ -1651,6 +1935,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
                                     <button type="button" className="cloud-students__secondary" onClick={() => setPageState(previous => ({ ...previous, statusStudent: student, statusReason: '', actionError: '' }))} disabled={busy}>
                                       {student.status === 'active' ? '停用' : '恢復'}
                                     </button>
+                                    <button type="button" className="cloud-students__secondary" onClick={() => openDelete(student)} disabled={busy}>刪除帳號</button>
                                   </div>
                                 </details>
                               </div>
@@ -1668,7 +1953,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
         </div>
       )}
 
-      {!page.snapshot && !page.loading && !page.recovery && !page.createOpen && (
+      {!page.snapshot && !page.loading && !page.recovery && !page.createOpen && !page.deleteDialog && (
         <section className="cloud-students__unavailable" aria-label="學生名單未載入">
           <p>名單尚未從伺服器完整載入，沒有顯示空白名單或本機資料。</p>
           <button type="button" className="cloud-students__primary" onClick={() => void loadSnapshot()} disabled={!identityKey}>重新載入伺服器名單</button>
@@ -1742,6 +2027,29 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
             <div role="status" className="cloud-students__loading">學生名單尚未完整載入，新增學生資料尚未送出。</div>
           )}
         </Modal>
+      )}
+
+      {page.deleteDialog && (
+        <StudentDeleteDialog
+          student={deleteDialogStudent ?? page.deleteDialog.student}
+          bindings={page.deleteDialog.bindings}
+          bindingsError={page.deleteDialog.bindingsError}
+          reason={page.deleteDialog.reason}
+          running={page.deleteDialog.running}
+          step={page.deleteDialog.step}
+          error={page.deleteDialog.error}
+          locked={busy || page.loading}
+          pageAlerts={<>
+            {page.actionError && <div className="cloud-students__alert" role="alert">{page.actionError}</div>}
+            {page.loadError && <div className="cloud-students__alert" role="alert">{page.loadError}</div>}
+            {recoveryPanel}
+          </>}
+          onReasonChange={value => setPageState(previous => (previous.deleteDialog
+            ? { ...previous, deleteDialog: { ...previous.deleteDialog, reason: value } }
+            : previous))}
+          onConfirm={() => void submitDelete()}
+          onClose={closeDelete}
+        />
       )}
     </main>
   );

@@ -1848,7 +1848,7 @@ describe('CloudOrdersPage', () => {
       expect(window.localStorage.getItem(LEGACY_PENDING_KEY)).toBeNull();
     });
 
-    it('P2: freezes every correction of a deleted account, says why, sends nothing, and leaves it out of recent accounts', async () => {
+    it('P2: an undo of a just-deleted account is disabled with the reason and sends nothing; recent accounts omit it', async () => {
       repositoryMock.loadSnapshot.mockImplementation(async () => {
         const created = repositoryMock.createPayment.mock.calls[0]?.[0] as { transactionId: string; commandId: string } | undefined;
         if (!created) return snapshot();
@@ -1868,24 +1868,43 @@ describe('CloudOrdersPage', () => {
       fireEvent.change(screen.getByLabelText(/繳費金額/), { target: { value: '200' } });
       fireEvent.click(screen.getByTestId('submit-order-button'));
       await screen.findByText(/繳費 \$200 完成/);
-      const created = repositoryMock.createPayment.mock.calls[0][0] as { transactionId: string };
 
       const bar = await screen.findByTestId('undo-bar');
       expect(screen.getByTestId('undo-button')).toBeDisabled();
       expect(bar).toHaveTextContent('此帳戶已刪除，交易不能更正');
       fireEvent.click(screen.getByTestId('undo-button'));
-
       expect(screen.queryByTestId('recent-item-001')).toBeNull();
       expect(screen.getByTestId('recent-item-002')).toBeInTheDocument();
-      const card = screen.getByTestId('selected-student-card').closest('.cloud-orders__account-card') as HTMLElement;
-      expect(within(card).getByRole('alert')).toHaveTextContent('此帳戶已刪除');
+      expect(repositoryMock.mutateTransaction).not.toHaveBeenCalled();
+    });
+
+    it('P2: when the selected account was deleted elsewhere, blocks new entries and freezes its rows with the reason', async () => {
+      repositoryMock.createOrder.mockResolvedValueOnce(errorResult('REVISION_CONFLICT'));
+      repositoryMock.loadSnapshot.mockImplementation(async () => (repositoryMock.createOrder.mock.calls.length === 0
+        ? snapshot()
+        : snapshot({
+          students: [{ ...mockStudent('s1', '001', '王小明', 0), status: 'deleted' }, mockStudent('s2', '002', '李小華', 50)],
+          transactions: [
+            mockTx('tx-1', 's1', 'bento', 90, 100),
+            { ...paymentRow('tx-pay', 200) },
+          ],
+        })));
+      renderComponent();
+      await selectStudent('001');
+      fireEvent.click(screen.getByTestId('submit-order-button'));
+      fireEvent.click(await screen.findByTestId('confirm-duplicate-button'));
+      await waitFor(() => expect(repositoryMock.createOrder).toHaveBeenCalledTimes(1));
+
+      const card = (await screen.findByTestId('selected-student-card')).closest('.cloud-orders__account-card') as HTMLElement;
+      await waitFor(() => expect(within(card).getByText(/此帳戶已刪除/)).toBeInTheDocument());
       expect(screen.getByTestId('submit-order-button')).toBeDisabled();
+      expect(screen.queryByTestId('recent-item-001')).toBeNull();
 
       fireEvent.click(screen.getByTestId('open-payment-details-button'));
       const orderRow = within(await screen.findByTestId('detail-row-tx-1'));
       expect(orderRow.getByRole('button', { name: '更正' })).toBeDisabled();
       expect(orderRow.getByRole('button', { name: '取消' })).toBeDisabled();
-      const paymentRowEl = within(screen.getByTestId(`detail-row-${created.transactionId}`));
+      const paymentRowEl = within(screen.getByTestId('detail-row-tx-pay'));
       expect(paymentRowEl.getByRole('button', { name: '更正' })).toBeDisabled();
       expect(paymentRowEl.getByRole('button', { name: '作廢' })).toBeDisabled();
       expect(screen.getByTestId('payment-details-deleted-note')).toHaveTextContent('此帳戶已刪除，交易不能更正');
@@ -1893,6 +1912,7 @@ describe('CloudOrdersPage', () => {
 
       expect(screen.queryByTestId('edit-transaction-modal')).toBeNull();
       expect(repositoryMock.mutateTransaction).not.toHaveBeenCalled();
+      expect(repositoryMock.createOrder).toHaveBeenCalledTimes(1);
     });
 
     it('P2: never offers a deleted account in the counter search; its freed code finds only the new account', async () => {

@@ -980,11 +980,12 @@ export function CloudReportPage({
             {candidateIds.length === 0 ? <EmptyState className="cloud-report__empty" title="沒有符合的帳戶。未選取時輸出範圍仍是全部帳戶。" /> : candidateIds.map(studentId => {
               const student = candidateById.get(studentId);
               if (!student) return null;
-              return <button type="button" key={studentId} aria-label={`選取 ${student.displayName}（${student.studentCode}）`} disabled={controlsLocked}
-                onClick={() => chooseStudent(studentId)}>{student.displayName}（{student.studentCode}）</button>;
+              const deletedMark = student.status === 'deleted' ? '（已刪除）' : '';
+              return <button type="button" key={studentId} aria-label={`選取 ${student.displayName}（${student.studentCode}）${deletedMark}`} disabled={controlsLocked}
+                onClick={() => chooseStudent(studentId)}>{student.displayName}（{student.studentCode}）{deletedMark}</button>;
             })}
           </div>}
-          <p>目前明細範圍：{selectedStudent ? `${selectedStudent.displayName}（${selectedStudent.studentCode}）` : '全部帳戶'}。日摘要與日結數字維持全日口徑。</p>
+          <p>目前明細範圍：{selectedStudent ? `${selectedStudent.displayName}（${selectedStudent.studentCode}）${selectedStudent.status === 'deleted' ? '（已刪除）' : ''}` : '全部帳戶'}。日摘要與日結數字維持全日口徑。</p>
           {selectedStudent && <button type="button" disabled={controlsLocked || !onOpenAccountHistory}
             aria-label={`開啟查帳：${selectedStudent.displayName}`} onClick={() => onOpenAccountHistory?.(selectedStudent.studentId, query.range)}>
             開啟查帳：{selectedStudent.displayName}</button>}

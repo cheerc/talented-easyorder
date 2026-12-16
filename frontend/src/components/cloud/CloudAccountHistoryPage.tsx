@@ -92,6 +92,8 @@ interface MutationOperation {
 const PROMPT_AFTER_MS = 10_000;
 const RECEIPT_MISMATCH = '伺服器回執與固定更正命令不一致；保留原命令編號，尚未確認完成。';
 const UNKNOWN_RESULT = '更正結果還不確定；已保留原命令編號與更正內容。請先查詢原命令結果；查詢失敗或查無結果都不會自動重送。';
+/** P2 (R4): a deleted account's transactions are final; Rules refuse any correction because it writes the student. */
+const DELETED_ACCOUNT_FROZEN = '此帳戶已刪除，交易不能更正';
 
 function isRecoveryIdentity(action: RecoverableMutation): action is RecoveryIdentity {
   return 'identityKey' in action;
@@ -386,7 +388,8 @@ export function CloudAccountHistoryPage({
   const candidateStudents = useMemo(() => {
     const needle = search.trim().toLocaleLowerCase();
     if (!needle) return [];
-    return students.filter(student => [student.studentCode, student.displayName, ...student.aliases]
+    // A deleted account is never offered: its code may already belong to a new account (P2). The report still finds it.
+    return students.filter(student => student.status !== 'deleted' && [student.studentCode, student.displayName, ...student.aliases]
       .some(value => value.toLocaleLowerCase().includes(needle)));
   }, [search, students]);
   const currentStudent = snapshot ? {
@@ -425,12 +428,15 @@ export function CloudAccountHistoryPage({
     } catch (error) { setFormError(errorText(error)); }
   }, [anchorDate, endDate, leaseToday, rangeKind, startDate, visibleFrozen]);
 
+  const accountDeleted = snapshot?.account.studentStatus === 'deleted';
   const canMutate = useCallback((transaction: CloudReportTransaction) => {
+    // A deleted account is final (R4): every correction writes the student document, which Rules refuse.
+    if (accountDeleted) return false;
     const day = rangeDayByDate.get(transaction.businessDate);
     return transaction.businessDate < (snapshot?.account.leaseToday ?? '')
       && transaction.status === 'active' && day?.status === 'open'
       && day.lastSettlementRevision === 0 && day.revision !== null;
-  }, [rangeDayByDate, snapshot?.account.leaseToday]);
+  }, [accountDeleted, rangeDayByDate, snapshot?.account.leaseToday]);
 
   const openDraft = useCallback((transaction: CloudReportTransaction, kind: 'correct' | 'void') => {
     if (visibleFrozen || !canMutate(transaction)) return;
@@ -739,6 +745,10 @@ export function CloudAccountHistoryPage({
   const submitMutation = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!draft || !snapshot || !currentStudent || !range || visibleFrozen || operationRef.current) return;
+    if (currentStudent.status === 'deleted') {
+      setFormError(DELETED_ACCOUNT_FROZEN);
+      return;
+    }
     const day = rangeDayByDate.get(draft.transaction.businessDate);
     if (!day || day.status !== 'open' || day.lastSettlementRevision !== 0 || day.revision === null
       || draft.transaction.status !== 'active') {
@@ -849,7 +859,7 @@ export function CloudAccountHistoryPage({
         <dl className="cloud-account-history__balance">
           <div><dt>期初餘額</dt><dd><CloudAccountBalance amount={snapshot.account.openingBalance} /></dd></div>
           <div><dt>目前帳戶餘額</dt><dd><CloudAccountBalance amount={snapshot.account.currentBalance} /></dd></div>
-          <div><dt>帳戶狀態</dt><dd><StatusBadge variant={currentStudent.status === 'active' ? 'ok' : 'neutral'} className="cloud-account-history__status">{currentStudent.status === 'active' ? '使用中' : '已停用'}</StatusBadge></dd></div>
+          <div><dt>帳戶狀態</dt><dd><StatusBadge variant={currentStudent.status === 'active' ? 'ok' : 'neutral'} className="cloud-account-history__status">{currentStudent.status === 'active' ? '使用中' : currentStudent.status === 'deleted' ? '已刪除' : '已停用'}</StatusBadge></dd></div>
         </dl>
         <Callout variant="info" className="cloud-account-history__callout"><span><strong>依目前更正後資料重算</strong>，不是交易當時餘額。</span>
           <HelpTip label="餘額驗證說明">各筆餘額已由完整歷史驗證；日結版本另列，不視為交易當時餘額。</HelpTip></Callout>
@@ -883,7 +893,7 @@ export function CloudAccountHistoryPage({
                       <button type="button" disabled={Boolean(visibleFrozen)} onClick={() => openDraft(transaction, 'void')}>作廢</button>
                     </div>
                   </details>
-                ) : <span>{day?.status === 'closed' || day?.lastSettlementRevision ? '唯讀；現金差額請到日結補記' : '唯讀'}</span>}</td>
+                ) : <span>{accountDeleted ? DELETED_ACCOUNT_FROZEN : day?.status === 'closed' || day?.lastSettlementRevision ? '唯讀；現金差額請到日結補記' : '唯讀'}</span>}</td>
               </tr>;
             })}
           </tbody></table></div>

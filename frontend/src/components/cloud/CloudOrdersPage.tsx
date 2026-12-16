@@ -95,6 +95,9 @@ interface EditDraft {
 }
 
 const CASHIER_ID = '__cashier__';
+/** P2 (R4): a deleted account's transactions are final; Rules refuse any correction because it writes the student. */
+const DELETED_ACCOUNT_FROZEN = '此帳戶已刪除，交易不能更正';
+const DELETED_ACCOUNT_BLOCKED = '此帳戶已刪除，不能再訂餐、繳費或退款；今日交易只供查看，不能更正。';
 
 /** F1 entry: today's meal (Q), other meal, or a payment (W). */
 type EntryMode = 'bento' | 'other' | 'payment';
@@ -910,7 +913,8 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
       if (seen.has(studentId)) continue;
       seen.add(studentId);
       const student = studentsById.get(studentId);
-      if (!student) continue;
+      // A deleted account is never offered for selection (P2); its rows stay readable through studentsById.
+      if (!student || student.status === 'deleted') continue;
       items.push({ student, summary: recentSummary(activeTransactions.filter(tx => tx.studentId === studentId)) });
     }
     return items;
@@ -924,7 +928,8 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
           : '';
 
   // Inactive accounts can still pay (spec §6.1) but never order, whatever mode was last chosen.
-  const mode: EntryMode = selectedStudent?.status === 'inactive' ? 'payment' : page.mode;
+  const mode: EntryMode = selectedStudent && selectedStudent.status !== 'active' ? 'payment' : page.mode;
+  const selectedDeleted = selectedStudent?.status === 'deleted';
   const mealPrice = mode === 'payment' ? 0
     : mode === 'bento' ? todayMenu?.price ?? null : parseAmount(page.otherPriceText, null);
   const paidAmount = parseAmount(page.paidAmountText, mode === 'payment' ? null : 0);
@@ -1306,7 +1311,11 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
   const submitOrder = () => {
     if (!snapshot || showingStale || !day || !selectedStudent || busy || operationRef.current || orderingBlocked) return;
     if (selectedStudent.status !== 'active') {
-      setPageStateRaw(previous => ({ ...previous, confirmDuplicateOpen: false, actionError: '此帳戶已停用，禁止新增餐點' }));
+      setPageStateRaw(previous => ({
+        ...previous,
+        confirmDuplicateOpen: false,
+        actionError: selectedStudent.status === 'deleted' ? DELETED_ACCOUNT_BLOCKED : '此帳戶已停用，禁止新增餐點',
+      }));
       return;
     }
     if (mode === 'payment') return;
@@ -1364,6 +1373,10 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
 
   const submitPayment = () => {
     if (!snapshot || showingStale || !day || !selectedStudent || busy || operationRef.current || orderingBlocked) return;
+    if (selectedStudent.status === 'deleted') {
+      setPageStateRaw(previous => ({ ...previous, actionError: DELETED_ACCOUNT_BLOCKED }));
+      return;
+    }
     const amount = parseAmount(page.paidAmountText, null);
     if (page.paidAmountText.trim().startsWith('-')) {
       setPageStateRaw(previous => ({ ...previous, actionError: '收款金額不能是負數。要退錢給學生請用「退款」。' }));
@@ -1460,6 +1473,7 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
 
   const submitRefund = () => {
     if (!snapshot || showingStale || !day || !selectedStudent || busy || operationRef.current || orderingBlocked || backfillView || !refundValid) return;
+    if (selectedStudent.status === 'deleted') return;
     const reason = page.refundReason.trim();
     if (!reason || reason.length > 500) return;
     const commandId = newId();
@@ -1490,6 +1504,10 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
     const student = tx.studentId === CASHIER_ID ? null : studentsById.get(tx.studentId) ?? null;
     if (tx.studentId !== CASHIER_ID && !student) {
       setPageStateRaw(previous => ({ ...previous, actionError: '找不到這筆交易的帳戶，請重新載入。' }));
+      return false;
+    }
+    if (student?.status === 'deleted') {
+      setPageStateRaw(previous => ({ ...previous, actionError: DELETED_ACCOUNT_FROZEN }));
       return false;
     }
     const commandId = newId();
@@ -1523,13 +1541,14 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
   const undoMutation: TransactionMutationPayload | null = page.undoOffer
     ? { kind: 'Undo', payload: { targetCommandId: page.undoOffer.commandId, reason: UNDO_REASON } }
     : null;
+  const undoFrozen = undoTransaction !== null && studentsById.get(undoTransaction.studentId)?.status === 'deleted';
   const undoPreview = undoTransaction && undoMutation
     ? previewMutation(undoTransaction, undoMutation, studentsById.get(undoTransaction.studentId) ?? null)
     : null;
 
   const undoLast = () => {
     const offer = page.undoOffer;
-    if (!offer || !undoTransaction || !undoMutation || operationRef.current) return;
+    if (!offer || !undoTransaction || !undoMutation || operationRef.current || undoFrozen) return;
     if (Date.now() > offer.expiresAt) {
       setPageStateRaw(previous => ({ ...previous, undoOffer: null }));
       return;
@@ -1539,6 +1558,10 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
 
   const openEdit = (tx: CloudOrderTransactionRecord, action: EditAction) => {
     if (busy || operationRef.current || tx.status !== 'active') return;
+    if (studentsById.get(tx.studentId)?.status === 'deleted') {
+      setPageStateRaw(previous => ({ ...previous, actionError: DELETED_ACCOUNT_FROZEN }));
+      return;
+    }
     setPageStateRaw(previous => ({
       ...previous,
       paymentDetailsOpen: false,
@@ -1590,7 +1613,7 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
   };
 
   const openRefundPanel = () => {
-    if (busy || operationRef.current || !selectedStudent || backfillView) return;
+    if (busy || operationRef.current || !selectedStudent || backfillView || selectedStudent.status === 'deleted') return;
     const balance = selectedStudent.currentBalance;
     setPageStateRaw(previous => ({
       ...previous,
@@ -1880,12 +1903,13 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
               送錯了？可撤回 {page.undoOffer.label}
               {undoPreview && !('error' in undoPreview) && `：現金 ${signedMoney(undoPreview.cashDelta)}`}
               {undoPreview && !('error' in undoPreview) && undoPreview.balanceAfter !== null && `，餘額回到 ${formatAccountBalanceText(undoPreview.balanceAfter)}`}
+              {undoFrozen && `（${DELETED_ACCOUNT_FROZEN}）`}
             </span>
             <Button
               variant="ghost"
               size="sm"
               onClick={undoLast}
-              disabled={!undoTransaction || page.loading || Boolean(orderingBlocked) || (undoPreview !== null && 'error' in undoPreview)}
+              disabled={!undoTransaction || undoFrozen || page.loading || Boolean(orderingBlocked) || (undoPreview !== null && 'error' in undoPreview)}
               data-testid="undo-button"
             >
               撤回
@@ -2081,7 +2105,7 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
                     className="cloud-orders__mode-btn"
                     aria-pressed={mode === 'bento'}
                     onClick={() => setPageStateRaw(previous => ({ ...previous, mode: 'bento' }))}
-                    disabled={busy || selectedStudent.status === 'inactive'}
+                    disabled={busy || selectedStudent.status !== 'active'}
                   >
                     今日餐點 <span aria-hidden="true"><Kbd>Q</Kbd></span>
                   </button>
@@ -2109,7 +2133,7 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
                     className="cloud-orders__mode-btn"
                     aria-pressed={mode === 'other'}
                     onClick={() => setPageStateRaw(previous => ({ ...previous, mode: 'other' }))}
-                    disabled={busy || selectedStudent.status === 'inactive'}
+                    disabled={busy || selectedStudent.status !== 'active'}
                   >
                     其他餐點 <span aria-hidden="true"><Kbd>R</Kbd></span>
                   </button>
@@ -2132,6 +2156,7 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
                       <span className="cloud-orders__selected-code mono">{selectedStudent.studentCode}</span>
                       <span className="cloud-orders__selected-name">{selectedStudent.displayName}</span>
                       {selectedStudent.status === 'inactive' && <span className="cloud-orders__student-badge">已停用</span>}
+                      {selectedDeleted && <span className="cloud-orders__student-badge">已刪除</span>}
                     </div>
                     <div className="cloud-orders__selected-balance">
                       <span className="cloud-orders__field-label">目前餘額：</span>
@@ -2145,6 +2170,9 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
                   </div>
                   {selectedStudent.status === 'inactive' && (
                     <Callout variant="warn" role="alert">此帳戶已停用，禁止新增餐點；仍可繳費或退款。</Callout>
+                  )}
+                  {selectedDeleted && (
+                    <Callout variant="warn" role="alert">{DELETED_ACCOUNT_BLOCKED}</Callout>
                   )}
                   <form onSubmit={requestSubmit} aria-label={mode === 'payment' ? '繳費' : '訂餐'}>
 
@@ -2270,6 +2298,7 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
                             disabled={
                               busy
                               || Boolean(orderingBlocked)
+                              || selectedDeleted
                               || (mode === 'bento' && !todayMenu)
                               || (mode === 'other' && (!page.otherItemName.trim() || !page.otherPriceText.trim()))
                               || (mode === 'payment' && !page.paidAmountText.trim())
@@ -2282,7 +2311,7 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
                             <Button
                               variant="ghost"
                               onClick={openRefundPanel}
-                              disabled={busy || Boolean(orderingBlocked) || backfillView}
+                              disabled={busy || Boolean(orderingBlocked) || backfillView || selectedDeleted}
                               title={backfillView ? '補登中不能退款：退款會動到現場現金，只能在今天做' : undefined}
                               data-testid="open-refund-button"
                             >
@@ -2668,6 +2697,9 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
         <div className="cloud-orders__modal-backdrop" role="dialog" aria-modal="true" aria-label="付款明細">
           <div className="cloud-orders__modal" data-testid="payment-details-modal">
             <h3>{selectedStudent.displayName} 今日付款明細</h3>
+            {selectedDeleted && (
+              <div data-testid="payment-details-deleted-note"><Callout variant="warn">{DELETED_ACCOUNT_FROZEN}</Callout></div>
+            )}
             {selectedAllTransactions.length === 0 ? (
               <p className="cloud-orders__muted">今日尚無交易紀錄</p>
             ) : (
@@ -2694,11 +2726,11 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
                       <td>
                         {tx.status === 'active' && (
                           <span className="cloud-orders__row-actions">
-                            <button type="button" onClick={() => openEdit(tx, 'correct')} disabled={busy || Boolean(orderingBlocked)}>更正</button>
+                            <button type="button" onClick={() => openEdit(tx, 'correct')} disabled={busy || Boolean(orderingBlocked) || selectedDeleted}>更正</button>
                             {tx.type === 'order' ? (
-                              <button type="button" onClick={() => openEdit(tx, 'cancel-keep')} disabled={busy || Boolean(orderingBlocked)}>取消</button>
+                              <button type="button" onClick={() => openEdit(tx, 'cancel-keep')} disabled={busy || Boolean(orderingBlocked) || selectedDeleted}>取消</button>
                             ) : (
-                              <button type="button" onClick={() => openEdit(tx, 'void')} disabled={busy || Boolean(orderingBlocked)}>作廢</button>
+                              <button type="button" onClick={() => openEdit(tx, 'void')} disabled={busy || Boolean(orderingBlocked) || selectedDeleted}>作廢</button>
                             )}
                           </span>
                         )}
