@@ -397,6 +397,9 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
   const operationRef = useRef<StudentCommandOperation | null>(null);
   /** P2: one delete flow at a time; a second press while it runs does nothing. */
   const deleteRunningRef = useRef(false);
+  /** The student whose 刪除帳號 dialog is open; focus returns to that row's menu when the dialog closes (#581 D3). */
+  const deleteFocusStudentRef = useRef<string | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
   const scopeRef = useRef({ db, uid: currentUid, identityKey, leaseEpoch, version: 0 });
 
   if (scopeRef.current.db !== db || scopeRef.current.uid !== currentUid
@@ -563,7 +566,13 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
           && previous.recovery?.commandId === confirmedReceipt.commandId
           && previous.recovery.command !== undefined;
         const confirmedCommand = confirmsPending ? previous.recovery?.command : null;
-        const dialog = previous.deleteDialog;
+        const previousDialog = previous.deleteDialog;
+        // The open delete dialog keeps the account as this read has it, so a later failed read (no list) never falls back
+        // to an older balance, e.g. the one from before a refund confirmed through the recovery panel.
+        const latestDialogStudent = previousDialog
+          ? snapshot.students.find(item => item.studentId === previousDialog.student.studentId)
+          : undefined;
+        const dialog = previousDialog && latestDialogStudent ? { ...previousDialog, student: latestDialogStudent } : previousDialog;
         // P2: a refund confirmed for the open delete dialog (directly or through the recovery panel) is remembered there, so
         // the dialog and the end notice keep naming the cash that was handed over.
         const deleteDialog = dialog && confirmedCommand?.kind === 'refund' && confirmedCommand.studentId === dialog.student.studentId
@@ -1024,6 +1033,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
     const key = identityKey;
     const generation = generationRef.current;
     const studentId = student.studentId;
+    deleteFocusStudentRef.current = studentId;
     setPageState(previous => ({
       ...previous,
       actionError: '',
@@ -1463,6 +1473,23 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
     });
   }, [deleteDialogDone, identityKey, updateFor]);
 
+  const deleteDialogOpen = page.deleteDialog !== null;
+  useEffect(() => {
+    // Opening the dialog re-reads the list, which re-renders the rows, so the Modal's own restore finds its opener gone
+    // and leaves focus on the body. A passive effect runs after the Modal's cleanup has lifted `inert` from the page.
+    if (deleteDialogOpen) return;
+    const studentId = deleteFocusStudentRef.current;
+    deleteFocusStudentRef.current = null;
+    if (!studentId) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const row = Array.from(mainRef.current?.querySelectorAll<HTMLElement>('tr[data-student-id]') ?? [])
+      .find(element => element.dataset.studentId === studentId);
+    const target = row?.querySelector<HTMLElement>('details.cloud-students__more > summary')
+      ?? mainRef.current?.querySelector<HTMLElement>('#cloud-student-search');
+    target?.focus();
+  }, [deleteDialogOpen]);
+
   const recoveryPanel = showRecoveryPanel && recovery && (
     <section className="cloud-students__recovery" aria-label="命令結果確認" role="alert">
       <strong>{recovery.phase === 'receipt'
@@ -1518,7 +1545,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
   );
 
   return (
-    <main className="cloud-students" aria-label="雲端學生名單" aria-busy={busy || page.loading}>
+    <main ref={mainRef} className="cloud-students" aria-label="雲端學生名單" aria-busy={busy || page.loading}>
       <CommandProgress active={progressActive} />
       <header className="cloud-students__header">
         <div>
@@ -1593,7 +1620,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
                   </thead>
                   <tbody>
                     {displayRows.map(student => (
-                      <tr key={student.studentId} data-testid={`cloud-student-row-${student.studentCode}`}>
+                      <tr key={student.studentId} data-testid={`cloud-student-row-${student.studentCode}`} data-student-id={student.studentId}>
                         <td className="cloud-students__mono">{student.studentCode}</td>
                         <td>
                           {page.editingId === student.studentId ? (
