@@ -22,6 +22,7 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createCloudOrderRepository } from '../cloudOrderRepository';
 import { createCloudStudentRepository, listCloudStudents } from '../cloudStudentRepository';
 import { plainMessage } from './helpers/plainMessage';
 
@@ -40,6 +41,12 @@ const today = new Intl.DateTimeFormat('en-CA', {
 const operatorA = { uid: 'p06-list-operator-a', email: 'p06-list-a@example.test', displayName: 'Synthetic List A', active: true };
 const operatorB = { uid: 'p06-list-operator-b', email: 'p06-list-b@example.test', displayName: 'Synthetic List B', active: true };
 const syntheticTimestamp = Timestamp.fromDate(new Date('2026-10-13T00:00:00.000Z'));
+
+function shiftDate(date: string, offset: number): string {
+  const shifted = new Date(`${date}T00:00:00.000Z`);
+  shifted.setUTCDate(shifted.getUTCDate() + offset);
+  return shifted.toISOString().slice(0, 10);
+}
 
 let env: RulesTestEnvironment;
 
@@ -235,6 +242,66 @@ describeWithEmulator('P06 server-only student-list repository and production Rul
     await seedStudents(1);
     const db = authedDb(operatorB);
     await assertFails(getDoc(doc(db, `students/${makeUuid(0)}`)));
+  });
+
+  describe('P06/P3 a new account starts at 0 on the go-live date (opening fields removed from the page)', () => {
+    const goLive = shiftDate(today, -10);
+    const backfilled = shiftDate(today, -3);
+    const newcomerId = makeUuid(0x9301);
+    const seedCommandId = '00000000-0000-4000-8000-000000009300';
+    const commandOf = (index: number) => `00000000-0000-4000-8000-${(0x9310 + index).toString(16).padStart(12, '0')}`;
+
+    async function seedBackfilledDay() {
+      await withAdmin(async db => {
+        await updateDoc(doc(db, 'system/dataHead'), { goLiveDate: goLive });
+        await setDoc(doc(db, `days/${backfilled}`), {
+          status: 'open', revision: 3, menu: null, openingCash: 800, openedBy: operatorA.uid, openedAt: serverTimestamp(),
+          totals: {
+            activeTransactionCount: 0, bentoCount: 0, otherMealCount: 0, mealTotal: 0,
+            retainedReceipts: 0, cashierIncome: 0, cashierExpense: 0, accountRefunds: 0,
+          },
+          lastSettlementRevision: 0, lastCommandId: seedCommandId, updatedAt: serverTimestamp(),
+        });
+        await setDoc(doc(db, `backfillDays/${backfilled}`), {
+          dayId: backfilled, reason: 'Synthetic offline day', startedBy: operatorA.uid, startedAt: serverTimestamp(), commandId: seedCommandId,
+        });
+      });
+    }
+
+    it('P06/P3.1: creates an opening of 0 dated the go-live date, then a backfilled other meal after go-live records the debt and leaves cash untouched', async () => {
+      await seedBackfilledDay();
+      const students = createCloudStudentRepository(authedDb(operatorA), { currentUser: () => fakeCurrentUser(operatorA) });
+      const created = await students.createStudent({
+        commandId: commandOf(1), leaseEpoch: 1, studentId: newcomerId, studentCode: '043', displayName: 'Synthetic Newcomer',
+        aliases: [], openingBalance: { amount: 0, asOfDate: goLive, note: '' },
+      });
+      expect(created).toMatchObject({ ok: true, receipt: { kind: 'CreateStudent' } });
+      const newcomer = (await listCloudStudents(authedDb(operatorA), { currentUser: () => fakeCurrentUser(operatorA) }))
+        .students.find(student => student.studentId === newcomerId)!;
+      expect(newcomer).toMatchObject({
+        status: 'active', currentBalance: 0, openingBalance: { amount: 0, asOfDate: goLive, note: '' },
+      });
+
+      // The opening date (go-live) is before the backfilled day, so it does not block recording on it.
+      const orders = createCloudOrderRepository(authedDb(operatorA), { currentUser: () => fakeCurrentUser(operatorA) });
+      const snapshot = await orders.loadSnapshot({ dayId: backfilled });
+      const target = snapshot.students.find(student => student.studentId === newcomerId)!;
+      const ordered = await orders.createOrder({
+        commandId: commandOf(2), transactionId: commandOf(3), leaseEpoch: 1, studentId: newcomerId, dayId: backfilled,
+        expectedStudentRevision: target.revision, expectedDayRevision: snapshot.day!.revision,
+        mealKind: 'other', mealPrice: 60, paidAmount: 0, menuRevision: null, otherItemName: 'Synthetic Snack', note: '',
+      });
+      expect(ordered).toMatchObject({ ok: true, receipt: { kind: 'CreateOrder' } });
+
+      const [student, day] = await withAdmin(async db => Promise.all([
+        getDoc(doc(db, `students/${newcomerId}`)), getDoc(doc(db, `days/${backfilled}`)),
+      ]));
+      expect(student.data()).toMatchObject({ currentBalance: -60, openingBalance: { amount: 0, asOfDate: goLive } });
+      expect(day.data()?.totals).toMatchObject({
+        otherMealCount: 1, mealTotal: 60, retainedReceipts: 0, cashierIncome: 0, cashierExpense: 0, accountRefunds: 0,
+      });
+      expect(day.data()?.openingCash).toBe(800);
+    });
   });
 
   describe('P06/P1 deleteStudent through the student repository', () => {

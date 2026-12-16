@@ -108,6 +108,37 @@ function shiftDay(dayId: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
+/** Makes sure today's business day exists with an opening cash (earlier cases may have done this already). */
+async function ensureTodayOpen(page: import('@playwright/test').Page, today: string): Promise<void> {
+  if ((await readAdminDocument('days', today))?.openingCash != null) return;
+  await settings(page, '菜單與開帳');
+  const mainVendors = page.getByRole('main', { name: '雲端日期設定與供應商管理' });
+  const dateField = mainVendors.getByLabel('營業日', { exact: true });
+  if ((await dateField.inputValue()) !== today) await dateField.fill(today);
+  await expect(mainVendors.getByRole('heading', { name: `${withWeekday(today)} 營業日` })).toBeVisible();
+  const createDayBtn = page.getByRole('button', { name: '建立空白營業日' });
+  if (await createDayBtn.isVisible().catch(() => false)) await createDayBtn.click();
+  const openingForm = mainVendors.getByRole('form', { name: `${today} 開帳現金` });
+  await openingForm.getByLabel(/開帳現金/).fill('1000');
+  await openingForm.getByRole('button', { name: /開帳金額/ }).click();
+  await expect(openingForm.getByText(/伺服器已確認開帳現金 NT\$ 1,000/)).toBeVisible();
+}
+
+/** P3: a new account starts at 0; a debt comes from an other-meal order recorded at the counter with nothing paid. */
+async function recordUnpaidOtherMeal(page: import('@playwright/test').Page, code: string, name: string, item: string, price: number): Promise<void> {
+  await page.getByRole('button', { name: '櫃台', exact: true }).click();
+  await expect(page.getByTestId('cloud-orders-page')).toBeVisible();
+  await expect(page.getByTestId('cloud-orders-loading')).toHaveCount(0);
+  await page.getByLabel('搜尋編號、姓名或別名').fill(code);
+  await page.getByTestId(`search-result-${code}`).click();
+  await expect(page.getByTestId('selected-student-card')).toContainText(name);
+  await page.getByRole('button', { name: '其他餐點' }).click();
+  await page.getByLabel('餐點品名（必填）').fill(item);
+  await page.getByLabel('餐點單價（必填）').fill(String(price));
+  await page.getByTestId('submit-order-button').click();
+  await expect(page.getByText(`已確認 ${code} ${name} 訂餐完成`)).toBeVisible();
+}
+
 test.describe('P04 Cloud Authentication & Access Lease', () => {
   test.setTimeout(60000);
 
@@ -397,7 +428,7 @@ test.describe('P04 Cloud Authentication & Access Lease', () => {
     await expect(page.locator('.operator-strip')).toBeVisible();
     await expect.poll(readAccessLease).toMatchObject({ holderUid: uid, epoch: 1 });
 
-    await expect(page.getByRole('heading', { name: '學生名單與期初結餘' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '學生名單' })).toBeVisible();
     await expect(page.locator('.app')).toHaveCount(0);
     await expect(page.getByRole('tab')).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^(?!訂餐櫃台，回到櫃台).*(訂餐|繳費|送出訂單)/ })).toHaveCount(0);
@@ -560,7 +591,7 @@ test.describe('P06 Cloud Students', () => {
     await seedAccessLease({ ...VACANT_LEASE, updatedAt: new Date() });
   });
 
-  test('D01: manually creates, edits, deactivates, restores and reloads three students from an empty server dataset', async ({ browser }) => {
+  test('D01: manually creates three students from 0 with the suggested code, edits, changes codes and reloads from an empty server dataset', async ({ browser }) => {
     const startingHead = await readAdminDocument('system', 'dataHead');
     expect(startingHead).toMatchObject({ seq: 0, maintenance: false, goLiveDate: taipeiToday() });
     expect(await listAdminDocuments('students')).toEqual([]);
@@ -569,11 +600,12 @@ test.describe('P06 Cloud Students', () => {
     try {
       await enterSystem(first.page);
       await expect(first.page.locator('.operator-strip')).toHaveAttribute('data-lease-epoch', '1');
-      await expect(first.page.getByRole('heading', { name: '學生名單與期初結餘' })).toBeVisible();
+      await expect(first.page.getByRole('heading', { name: '學生名單' })).toBeVisible();
       await expect(first.page.getByText('目前伺服器名單是空的，請手動新增學生。')).toBeVisible();
       await first.page.setViewportSize({ width: 1366, height: 768 });
 
-      const createStudent = async (input: { id: string; name: string; aliases: string; amount: string; mode: '沿用既有核對結餘' | '建立新學生' }) => {
+      // P3: the form has only the code (prefilled with the smallest free code) and the name; the opening is always 0.
+      const createStudent = async (input: { id: string; name: string }) => {
         const page = first.page;
         const addStudent = page.getByRole('button', { name: '新增學生' });
         const table = page.locator('.cloud-students__table-wrap');
@@ -582,6 +614,10 @@ test.describe('P06 Cloud Students', () => {
         const dialog = page.getByRole('dialog', { name: '新增學生' });
         await expect(dialog).toBeVisible();
         const form = dialog.getByRole('form', { name: '新增學生' });
+        await expect(form.getByLabel('學員編號')).toHaveValue(input.id);
+        await expect(form.getByRole('textbox')).toHaveCount(2);
+        await expect(form.getByRole('radio')).toHaveCount(0);
+        await expect(form).not.toContainText('期初');
         if (input.id === '002') {
           const tableDuringDialog = await table.boundingBox();
           expect(tableBefore).not.toBeNull();
@@ -589,10 +625,10 @@ test.describe('P06 Cloud Students', () => {
           expect(tableDuringDialog?.height).toBe(tableBefore!.height);
           await expect(page.locator('nav[aria-label="今日設定"]')).toHaveAttribute('inert', '');
           await expect(form.getByLabel('學員編號')).toBeFocused();
-          await form.getByLabel('學員編號').fill(input.id);
+          await form.getByRole('textbox', { name: '姓名', exact: true }).fill(input.name);
           await page.keyboard.press('F5');
           await expect(dialog).toBeVisible();
-          await expect(form.getByLabel('學員編號')).toHaveValue(input.id);
+          await expect(form.getByRole('textbox', { name: '姓名', exact: true })).toHaveValue(input.name);
           await expect(page.locator('nav[aria-label="今日設定"] button[aria-current="page"]')).toHaveText('學生');
           await page.keyboard.press('Escape');
           const discardConfirmation = dialog.getByRole('group', { name: '新增學生草稿離開確認' });
@@ -600,33 +636,25 @@ test.describe('P06 Cloud Students', () => {
           await discardConfirmation.getByRole('button', { name: '取消離開' }).click();
           await expect(form.getByLabel('學員編號')).toHaveValue(input.id);
         }
-        if (input.id !== '002') await form.getByLabel('學員編號').fill(input.id);
         await form.getByRole('textbox', { name: '姓名', exact: true }).fill(input.name);
-        await form.getByRole('textbox', { name: /別名（逗號、頓號/ }).fill(input.aliases);
-        await form.getByRole('textbox', { name: /期初結餘（整數/ }).fill(input.amount);
-        await form.getByRole('radio', { name: new RegExp(input.mode) }).check();
         await form.getByRole('button', { name: '建立學生' }).click();
         const row = page.getByTestId(`cloud-student-row-${input.id}`);
         await expect(row).toBeVisible();
         await expect(page.getByText(new RegExp(`已確認 新增 ${input.id} 完成`))).toBeVisible();
         await expect(addStudent).toBeFocused();
-        if (input.id === '002') {
-          await expect(row.locator('.cloud-students__balance')).toContainText('−$25 欠款');
-          await expect(row.locator('.cloud-students__balance').getByText('欠款')).toHaveClass(/cloud-account-balance__debt/);
-        }
+        await expect(row.locator('.cloud-students__balance')).toContainText('$0');
       };
 
-      await createStudent({ id: '001', name: 'P06 同名學生', aliases: '一號', amount: '0', mode: '沿用既有核對結餘' });
-      await createStudent({ id: '002', name: 'P06 同名學生', aliases: '二號', amount: '-25', mode: '建立新學生' });
-      await createStudent({ id: '003', name: 'P06 第三位', aliases: '', amount: '140', mode: '沿用既有核對結餘' });
+      await createStudent({ id: '001', name: 'P06 同名學生' });
+      await createStudent({ id: '002', name: 'P06 同名學生' });
+      await createStudent({ id: '003', name: 'P06 第三位' });
 
       // The component rejects the duplicate ID before dispatch; the authoritative server head stays unchanged.
       await first.page.getByRole('button', { name: '新增學生' }).click();
       const duplicateForm = first.page.getByRole('form', { name: '新增學生' });
+      await expect(duplicateForm.getByLabel('學員編號')).toHaveValue('004');
       await duplicateForm.getByLabel('學員編號').fill('001');
       await duplicateForm.getByRole('textbox', { name: '姓名', exact: true }).fill('重複編號');
-      await duplicateForm.getByRole('textbox', { name: /期初結餘（整數/ }).fill('0');
-      await duplicateForm.getByRole('radio', { name: /沿用既有核對結餘/ }).check();
       await duplicateForm.getByRole('button', { name: '建立學生' }).click();
       await expect(first.page.getByRole('alert')).toContainText('學員編號 001 已存在');
       expect(await readAdminDocument('system', 'dataHead')).toMatchObject({ seq: 3 });
@@ -644,31 +672,27 @@ test.describe('P06 Cloud Students', () => {
       await expect(first.page.getByText(/已確認 修改 002 完成/)).toBeVisible();
       await expect(row002).toContainText('P06 已修改學生');
 
+      // P3: no deactivate and no opening correction in the row menu.
       await row002.locator('details.cloud-students__more > summary').click();
-      await row002.getByRole('button', { name: '停用' }).click();
-      const deactivateForm = row002.getByRole('form', { name: '停用學生 002' });
-      await deactivateForm.getByLabel('原因（必填）').fill('操作員確認資料後暫時停用此學生');
-      await deactivateForm.getByRole('button', { name: '確認停用' }).click();
-      await expect(row002).toContainText('已停用');
-
+      await expect(row002.getByRole('button', { name: '改編號' })).toBeVisible();
+      await expect(row002.getByRole('button', { name: '停用' })).toHaveCount(0);
+      await expect(row002.getByRole('button', { name: '更正期初' })).toHaveCount(0);
       await row002.locator('details.cloud-students__more > summary').click();
-      await row002.getByRole('button', { name: '恢復' }).click();
-      const restoreForm = row002.getByRole('form', { name: '恢復學生 002' });
-      await restoreForm.getByLabel('原因（必填）').fill('已完成確認，恢復學生使用狀態');
-      await restoreForm.getByRole('button', { name: '確認恢復' }).click();
-      await expect(row002).toContainText('使用中');
+      await expect(first.page.getByRole('main', { name: '雲端學生名單' })).not.toContainText('期初');
 
       const head = await readAdminDocument('system', 'dataHead');
-      expect(head).toMatchObject({ seq: 6, maintenance: false });
+      expect(head).toMatchObject({ seq: 4, maintenance: false });
       const students = await listAdminDocuments('students');
       expect(students).toHaveLength(3);
       const byCode = new Map(students.map(student => [student.studentCode, student]));
-      expect(byCode.get('001')).toMatchObject({ studentCode: '001', displayName: 'P06 同名學生', currentBalance: 0 });
-      expect(byCode.get('002')).toMatchObject({
-        studentCode: '002', displayName: 'P06 已修改學生', aliases: ['改名別名'], status: 'active', currentBalance: -25,
-        openingBalance: { amount: -25, asOfDate: taipeiToday() },
-      });
-      expect(byCode.get('003')).toMatchObject({ studentCode: '003', currentBalance: 140 });
+      for (const code of ['001', '002', '003']) {
+        expect(byCode.get(code)).toMatchObject({
+          studentCode: code, status: 'active', currentBalance: 0,
+          openingBalance: { amount: 0, asOfDate: startingHead!.goLiveDate, note: '' },
+        });
+      }
+      expect(byCode.get('001')).toMatchObject({ displayName: 'P06 同名學生', aliases: [] });
+      expect(byCode.get('002')).toMatchObject({ displayName: 'P06 已修改學生', aliases: ['改名別名'] });
       for (const s of students) {
         expect(s.studentId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
       }
@@ -681,10 +705,10 @@ test.describe('P06 Cloud Students', () => {
       expect(await listAdminDocuments('transactions')).toEqual([]);
 
       const commands = await listAdminDocuments('commands');
-      expect(commands).toHaveLength(6);
-      expect(commands.map(command => command.seq).sort((a, b) => Number(a) - Number(b))).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(commands).toHaveLength(4);
+      expect(commands.map(command => command.seq).sort((a, b) => Number(a) - Number(b))).toEqual([1, 2, 3, 4]);
       expect(commands.map(command => command.kind).sort()).toEqual([
-        'CreateStudent', 'CreateStudent', 'CreateStudent', 'EditStudent', 'SetStudentStatus', 'SetStudentStatus',
+        'CreateStudent', 'CreateStudent', 'CreateStudent', 'EditStudent',
       ].sort());
       expect(commands.filter(command => String(command.kind).includes('Student')).every(command => command.businessDate === null)).toBe(true);
 
@@ -703,7 +727,7 @@ test.describe('P06 Cloud Students', () => {
         await expect(second.page.getByRole('tab')).toHaveCount(0);
         await expect(second.page.getByRole('button', { name: /^(?!訂餐櫃台，回到櫃台).*(訂餐|繳費|送出訂單)/ })).toHaveCount(0);
 
-        // --- P06b: 改號 -> 重載 / 缺號列預填 / 搜尋隱藏缺號 / 搶號衝突 / 停用改號 ---
+        // --- P06b: 改號 -> 重載 / 新增表單建議最小空號 / 搜尋 / 搶號衝突 / 改號讓出號碼 ---
         const page = second.page;
         const row002 = page.getByTestId('cloud-student-row-002');
         await row002.locator('details.cloud-students__more > summary').click();
@@ -721,28 +745,21 @@ test.describe('P06 Cloud Students', () => {
         await expect(page.getByTestId('cloud-student-row-015')).toBeVisible();
         await expect(page.getByTestId('cloud-student-row-002')).toHaveCount(0);
 
-        // 缺號列驗證：目前有 001, 003, 015。002 釋出後成為空號，004–014 為連續空號
-        await expect(page.getByTestId('cloud-student-gap-002')).toContainText('002 尚無人使用');
-        const gap004 = page.getByTestId('cloud-student-gap-004');
-        await expect(gap004).toContainText('004–014 尚無人使用（11 個號碼）');
-
-        // 點擊缺號列預填新增
-        await gap004.click();
+        // P3：沒有缺號列；002 釋出後，新增表單直接建議 002
+        await expect(page.locator('[data-testid^="cloud-student-gap-"]')).toHaveCount(0);
+        await page.getByRole('button', { name: '新增學生' }).click();
         const createDialog = page.getByRole('dialog', { name: '新增學生' });
         const createForm = createDialog.getByRole('form', { name: '新增學生' });
-        await expect(createForm.getByLabel('學員編號')).toHaveValue('004');
+        await expect(createForm.getByLabel('學員編號')).toHaveValue('002');
         await createForm.getByRole('button', { name: '取消' }).click();
-        const gapDiscardConfirmation = createDialog.getByRole('group', { name: '新增學生草稿離開確認' });
-        await expect(gapDiscardConfirmation).toBeVisible();
-        await gapDiscardConfirmation.getByRole('button', { name: '捨棄草稿' }).click();
+        await expect(createDialog).toHaveCount(0);
 
-        // 搜尋時隱藏缺號列
+        // 搜尋只列符合的帳戶
         await page.getByLabel('搜尋編號、姓名或別名').fill('修改學生');
-        await expect(page.getByTestId('cloud-student-gap-002')).toHaveCount(0);
-        await expect(page.getByTestId('cloud-student-gap-004')).toHaveCount(0);
         await expect(page.getByTestId('cloud-student-row-015')).toBeVisible();
+        await expect(page.getByTestId('cloud-student-row-001')).toHaveCount(0);
         await page.getByLabel('搜尋編號、姓名或別名').fill('');
-        await expect(page.getByTestId('cloud-student-gap-002')).toBeVisible();
+        await expect(page.getByTestId('cloud-student-row-001')).toBeVisible();
 
         // 搶號衝突 UI 提示：015 嘗試改為已佔用的 001
         const row015 = page.getByTestId('cloud-student-row-015');
@@ -755,32 +772,23 @@ test.describe('P06 Cloud Students', () => {
         await expect(page.getByRole('alert')).toContainText('編號 001 已經有人使用');
         await codeForm015.getByRole('button', { name: '取消' }).click();
 
-        // 停用學生改號釋出號碼：停用 001，並將其編號改為 099
+        // 改號讓出號碼：001 改為 099
         const row001 = page.getByTestId('cloud-student-row-001');
-        await row001.locator('details.cloud-students__more > summary').click();
-        await row001.getByRole('button', { name: '停用' }).click();
-        const statusForm001 = row001.getByRole('form', { name: '停用學生 001' });
-        await statusForm001.getByLabel('原因（必填）').fill('停用讓號');
-        await statusForm001.getByRole('button', { name: '確認停用' }).click();
-        await expect(row001).toContainText('已停用');
-
         await row001.locator('details.cloud-students__more > summary').click();
         await row001.getByRole('button', { name: '改編號' }).click();
         const codeForm001 = row001.getByRole('form', { name: '改編號 001' });
         await codeForm001.getByLabel('新編號').fill('099');
-        await codeForm001.getByLabel('改號原因（必填）').fill('停用學生退讓號碼');
+        await codeForm001.getByLabel('改號原因（必填）').fill('退讓號碼給新同學');
         await codeForm001.getByRole('button', { name: '確認改號' }).click();
         await expect(page.getByText(/已確認 改編號 001 → 099 完成/)).toBeVisible();
-        await expect(page.getByTestId('cloud-student-row-099')).toContainText('已停用');
+        await expect(page.getByTestId('cloud-student-row-099')).toContainText('P06 同名學生');
         await expect(page.getByTestId('cloud-student-row-001')).toHaveCount(0);
 
-        // 釋出的 001 立即供新學生建檔
+        // 釋出的 001 立即供新學生建檔（表單建議 001）
         await page.getByRole('button', { name: '新增學生' }).click();
         const newForm001 = page.getByRole('form', { name: '新增學生' });
-        await newForm001.getByLabel('學員編號').fill('001');
+        await expect(newForm001.getByLabel('學員編號')).toHaveValue('001');
         await newForm001.getByRole('textbox', { name: '姓名', exact: true }).fill('新同學');
-        await newForm001.getByRole('textbox', { name: /期初結餘（整數/ }).fill('50');
-        await newForm001.getByRole('radio', { name: /沿用既有核對結餘/ }).check();
         await newForm001.getByRole('button', { name: '建立學生' }).click();
         await expect(page.getByTestId('cloud-student-row-001')).toContainText('新同學');
 
@@ -866,15 +874,13 @@ test.describe('P08 Cloud Orders', () => {
 
       // 2. 切換至「學生管理」建立學生 004 與 005
       await settings(page, '學生');
-      await expect(page.getByRole('heading', { name: '學生名單與期初結餘' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '學生名單' })).toBeVisible();
 
       // 建立學生 004
       await page.getByRole('button', { name: '新增學生' }).click();
       const studentForm1 = page.getByRole('form', { name: '新增學生' });
       await studentForm1.getByLabel('學員編號').fill('004');
       await studentForm1.getByRole('textbox', { name: '姓名', exact: true }).fill('王小明');
-      await studentForm1.getByRole('textbox', { name: /期初結餘（整數/ }).fill('100');
-      await studentForm1.getByRole('radio', { name: /沿用既有核對結餘/ }).check();
       await studentForm1.getByRole('button', { name: '建立學生' }).click();
       await expect(page.getByTestId('cloud-student-row-004')).toContainText('王小明');
 
@@ -883,8 +889,6 @@ test.describe('P08 Cloud Orders', () => {
       const studentForm2 = page.getByRole('form', { name: '新增學生' });
       await studentForm2.getByLabel('學員編號').fill('005');
       await studentForm2.getByRole('textbox', { name: '姓名', exact: true }).fill('李小華');
-      await studentForm2.getByRole('textbox', { name: /期初結餘（整數/ }).fill('50');
-      await studentForm2.getByRole('radio', { name: /沿用既有核對結餘/ }).check();
       await studentForm2.getByRole('button', { name: '建立學生' }).click();
       await expect(page.getByTestId('cloud-student-row-005')).toContainText('李小華');
 
@@ -1035,14 +1039,12 @@ test.describe('P09a Cloud Payments and Counter Cash', () => {
       await openingForm.getByRole('button', { name: /開帳金額/ }).click();
       await expect(openingForm.getByText(/伺服器已確認開帳現金 NT\$ 1,000/)).toBeVisible();
 
-      // 2. 建立學生 006（期初 0）
+      // 2. 建立學生 006（結餘從 0 開始）
       await settings(page, '學生');
       await page.getByRole('button', { name: '新增學生' }).click();
       const studentForm = page.getByRole('form', { name: '新增學生' });
       await studentForm.getByLabel('學員編號').fill('006');
       await studentForm.getByRole('textbox', { name: '姓名', exact: true }).fill('陳小美');
-      await studentForm.getByRole('textbox', { name: /期初結餘（整數/ }).fill('0');
-      await studentForm.getByRole('radio', { name: /沿用既有核對結餘/ }).check();
       await studentForm.getByRole('button', { name: '建立學生' }).click();
       await expect(page.getByTestId('cloud-student-row-006')).toContainText('陳小美');
 
@@ -1156,20 +1158,24 @@ test.describe('P09a Cloud Payments and Counter Cash', () => {
       await openingForm.getByRole('button', { name: /開帳金額/ }).click();
       await expect(openingForm.getByText(/伺服器已確認開帳現金 NT\$ 1,000/)).toBeVisible();
 
-      // 2. 建立學生 007（期初 150）
+      // 2. 建立學生 007（結餘從 0 開始），先在櫃台繳費 $150
       await settings(page, '學生');
       await page.getByRole('button', { name: '新增學生' }).click();
       const studentForm = page.getByRole('form', { name: '新增學生' });
       await studentForm.getByLabel('學員編號').fill('007');
       await studentForm.getByRole('textbox', { name: '姓名', exact: true }).fill('林退款');
-      await studentForm.getByRole('textbox', { name: /期初結餘（整數/ }).fill('150');
-      await studentForm.getByRole('radio', { name: /沿用既有核對結餘/ }).check();
       await studentForm.getByRole('button', { name: '建立學生' }).click();
       await expect(page.getByTestId('cloud-student-row-007')).toContainText('林退款');
 
       await page.getByRole('button', { name: '櫃台', exact: true }).click();
       await expect(page.getByTestId('cloud-orders-page')).toBeVisible();
       await expect(page.getByTestId('cloud-orders-loading')).toHaveCount(0);
+      await page.getByLabel('搜尋編號、姓名或別名').fill('007');
+      await page.getByTestId('search-result-007').click();
+      await page.getByRole('button', { name: '繳費' }).click();
+      await page.getByLabel('繳費金額（必填）').fill('150');
+      await page.getByTestId('submit-order-button').click();
+      await expect(page.getByText(/已確認 007 林退款 繳費 \$150 完成/)).toBeVisible();
 
       const before = await readAdminDocument('days', today);
       const beforeTotals = before?.totals as Record<string, number>;
@@ -1254,14 +1260,12 @@ test.describe('P09a Cloud Payments and Counter Cash', () => {
       await openingForm.getByRole('button', { name: /開帳金額/ }).click();
       await expect(openingForm.getByText(/伺服器已確認開帳現金 NT\$ 1,000/)).toBeVisible();
 
-      // 2. 建立學生 008（期初 0）
+      // 2. 建立學生 008（結餘從 0 開始）
       await settings(page, '學生');
       await page.getByRole('button', { name: '新增學生' }).click();
       const studentForm = page.getByRole('form', { name: '新增學生' });
       await studentForm.getByLabel('學員編號').fill('008');
       await studentForm.getByRole('textbox', { name: '姓名', exact: true }).fill('林更正');
-      await studentForm.getByRole('textbox', { name: /期初結餘（整數/ }).fill('0');
-      await studentForm.getByRole('radio', { name: /沿用既有核對結餘/ }).check();
       await studentForm.getByRole('button', { name: '建立學生' }).click();
       await expect(page.getByTestId('cloud-student-row-008')).toContainText('林更正');
 
@@ -1363,69 +1367,63 @@ test.describe('P09a Cloud Payments and Counter Cash', () => {
     }
   });
 
-  test('D07: corrects a student opening on its original date with a reason, leaves cash untouched and persists after reload', async ({ browser }) => {
+  test('D07: a new account starts at 0 on the go-live date; an unpaid other meal shows the debt and leaves cash untouched', async ({ browser }) => {
     const session = await openGoogleSession(browser, E2E_IDENTITIES.operatorA.email);
     try {
       const page = session.page;
       const today = taipeiToday();
       await enterSystem(page);
       await expect(page.locator('.operator-strip')).toBeVisible();
-      await expect(page.getByRole('heading', { name: '學生名單與期初結餘' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '學生名單' })).toBeVisible();
 
-      // 1. 建立學生 009，期初 100（期初日為上線日）
+      // 1. 建立學生 009：表單只有編號與姓名，沒有期初欄位
       await page.getByRole('button', { name: '新增學生' }).click();
       const studentForm = page.getByRole('form', { name: '新增學生' });
+      await expect(studentForm).not.toContainText('期初');
+      await expect(studentForm.getByRole('radio')).toHaveCount(0);
       await studentForm.getByLabel('學員編號').fill('009');
-      await studentForm.getByRole('textbox', { name: '姓名', exact: true }).fill('陳期初');
-      await studentForm.getByRole('textbox', { name: /期初結餘（整數/ }).fill('100');
-      await studentForm.getByRole('radio', { name: /沿用既有核對結餘/ }).check();
+      await studentForm.getByRole('textbox', { name: '姓名', exact: true }).fill('陳新帳');
       await studentForm.getByRole('button', { name: '建立學生' }).click();
       const row = page.getByTestId('cloud-student-row-009');
-      await expect(row).toContainText('陳期初');
+      await expect(row).toContainText('陳新帳');
+      await expect(row.locator('.cloud-students__balance')).toContainText('$0');
+      const head = await readAdminDocument('system', 'dataHead');
       const student = (await listAdminDocuments('students')).find(item => item.studentCode === '009')!;
-      const openingDate = (student.openingBalance as Record<string, string>).asOfDate;
-      expect(openingDate).toBe(today);
+      expect(student).toMatchObject({
+        currentBalance: 0, status: 'active',
+        openingBalance: { amount: 0, asOfDate: head?.goLiveDate, note: '' },
+      });
 
-      // 2. 期初日沒有營業日時先建立（不影響現金），再回來更正
+      // 2. 今日營業日開帳後，到櫃台以「其他餐點」記一筆 $60、實收 0
+      await ensureTodayOpen(page, today);
+      const dayBefore = (await readAdminDocument('days', today))!;
+      const beforeTotals = dayBefore.totals as Record<string, number>;
+      const beforeTransactions = await listAdminDocuments('transactions');
+      await recordUnpaidOtherMeal(page, '009', '陳新帳', '補記餐費', 60);
+
+      // 3. 只產生欠費：應有現金與收款不變，學生 −60
+      const dayAfter = (await readAdminDocument('days', today))!;
+      expect(dayAfter.totals).toMatchObject({
+        retainedReceipts: beforeTotals.retainedReceipts,
+        cashierIncome: beforeTotals.cashierIncome,
+        cashierExpense: beforeTotals.cashierExpense,
+        accountRefunds: beforeTotals.accountRefunds,
+        otherMealCount: beforeTotals.otherMealCount + 1,
+      });
+      expect(dayAfter.openingCash).toBe(dayBefore.openingCash);
+      const added = (await listAdminDocuments('transactions')).filter(tx => !beforeTransactions.some(prior => prior.id === tx.id));
+      expect(added).toHaveLength(1);
+      expect(added[0]).toMatchObject({ studentId: student.id, mealPrice: 60, paidAmount: 0 });
+      expect(await readAdminDocument('students', String(student.id))).toMatchObject({ currentBalance: -60 });
+
+      // 4. 學生頁顯示欠款，選單沒有「更正期初」或「停用」
+      await settings(page, '學生');
+      await expect(row.locator('.cloud-students__balance')).toContainText('−$60 欠款');
       await row.locator('details.cloud-students__more > summary').click();
-      await row.getByRole('button', { name: '更正期初' }).click();
-      const ensureDay = row.getByRole('button', { name: `先建立營業日 ${openingDate}` });
-      const openingForm = row.getByRole('form', { name: '更正期初 009' });
-      await expect(ensureDay.or(openingForm)).toBeVisible();
-      if (await ensureDay.isVisible()) {
-        await ensureDay.click();
-        await expect(page.getByText(/請再按該學生的「更正期初」繼續/)).toBeVisible();
-        await row.locator('details.cloud-students__more > summary').click();
-        await row.getByRole('button', { name: '更正期初' }).click();
-      }
-      await expect(openingForm).toBeVisible();
-      const dayBefore = await readAdminDocument('days', openingDate);
-
-      // 3. 期初 100 → 70：預覽顯示期初與目前結餘的變化，送出需要原因
-      await openingForm.getByLabel(/期初結餘/).fill('70');
-      await openingForm.getByLabel(/期初備註/).fill('核對紙本後更正');
-      await expect(openingForm.getByLabel('期初更正預覽')).toContainText('$100 → $70');
-      await openingForm.getByRole('button', { name: '確認更正期初' }).click();
-      await expect(page.getByRole('alert')).toContainText('請輸入具體的期初更正原因');
-      await openingForm.getByLabel('更正原因（必填）').fill('期初抄錯 30 元');
-      await openingForm.getByRole('button', { name: '確認更正期初' }).click();
-      await expect(page.getByText(/已確認 更正 009 期初為 \$70 完成/)).toBeVisible();
-      await expect(row).toContainText('$70');
-
-      const corrected = (await listAdminDocuments('students')).find(item => item.studentCode === '009')!;
-      expect(corrected).toMatchObject({
-        currentBalance: 70, openingBalance: { amount: 70, asOfDate: openingDate, note: '核對紙本後更正' },
-      });
-      const dayAfter = await readAdminDocument('days', openingDate);
-      expect(dayAfter).toMatchObject({ totals: dayBefore?.totals, openingCash: dayBefore?.openingCash, status: dayBefore?.status });
-      expect(dayAfter?.revision).toBe(Number(dayBefore?.revision) + 1);
-      const command = (await listAdminDocuments('commands')).find(item => item.kind === 'CorrectOpening'
-        && (item.targets as Record<string, unknown>).studentId === student.id)!;
-      expect(command).toMatchObject({
-        reason: '期初抄錯 30 元', businessDate: openingDate,
-        cashEffect: { before: 0, after: 0, delta: 0, reasonKind: 'none', refundAmount: 0 },
-      });
-      expect((command.before as Record<string, Record<string, Record<string, number>>>).student.openingBalance.amount).toBe(100);
+      await expect(row.getByRole('button', { name: '刪除帳號' })).toBeVisible();
+      await expect(row.getByRole('button', { name: '更正期初' })).toHaveCount(0);
+      await expect(row.getByRole('button', { name: '停用' })).toHaveCount(0);
+      await row.locator('details.cloud-students__more > summary').click();
 
       await release(page);
       await expect(page.getByRole('button', { name: '使用 Google 登入' })).toBeVisible();
@@ -1437,9 +1435,7 @@ test.describe('P09a Cloud Payments and Counter Cash', () => {
     try {
       await enterSystem(second.page);
       const row = second.page.getByTestId('cloud-student-row-009');
-      await expect(row).toContainText('$70');
-      await row.getByText('查看期初資料').click();
-      await expect(row).toContainText('核對紙本後更正');
+      await expect(row.locator('.cloud-students__balance')).toContainText('−$60 欠款');
       await release(second.page);
     } finally {
       await second.close();
@@ -1551,14 +1547,12 @@ test.describe('P2 Cloud Student Delete', () => {
     await seedAccessLease({ ...VACANT_LEASE, updatedAt: new Date() });
   });
 
-  async function createStudent(page: import('@playwright/test').Page, code: string, name: string, opening: string) {
+  async function createStudent(page: import('@playwright/test').Page, code: string, name: string) {
     await settings(page, '學生');
     await page.getByRole('button', { name: '新增學生' }).click();
     const studentForm = page.getByRole('form', { name: '新增學生' });
     await studentForm.getByLabel('學員編號').fill(code);
     await studentForm.getByRole('textbox', { name: '姓名', exact: true }).fill(name);
-    await studentForm.getByRole('textbox', { name: /期初結餘（整數/ }).fill(opening);
-    await studentForm.getByRole('radio', { name: /沿用既有核對結餘/ }).check();
     await studentForm.getByRole('button', { name: '建立學生' }).click();
     await expect(page.getByTestId(`cloud-student-row-${code}`)).toContainText(name);
   }
@@ -1594,8 +1588,8 @@ test.describe('P2 Cloud Student Delete', () => {
       }
       expect((await readAdminDocument('days', today))?.status).not.toBe('closed');
 
-      // 2. 建立 061（期初 0），櫃台收款 150
-      await createStudent(page, DELETE_CODE, OLD_NAME, '0');
+      // 2. 建立 061（結餘從 0 開始），櫃台收款 150
+      await createStudent(page, DELETE_CODE, OLD_NAME);
       await page.getByRole('button', { name: '櫃台', exact: true }).click();
       await expect(page.getByTestId('cloud-orders-loading')).toHaveCount(0);
       await page.getByLabel('搜尋編號、姓名或別名').fill(DELETE_CODE);
@@ -1671,7 +1665,7 @@ test.describe('P2 Cloud Student Delete', () => {
       await expect(page.getByText('沒有符合的帳戶')).toBeVisible();
 
       // 7. 同編號建立新帳號
-      await createStudent(page, DELETE_CODE, NEW_NAME, '0');
+      await createStudent(page, DELETE_CODE, NEW_NAME);
       const newId = String((await readAdminDocument('studentCodes', DELETE_CODE))?.studentId);
       expect(newId).not.toBe(oldId);
 
@@ -1699,7 +1693,11 @@ test.describe('P2 Cloud Student Delete', () => {
       await enterSystem(page);
       await expect(page.locator('.operator-strip')).toBeVisible();
 
-      await createStudent(page, DEBT_CODE, DEBT_NAME, '-90');
+      // P3：新帳號從 0 開始；在櫃台記一筆未付的其他餐點 $90 產生欠款
+      await createStudent(page, DEBT_CODE, DEBT_NAME);
+      await ensureTodayOpen(page, taipeiToday());
+      await recordUnpaidOtherMeal(page, DEBT_CODE, DEBT_NAME, '合成欠費餐點', 90);
+      await settings(page, '學生');
       const dialog = await openDeleteDialog(page, DEBT_CODE);
       await expect(dialog.getByText('尚有欠款 90 元，請先收款再刪除')).toBeVisible();
       await dialog.getByLabel('刪除理由（必填）').fill(REASON);

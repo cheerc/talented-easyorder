@@ -8,7 +8,7 @@ test.describe('Authentication', () => {
     // Operator strip should be visible after auth
     await expect(page.locator('.operator-strip')).toBeVisible();
 
-    await expect(page.getByRole('heading', { name: '學生名單與期初結餘' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '學生名單' })).toBeVisible();
     await expect(page.locator('.app')).toHaveCount(0);
     await expect(page.getByRole('tab')).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^(?!訂餐櫃台，回到櫃台).*(訂餐|繳費|送出訂單)/ })).toHaveCount(0);
