@@ -1324,6 +1324,48 @@ describe('CloudStudentsPage', () => {
       expect(screen.getByText(/已刪除帳號 001.*已退款 \$150/)).toBeInTheDocument();
     });
 
+    it('keeps showing the refunded account, not the older balance, when the list read after a recovered refund fails', async () => {
+      serverStudents = [account({ currentBalance: 150, revision: 5 })];
+      const refundOnServer = repository.createRefund.getMockImplementation()!;
+      repository.createRefund.mockImplementationOnce(async () => ({ ok: false, error: { code: 'UNKNOWN_RESULT', message: 'unknown' } }));
+      renderPage();
+      const dialog = await openDeleteDialog();
+      typeReason(dialog);
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+      fireEvent.click(await within(dialog).findByRole('button', { name: '查詢原命令結果' }));
+      expect(await within(dialog).findByText(/伺服器目前尚未找到這筆命令/)).toBeInTheDocument();
+      repository.createRefund.mockImplementationOnce(refundOnServer);
+      fireEvent.click(within(dialog).getByRole('button', { name: '以相同命令編號重試' }));
+      expect(await within(dialog).findByText(/已退款 \$150/)).toBeInTheDocument();
+      const confirm = within(dialog).getByRole('button', { name: '確認刪除' });
+      await waitFor(() => expect(confirm).toBeEnabled());
+
+      // The next server read fails: the dialog must not fall back to the account as it was before the refund.
+      repository.list.mockRejectedValueOnce({ code: 'OFFLINE', message: 'offline' });
+      fireEvent.click(confirm);
+      expect(await within(dialog).findByText(/伺服器名單尚未讀取完成/)).toBeInTheDocument();
+      expect(within(dialog).getByText(/已退款 \$150/)).toBeInTheDocument();
+      expect(dialog).not.toHaveTextContent('將退款');
+      expect(repository.createRefund).toHaveBeenCalledTimes(2);
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+    });
+
+    it('returns focus to the row menu of that student when the dialog is cancelled (#581 D3)', async () => {
+      serverStudents = [account({ currentBalance: 0 })];
+      renderPage();
+      const row = await screen.findByTestId('cloud-student-row-001');
+      openRowMenu(row);
+      const trigger = within(row).getByRole('button', { name: '刪除帳號' });
+      trigger.focus();
+      fireEvent.click(trigger);
+      const dialog = await screen.findByRole('dialog', { name: '刪除帳號 001' });
+      await within(dialog).findByText(/將移除刷臉綁定 \d+ 個/);
+      fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '刪除帳號 001' })).not.toBeInTheDocument());
+      const rowAfter = await screen.findByTestId('cloud-student-row-001');
+      await waitFor(() => expect(rowAfter.querySelector('details.cloud-students__more > summary')).toHaveFocus());
+    });
+
     it('blocks deleting an account in debt and asks to collect first', async () => {
       serverStudents = [account({ currentBalance: -90 })];
       renderPage();
