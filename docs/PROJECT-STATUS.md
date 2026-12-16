@@ -1,6 +1,6 @@
 # Project Status — Talented EasyOrder
 
-> **最後檢視：2026-12-15，main `d663ee7`。** 本文只記錄整體進度與里程碑；當前接手點與授權以 [DEVELOPMENT-HANDOFF](DEVELOPMENT-HANDOFF.md) 為準，驗證證據以 [ops evidence](ops/free-production-evidence.md) 為準。2026-10-28 以前的逐批 checkpoint 見本檔的 git 歷史。
+> **最後檢視：2026-12-16，main `04ed937`。** 本文只記錄整體進度與里程碑；當前接手點與授權以 [DEVELOPMENT-HANDOFF](DEVELOPMENT-HANDOFF.md) 為準，驗證證據以 [ops evidence](ops/free-production-evidence.md) 為準。2026-10-28 以前的逐批 checkpoint 見本檔的 git 歷史。
 
 ## 1. 產品與範圍
 
@@ -20,13 +20,13 @@ PC 晚餐櫃台雲端正式版：鍵盤為主、滑鼠為輔，每天一餐（�
 | 2026-12-03 – 12-08 | FaceOrder 刷臉訂餐串接 P0a–P7（[串接契約](superpowers/specs/faceorder-handoff-spec.md)；EasyOrder #742–#749，FaceOrder #5–#8）。 | 已合併；2026-12-08 實體平板於 `firebase-test` 驗收通過（契約 v1） |
 | 2026-12-08 – 12-09 | 契約 v2：取消綁定、櫃台移除連帶刪平板註冊、等待 10 秒（#760；FaceOrder #15）。 | 已合併並部署 `firebase-test` |
 | 2026-12-09 – 12-10 | 契約 v3：平板免輸入編號、綁定帶帳號編號、共用帳戶每人一份（#765、#767；FaceOrder FO-1 #17–#21）。 | 已合併並部署 `firebase-test`（`31d7e84`）；**v3 實機驗收待做** |
+| 2026-12-16 | 刪除帳號（退款、移除刷臉綁定、墓碑、代號可重用）與學生名單簡化（新增學生從 0 開始，移除停用、期初與缺號列）（#774、#775、#776）。 | 已合併；**尚未部署**，Owner 自行部署 `firebase-test` |
 
 ## 3. 未完成與暫緩
 
 - **待做：** FaceOrder 契約 v3 實體平板驗收。EasyOrder 端已部署 `firebase-test`；驗收前確認平板是 FO-1 P5 之後的建置，再由櫃台重綁既有註冊。部署順序見[串接契約 §3.11](superpowers/specs/faceorder-handoff-spec.md#311-v3-部署順序硬性-gate)，FaceOrder 端契約見其 `docs/SPEC.md`；驗收清單由 Owner 自行執行，不放在 repo。
 - **未啟動：** `firebase-production` 設定、部署與 P18 真實資料營運簽收。
 - **暫緩（2026-12-10 Owner 決定）：** FaceOrder P8 終態事件清理、P9 平板備份／還原；重評條件見 handoff。
-- **觀察中：** #769 nightly e2e 於 `d663ee7` 失敗一次，同 commit 12-11 至 12-14 的 nightly 均通過。
 
 ## 4. 維護方式
 
