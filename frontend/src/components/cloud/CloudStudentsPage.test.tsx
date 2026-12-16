@@ -1274,6 +1274,105 @@ describe('CloudStudentsPage', () => {
       expect(await screen.findByText(/已確認 刪除帳號 001 完成/)).toBeInTheDocument();
     });
 
+    it('reads the latest account from the server when the dialog opens and shows that balance, not the older list', async () => {
+      serverStudents = [account({ currentBalance: 150, revision: 5 })];
+      renderPage();
+      expect(await screen.findByTestId('cloud-student-row-001')).toHaveTextContent('$150');
+      // A face order on another device lowers the balance after the list was read.
+      serverStudents = [account({ currentBalance: 130, revision: 6 })];
+      const listReadsBeforeOpen = repository.list.mock.calls.length;
+      const dialog = await openDeleteDialog();
+
+      await waitFor(() => expect(dialog).toHaveTextContent('將退款 $130'));
+      expect(dialog).not.toHaveTextContent('將退款 $150');
+      expect(repository.list.mock.calls.length).toBeGreaterThan(listReadsBeforeOpen);
+      expect(repository.createRefund).not.toHaveBeenCalled();
+    });
+
+    it('stops before any command when the balance changed after the dialog showed it, then refunds the new amount on a second press', async () => {
+      serverStudents = [account({ currentBalance: 150, revision: 5 })];
+      renderPage();
+      const dialog = await openDeleteDialog();
+      await waitFor(() => expect(dialog).toHaveTextContent('將退款 $150'));
+      typeReason(dialog);
+      // Between opening the dialog and pressing confirm, a face order lowers the balance to 120.
+      serverStudents = [account({ currentBalance: 120, revision: 6 })];
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+
+      expect(await within(dialog).findByText(/結餘已變更為 \$120，請確認後再按一次/)).toBeInTheDocument();
+      expect(dialog).toHaveTextContent('將退款 $120');
+      expect(dialog).not.toHaveTextContent('將退款 $150');
+      expect(repository.readOpeningDay).not.toHaveBeenCalled();
+      expect(repository.createRefund).not.toHaveBeenCalled();
+      expect(faceRepository.removeBinding).not.toHaveBeenCalled();
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+      expect(screen.getByTestId('cloud-student-row-001')).toBeInTheDocument();
+
+      const confirm = within(dialog).getByRole('button', { name: '確認刪除' });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      fireEvent.click(confirm);
+      await waitFor(() => expect(repository.deleteStudent).toHaveBeenCalledTimes(1));
+      expect(repository.createRefund).toHaveBeenCalledTimes(1);
+      expect(repository.createRefund.mock.calls[0][0]).toMatchObject({ studentId: 'uuid-1', amount: 120, expectedStudentRevision: 6 });
+      expect(repository.deleteStudent.mock.calls[0][0]).toMatchObject({ studentId: 'uuid-1', expectedRevision: 7 });
+      // The refunded cash stays named on the page after the dialog closes, not replaced by the delete toast alone.
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '刪除帳號 001' })).not.toBeInTheDocument());
+      expect(screen.getByText(/已刪除帳號 001.*已退款 \$120/)).toBeInTheDocument();
+    });
+
+    it('stops before any command when the account went into debt after the dialog showed a refund', async () => {
+      serverStudents = [account({ currentBalance: 50, revision: 5 })];
+      renderPage();
+      const dialog = await openDeleteDialog();
+      await waitFor(() => expect(dialog).toHaveTextContent('將退款 $50'));
+      typeReason(dialog);
+      serverStudents = [account({ currentBalance: -20, revision: 6 })];
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+
+      expect(await within(dialog).findByText(/結餘已變更為/)).toBeInTheDocument();
+      expect(within(dialog).getByText('尚有欠款 20 元，請先收款再刪除')).toBeInTheDocument();
+      expect(dialog).not.toHaveTextContent('將退款');
+      expect(within(dialog).getByRole('button', { name: '確認刪除' })).toBeDisabled();
+      expect(repository.createRefund).not.toHaveBeenCalled();
+      expect(faceRepository.removeBinding).not.toHaveBeenCalled();
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+    });
+
+    it('sends an unknown refund result to recovery, retries it only with the same command ID, then skips the refund on the next press', async () => {
+      serverStudents = [account({ currentBalance: 150, revision: 5 })];
+      const refundOnServer = repository.createRefund.getMockImplementation()!;
+      repository.createRefund.mockImplementationOnce(async () => ({ ok: false, error: { code: 'UNKNOWN_RESULT', message: 'unknown' } }));
+      renderPage();
+      const dialog = await openDeleteDialog();
+      typeReason(dialog);
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+
+      expect(await within(dialog).findByText('結果確認中，請勿重複建立／修改。')).toBeInTheDocument();
+      expect(within(dialog).getByText(/上一步結果確認中/)).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: '確認刪除' })).toBeDisabled();
+      expect(faceRepository.removeBinding).not.toHaveBeenCalled();
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole('button', { name: '查詢原命令結果' }));
+      expect(await within(dialog).findByText(/伺服器目前尚未找到這筆命令/)).toBeInTheDocument();
+      repository.createRefund.mockImplementationOnce(refundOnServer);
+      fireEvent.click(within(dialog).getByRole('button', { name: '以相同命令編號重試' }));
+
+      await waitFor(() => expect(repository.createRefund).toHaveBeenCalledTimes(2));
+      expect(repository.createRefund.mock.calls[1][0]).toEqual(repository.createRefund.mock.calls[0][0]);
+      expect(await within(dialog).findByText(/已退款 \$150/)).toBeInTheDocument();
+      expect(dialog).not.toHaveTextContent('將退款');
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+
+      const confirm = within(dialog).getByRole('button', { name: '確認刪除' });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      fireEvent.click(confirm);
+      await waitFor(() => expect(repository.deleteStudent).toHaveBeenCalledTimes(1));
+      expect(repository.createRefund).toHaveBeenCalledTimes(2);
+      expect(repository.deleteStudent.mock.calls[0][0]).toMatchObject({ studentId: 'uuid-1', expectedRevision: 6 });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '刪除帳號 001' })).not.toBeInTheDocument());
+      expect(screen.getByText(/已刪除帳號 001.*已退款 \$150/)).toBeInTheDocument();
+    });
+
     it('blocks deleting an account in debt and asks to collect first', async () => {
       serverStudents = [account({ currentBalance: -90 })];
       renderPage();
