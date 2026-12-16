@@ -150,7 +150,7 @@ jobs:
           set -e
           if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
           exit "$count_check_status"
-      - name: P16b Rules allow/deny matrix for all 27 command kinds and operator accounts (demo-only Firestore Emulator)
+      - name: P16b Rules allow/deny matrix for all 28 command kinds and operator accounts (demo-only Firestore Emulator)
         if: needs.change-scope.outputs.docs_only != 'true'
         env:
           EASYORDER_REQUIRE_CLOUD_RULES_MATRIX: 'true'
