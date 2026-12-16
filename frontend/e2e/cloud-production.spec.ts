@@ -1532,6 +1532,192 @@ test.describe('P09a Cloud Payments and Counter Cash', () => {
   });
 });
 
+test.describe('P2 Cloud Student Delete', () => {
+  test.setTimeout(150000);
+  const DELETE_CODE = '061';
+  const DEBT_CODE = '062';
+  const OLD_NAME = '合成刪除甲';
+  const NEW_NAME = '合成新帳號乙';
+  const DEBT_NAME = '合成欠款丙';
+  const ENROLLMENT_ID = '6f0e2d1c-3b4a-4c5d-8e6f-7a8b9c0d1e2f';
+  const REASON = '合成資料：測試刪除帳號';
+
+  test.beforeEach(async () => {
+    await seedAccessLease({ ...VACANT_LEASE, updatedAt: new Date() });
+  });
+
+  test.afterEach(async () => {
+    await removeDocument('faceBindings', ENROLLMENT_ID).catch(() => undefined);
+    await seedAccessLease({ ...VACANT_LEASE, updatedAt: new Date() });
+  });
+
+  async function createStudent(page: import('@playwright/test').Page, code: string, name: string, opening: string) {
+    await settings(page, '學生');
+    await page.getByRole('button', { name: '新增學生' }).click();
+    const studentForm = page.getByRole('form', { name: '新增學生' });
+    await studentForm.getByLabel('學員編號').fill(code);
+    await studentForm.getByRole('textbox', { name: '姓名', exact: true }).fill(name);
+    await studentForm.getByRole('textbox', { name: /期初結餘（整數/ }).fill(opening);
+    await studentForm.getByRole('radio', { name: /沿用既有核對結餘/ }).check();
+    await studentForm.getByRole('button', { name: '建立學生' }).click();
+    await expect(page.getByTestId(`cloud-student-row-${code}`)).toContainText(name);
+  }
+
+  async function openDeleteDialog(page: import('@playwright/test').Page, code: string) {
+    const row = page.getByTestId(`cloud-student-row-${code}`);
+    await row.locator('details.cloud-students__more > summary').click();
+    await row.getByRole('button', { name: '刪除帳號' }).click();
+    const dialog = page.getByRole('dialog', { name: `刪除帳號 ${code}` });
+    await expect(dialog.getByText(/將移除刷臉綁定 \d+ 個/)).toBeVisible();
+    return dialog;
+  }
+
+  test('D11: refunds 150, removes the face binding and deletes the account; the code is reused and the report still finds the old name', async ({ browser }) => {
+    const today = taipeiToday();
+    const session = await openGoogleSession(browser, E2E_IDENTITIES.operatorA.email);
+    try {
+      const page = session.page;
+      await enterSystem(page);
+      await expect(page.locator('.operator-strip')).toBeVisible();
+
+      // 1. 今日營業日存在、開帳且未關帳（退款記在今天）
+      if ((await readAdminDocument('days', today))?.openingCash == null) {
+        await settings(page, '菜單與開帳');
+        const mainVendors = page.getByRole('main', { name: '雲端日期設定與供應商管理' });
+        await expect(mainVendors.getByRole('heading', { name: `${withWeekday(today)} 營業日` })).toBeVisible();
+        const createDayBtn = page.getByRole('button', { name: '建立空白營業日' });
+        if (await createDayBtn.isVisible().catch(() => false)) await createDayBtn.click();
+        const openingForm = mainVendors.getByRole('form', { name: `${today} 開帳現金` });
+        await openingForm.getByLabel(/開帳現金/).fill('1000');
+        await openingForm.getByRole('button', { name: /開帳金額/ }).click();
+        await expect(openingForm.getByText(/伺服器已確認開帳現金 NT\$ 1,000/)).toBeVisible();
+      }
+      expect((await readAdminDocument('days', today))?.status).not.toBe('closed');
+
+      // 2. 建立 061（期初 0），櫃台收款 150
+      await createStudent(page, DELETE_CODE, OLD_NAME, '0');
+      await page.getByRole('button', { name: '櫃台', exact: true }).click();
+      await expect(page.getByTestId('cloud-orders-loading')).toHaveCount(0);
+      await page.getByLabel('搜尋編號、姓名或別名').fill(DELETE_CODE);
+      await page.getByTestId(`search-result-${DELETE_CODE}`).click();
+      await page.getByRole('button', { name: '繳費' }).click();
+      await page.getByLabel('繳費金額（必填）').fill('150');
+      await page.getByTestId('submit-order-button').click();
+      await expect(page.getByText(new RegExp(`已確認 ${DELETE_CODE} ${OLD_NAME} 繳費 \\$150 完成`))).toBeVisible();
+      const oldId = String((await readAdminDocument('studentCodes', DELETE_CODE))?.studentId);
+      expect(await readAdminDocument('students', oldId)).toMatchObject({ currentBalance: 150, status: 'active' });
+
+      // 3. 綁一個刷臉（合成平板資料，直接寫入 Emulator）
+      await upsertDocument('faceBindings', ENROLLMENT_ID, {
+        schemaVersion: 1,
+        enrollmentId: ENROLLMENT_ID,
+        deviceUid: 'demo-face-device-p2',
+        label: '合成平板',
+        codeHint: DELETE_CODE,
+        requestedAt: new Date(),
+        faceRevision: 1,
+        bindingRevision: 2,
+        state: 'bound',
+        decisionLeaseEpoch: 1,
+        studentId: oldId,
+        studentCode: DELETE_CODE,
+        decidedAt: new Date(),
+      });
+
+      const before = (await readAdminDocument('days', today))!;
+      const beforeTotals = before.totals as Record<string, number>;
+      const beforeTransactions = await listAdminDocuments('transactions');
+
+      // 4. 學生頁刪除：對話框顯示退款 150 與 1 個綁定，理由必填
+      await settings(page, '學生');
+      const dialog = await openDeleteDialog(page, DELETE_CODE);
+      await expect(dialog).toContainText('將退款 $150');
+      await expect(dialog).toContainText('將移除刷臉綁定 1 個');
+      await expect(dialog).toContainText('刪除後此帳戶的交易不能再更正，要更正請先處理');
+      const confirm = dialog.getByRole('button', { name: '確認刪除' });
+      await expect(confirm).toBeDisabled();
+      await dialog.getByLabel('刪除理由（必填）').fill(REASON);
+      await confirm.click();
+      await expect(page.getByText(new RegExp(`已確認 刪除帳號 ${DELETE_CODE} 完成`))).toBeVisible({ timeout: 30_000 });
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId(`cloud-student-row-${DELETE_CODE}`)).toHaveCount(0);
+      await expect(page.getByText(/學生文件 \d+／500（含已刪除 [1-9]\d*）/)).toBeVisible();
+
+      // 5. 伺服器文件：退款 150 記在今天、帳戶 0 且已刪除、索引已刪、綁定 removed
+      const after = (await readAdminDocument('days', today))!;
+      expect(after.totals).toMatchObject({
+        accountRefunds: beforeTotals.accountRefunds + 150,
+        retainedReceipts: beforeTotals.retainedReceipts,
+        cashierIncome: beforeTotals.cashierIncome,
+        cashierExpense: beforeTotals.cashierExpense,
+      });
+      expect(await readAdminDocument('students', oldId)).toMatchObject({
+        status: 'deleted', currentBalance: 0, studentCode: DELETE_CODE, displayName: OLD_NAME,
+      });
+      expect(await readAdminDocument('studentCodes', DELETE_CODE)).toBeNull();
+      expect(await readAdminDocument('faceBindings', ENROLLMENT_ID)).toMatchObject({ state: 'removed', studentId: null, bindingRevision: 3 });
+      const added = (await listAdminDocuments('transactions')).filter(tx => !beforeTransactions.some(prior => prior.id === tx.id));
+      expect(added).toHaveLength(1);
+      expect(added[0]).toMatchObject({ type: 'refund', studentId: oldId, amount: 150, note: REASON, businessDate: today });
+
+      // 6. 櫃台：應有現金少 150；舊姓名搜尋不到、最近帳戶不列
+      await page.getByRole('button', { name: '櫃台', exact: true }).click();
+      await expect(page.getByTestId('cloud-orders-loading')).toHaveCount(0);
+      const expectedCash = Number(after.openingCash) + beforeTotals.retainedReceipts + beforeTotals.cashierIncome
+        - beforeTotals.cashierExpense - beforeTotals.accountRefunds - 150;
+      await expect(page.getByTestId('cloud-expected-cash')).toHaveText(`$${expectedCash}`);
+      await expect(page.getByTestId(`recent-item-${DELETE_CODE}`)).toHaveCount(0);
+      await page.getByLabel('搜尋編號、姓名或別名').fill(OLD_NAME);
+      await expect(page.getByText('沒有符合的帳戶')).toBeVisible();
+
+      // 7. 同編號建立新帳號
+      await createStudent(page, DELETE_CODE, NEW_NAME, '0');
+      const newId = String((await readAdminDocument('studentCodes', DELETE_CODE))?.studentId);
+      expect(newId).not.toBe(oldId);
+
+      // 8. 報表：舊姓名找到已刪除帳號（標示已刪除），選取後看到它的舊交易
+      await report(page);
+      await expect(page.getByTestId('report-ready')).toBeVisible({ timeout: 30_000 });
+      await page.getByLabel('搜尋帳戶').fill(DELETE_CODE);
+      await expect(page.getByRole('button', { name: `選取 ${NEW_NAME}（${DELETE_CODE}）` })).toBeVisible();
+      await page.getByLabel('搜尋帳戶').fill(OLD_NAME);
+      await page.getByRole('button', { name: `選取 ${OLD_NAME}（${DELETE_CODE}）（已刪除）` }).click();
+      await expect(page.getByTestId('report-ready')).toContainText(`帳戶 ${oldId}`, { timeout: 30_000 });
+      await expect(page.locator('.cloud-report__pager')).toContainText('全部 2 筆');
+
+      await release(page);
+      await expect(page.getByRole('button', { name: '使用 Google 登入' })).toBeVisible();
+    } finally {
+      await session.close();
+    }
+  });
+
+  test('D12: an account in debt cannot be deleted and the dialog asks to collect first', async ({ browser }) => {
+    const session = await openGoogleSession(browser, E2E_IDENTITIES.operatorA.email);
+    try {
+      const page = session.page;
+      await enterSystem(page);
+      await expect(page.locator('.operator-strip')).toBeVisible();
+
+      await createStudent(page, DEBT_CODE, DEBT_NAME, '-90');
+      const dialog = await openDeleteDialog(page, DEBT_CODE);
+      await expect(dialog.getByText('尚有欠款 90 元，請先收款再刪除')).toBeVisible();
+      await dialog.getByLabel('刪除理由（必填）').fill(REASON);
+      await expect(dialog.getByRole('button', { name: '確認刪除' })).toBeDisabled();
+      await dialog.getByRole('button', { name: '取消' }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId(`cloud-student-row-${DEBT_CODE}`)).toContainText(DEBT_NAME);
+      const debtId = String((await readAdminDocument('studentCodes', DEBT_CODE))?.studentId);
+      expect(await readAdminDocument('students', debtId)).toMatchObject({ status: 'active', currentBalance: -90 });
+
+      await release(page);
+      await expect(page.getByRole('button', { name: '使用 Google 登入' })).toBeVisible();
+    } finally {
+      await session.close();
+    }
+  });
+});
+
 test.describe('P11 Cloud Day Close', () => {
   test.setTimeout(120000);
 
