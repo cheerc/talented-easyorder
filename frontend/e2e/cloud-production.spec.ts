@@ -1203,7 +1203,7 @@ test.describe('P09a Cloud Payments and Counter Cash', () => {
       const expectedCash = beforeExpected - 100;
       await expect(page.getByTestId('cloud-expected-cash')).toHaveText(`$${expectedCash}`);
       await expect(page.getByTestId('cloud-account-refunds')).toHaveText(`$${beforeTotals.accountRefunds + 100}`);
-      await expect(page.getByTestId('recent-item-007')).toContainText('僅退款');
+      await expect(page.getByTestId('recent-item-007')).toContainText('繳費・退款');
 
       // 4. 重新整理後仍從伺服器讀回同樣的現金口徑
       await page.reload();

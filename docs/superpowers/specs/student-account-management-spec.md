@@ -51,7 +51,7 @@ Then there is no hard delete; 刪除帳號 (P2) refunds any positive balance, re
 
 Given a legacy account is `inactive`
 When the student page lists it
-Then it shows 已停用 with 恢復使用 (a `SetStudentStatus` → `active` command with a 1–500 character reason) and 刪除帳號; the counter search shows only active accounts.
+Then it shows 已停用 with 恢復使用 (a `SetStudentStatus` → `active` command with a 1–500 character reason) and 刪除帳號; the counter search still finds it, and selecting it allows only a payment.
 
 Given an account's opening needs a different amount
 When the operator looks for a way to change it
