@@ -142,13 +142,13 @@ describe('buildCloudMergedTransactions', () => {
 describe('cloud report search and summary', () => {
   it('matches current identifiers, aliases, and transaction-time names without rewriting snapshots', () => {
     const ids = searchCloudReportStudentIds(
-      [{ studentId: 'student-a', studentCode: '001', displayName: '新姓名', aliases: ['甲別名'] }],
+      [{ studentId: 'student-a', studentCode: '001', displayName: '新姓名', aliases: ['甲別名'], status: 'active' }],
       [{ studentId: 'student-a', studentNameSnapshot: '舊姓名' }],
       '舊姓名',
     );
     expect(ids).toEqual(['student-a']);
     expect(searchCloudReportStudentIds(
-      [{ studentId: 'student-a', studentCode: '001', displayName: '新姓名', aliases: ['甲別名'] }], [], '001',
+      [{ studentId: 'student-a', studentCode: '001', displayName: '新姓名', aliases: ['甲別名'], status: 'active' }], [], '001',
     )).toEqual(['student-a']);
   });
 

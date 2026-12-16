@@ -804,6 +804,30 @@ describe('CloudReportPage', () => {
     expect(option).toHaveValue('2026-10-19');
   });
 
+  it('P2: finds a deleted account by its old name, marks it （已刪除）, and still selects it to show its old transactions', async () => {
+    const withTombstone = {
+      ...report,
+      students: [
+        { studentId: 'student-a', studentCode: '001', displayName: '林小明', aliases: ['小明'], status: 'deleted' },
+        { studentId: 'student-b', studentCode: '001', displayName: '陳新生', aliases: [], status: 'active' },
+      ],
+    } as unknown as CloudLedgerReport;
+    mocks.readReport.mockImplementation(async input => ({ ...withTombstone, scope: { studentId: input.studentId } }));
+    mocks.readAuditRange.mockImplementation(async input => ({ ...audit, scope: { studentId: input.studentId } }));
+    render(<CloudReportPage db={{} as never} leaseEpoch={4} identityKey="operator-a:4:deleted-candidate" />);
+    await screen.findByTestId('report-ready');
+
+    fireEvent.change(screen.getByLabelText('搜尋帳戶'), { target: { value: '林小明' } });
+    const candidates = screen.getByLabelText('候選帳戶');
+    expect(within(candidates).getByRole('button', { name: '選取 林小明（001）（已刪除）' })).toHaveTextContent('林小明（001）（已刪除）');
+    fireEvent.change(screen.getByLabelText('搜尋帳戶'), { target: { value: '001' } });
+    expect(within(screen.getByLabelText('候選帳戶')).getByRole('button', { name: '選取 陳新生（001）' })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByLabelText('候選帳戶')).getByRole('button', { name: '選取 林小明（001）（已刪除）' }));
+    await waitFor(() => expect(mocks.readReport).toHaveBeenCalledWith(expect.objectContaining({ studentId: 'student-a' })));
+    await screen.findByText(/帳戶 student-a/);
+    expect(screen.getAllByText(/雞腿便當/).length).toBeGreaterThan(0);
+  });
+
   it('routes a date to day close and the selected account plus range to account history', async () => {
     const onOpenDayClose = vi.fn();
     const onOpenAccountHistory = vi.fn();

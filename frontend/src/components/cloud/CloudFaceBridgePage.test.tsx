@@ -239,6 +239,31 @@ describe('CloudFaceBridgePage', () => {
     await waitFor(() => expect(mocks.listBindings).toHaveBeenCalledTimes(2));
   });
 
+  it('P2: never offers a deleted account when binding; its freed code finds only the new account', async () => {
+    const user = userEvent.setup();
+    const deleted: CloudStudentRecord = { ...STUDENT_1, status: 'deleted', currentBalance: 0 };
+    const reused: CloudStudentRecord = {
+      ...STUDENT_1,
+      studentId: '55555555-5555-4555-8555-555555555555',
+      displayName: '合成新學生',
+    };
+    mocks.listCloudStudents.mockResolvedValue({ ...STUDENT_LIST, students: [deleted, reused, STUDENT_2] });
+    mocks.listBindings.mockResolvedValue([makeBinding({ label: '平板丁', codeHint: '001', bindingRevision: 1 })]);
+
+    render(<CloudFaceBridgePage db={mocks.db} leaseEpoch={7} identityKey="uid-a:7" />);
+
+    const input = await screen.findByRole('combobox', { name: /平板丁/ });
+    const row = input.closest('li') as HTMLElement;
+    await user.type(input, '001');
+    const options = await within(row).findAllByRole('option');
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveTextContent('合成新學生');
+    await user.clear(input);
+    await user.type(input, STUDENT_1.displayName);
+    expect(within(row).queryByRole('option')).toBeNull();
+    expect(within(row).getByText('沒有符合的帳戶')).toBeInTheDocument();
+  });
+
   it('allows binding to an inactive account with a visible warning in the confirmation dialog', async () => {
     const user = userEvent.setup();
     const pending = makeBinding({ label: '平板乙', codeHint: '003', bindingRevision: 1 });

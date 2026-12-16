@@ -1847,6 +1847,72 @@ describe('CloudOrdersPage', () => {
       expect(await screen.findByTestId('edit-transaction-modal')).toBeVisible();
       expect(window.localStorage.getItem(LEGACY_PENDING_KEY)).toBeNull();
     });
+
+    it('P2: freezes every correction of a deleted account, says why, sends nothing, and leaves it out of recent accounts', async () => {
+      repositoryMock.loadSnapshot.mockImplementation(async () => {
+        const created = repositoryMock.createPayment.mock.calls[0]?.[0] as { transactionId: string; commandId: string } | undefined;
+        if (!created) return snapshot();
+        return snapshot({
+          students: [{ ...mockStudent('s1', '001', '王小明', 0), status: 'deleted' }, mockStudent('s2', '002', '李小華', 50)],
+          day: { ...mockDay(), revision: 6 },
+          transactions: [
+            mockTx('tx-2', 's2', 'other', 60, 0, '炒麵'),
+            mockTx('tx-1', 's1', 'bento', 90, 100),
+            { ...paymentRow(created.transactionId, 200), lastCommandId: created.commandId },
+          ],
+        });
+      });
+      renderComponent();
+      await selectStudent('001');
+      fireEvent.click(screen.getByRole('button', { name: '繳費' }));
+      fireEvent.change(screen.getByLabelText(/繳費金額/), { target: { value: '200' } });
+      fireEvent.click(screen.getByTestId('submit-order-button'));
+      await screen.findByText(/繳費 \$200 完成/);
+      const created = repositoryMock.createPayment.mock.calls[0][0] as { transactionId: string };
+
+      const bar = await screen.findByTestId('undo-bar');
+      expect(screen.getByTestId('undo-button')).toBeDisabled();
+      expect(bar).toHaveTextContent('此帳戶已刪除，交易不能更正');
+      fireEvent.click(screen.getByTestId('undo-button'));
+
+      expect(screen.queryByTestId('recent-item-001')).toBeNull();
+      expect(screen.getByTestId('recent-item-002')).toBeInTheDocument();
+      const card = screen.getByTestId('selected-student-card').closest('.cloud-orders__account-card') as HTMLElement;
+      expect(within(card).getByRole('alert')).toHaveTextContent('此帳戶已刪除');
+      expect(screen.getByTestId('submit-order-button')).toBeDisabled();
+
+      fireEvent.click(screen.getByTestId('open-payment-details-button'));
+      const orderRow = within(await screen.findByTestId('detail-row-tx-1'));
+      expect(orderRow.getByRole('button', { name: '更正' })).toBeDisabled();
+      expect(orderRow.getByRole('button', { name: '取消' })).toBeDisabled();
+      const paymentRowEl = within(screen.getByTestId(`detail-row-${created.transactionId}`));
+      expect(paymentRowEl.getByRole('button', { name: '更正' })).toBeDisabled();
+      expect(paymentRowEl.getByRole('button', { name: '作廢' })).toBeDisabled();
+      expect(screen.getByTestId('payment-details-deleted-note')).toHaveTextContent('此帳戶已刪除，交易不能更正');
+      fireEvent.click(orderRow.getByRole('button', { name: '取消' }));
+
+      expect(screen.queryByTestId('edit-transaction-modal')).toBeNull();
+      expect(repositoryMock.mutateTransaction).not.toHaveBeenCalled();
+    });
+
+    it('P2: never offers a deleted account in the counter search; its freed code finds only the new account', async () => {
+      repositoryMock.loadSnapshot.mockResolvedValue(snapshot({
+        students: [
+          { ...mockStudent('s1', '001', '王小明', 0), status: 'deleted' },
+          mockStudent('s9', '001', '陳新生', 0),
+          mockStudent('s2', '002', '李小華', 50),
+        ],
+        transactions: [mockTx('tx-1', 's1', 'bento', 90, 100)],
+      }));
+      renderComponent();
+      const searchInput = await screen.findByLabelText('搜尋編號、姓名或別名');
+      fireEvent.change(searchInput, { target: { value: '王小明' } });
+      await waitFor(() => expect(screen.queryByTestId('search-result-001')).toBeNull());
+      fireEvent.change(searchInput, { target: { value: '001' } });
+      expect(await screen.findByTestId('search-result-001')).toHaveTextContent('陳新生');
+      expect(screen.getByTestId('search-result-001')).not.toHaveTextContent('王小明');
+      expect(screen.queryByTestId('recent-item-001')).toBeNull();
+    });
   });
 });
 
