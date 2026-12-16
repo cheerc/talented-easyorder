@@ -33,15 +33,10 @@ export interface CloudStudentsPageProps {
   onDraftCleared?: () => void;
 }
 
-type OpeningMode = '' | 'existing-balance' | 'new-student';
-
+/** P3: a new account needs only a code (prefilled) and a name; its balance starts at 0 on the go-live date. */
 interface CreateDraft {
   studentCode: string;
   displayName: string;
-  aliasesText: string;
-  amountText: string;
-  note: string;
-  openingMode: OpeningMode;
 }
 
 type PreparedCommand =
@@ -78,14 +73,9 @@ type PreparedCommand =
       studentId: string;
       studentCode: string;
       expectedRevision: number;
-      status: 'active' | 'inactive';
+      /** P3: the page only brings a legacy inactive account back; it no longer deactivates (the command stays). */
+      status: 'active';
       reason: string;
-    }
-  | {
-      kind: 'opening-day';
-      commandId: string;
-      studentCode: string;
-      dayId: string;
     }
   | {
       /** P2: the full refund before a delete (R3); the counter's `CreateRefund`, recovered like every command here. */
@@ -107,25 +97,7 @@ type PreparedCommand =
       studentCode: string;
       expectedRevision: number;
       reason: string;
-    }
-  | {
-      kind: 'opening';
-      commandId: string;
-      studentId: string;
-      studentCode: string;
-      dayId: string;
-      expectedStudentRevision: number;
-      expectedDayRevision: number;
-      amount: number;
-      note: string;
-      reason: string;
     };
-
-type OpeningDayView =
-  | { state: 'loading' }
-  | { state: 'missing' }
-  | { state: 'ready'; revision: number; status: 'open' | 'closed' | 'reopened' }
-  | { state: 'error'; message: string };
 
 type RecoveryPhase = 'submitting' | 'unknown' | 'checking' | 'receipt' | 'access-lost';
 
@@ -160,6 +132,8 @@ interface PageState {
   search: string;
   createOpen: boolean;
   createDraft: CreateDraft;
+  /** The code the create form was opened with; a draft that still holds only this code is not dirty. */
+  createSuggestedCode: string;
   editingId: string | null;
   editDisplayName: string;
   editAliasesText: string;
@@ -168,11 +142,6 @@ interface PageState {
   codeStudent: CloudStudentRecord | null;
   changeCodeValue: string;
   changeCodeReason: string;
-  openingStudent: CloudStudentRecord | null;
-  openingAmountText: string;
-  openingNote: string;
-  openingReason: string;
-  openingDay: OpeningDayView;
   recovery: RecoveryState | null;
   /**
    * P2 刪除帳號 dialog. Not a draft: it stays open across the refund's receipt so the operator can continue, and only an
@@ -229,14 +198,21 @@ interface StudentCommandOperation {
 const MAX_STUDENT_DOCUMENTS = 500;
 const STUDENT_DOCUMENTS_WARNING = 450;
 
-const freshCreateDraft = (): CreateDraft => ({
-  studentCode: '',
-  displayName: '',
-  aliasesText: '',
-  amountText: '',
-  note: '',
-  openingMode: '',
-});
+const freshCreateDraft = (studentCode = ''): CreateDraft => ({ studentCode, displayName: '' });
+
+/** P3: the smallest code no live account uses (a deleted account frees its code), in the stored normalized form. */
+function smallestFreeStudentCode(students: readonly CloudStudentRecord[]): string {
+  const used = new Set<number>();
+  for (const student of students) {
+    if (student.status === 'deleted') continue;
+    const value = Number(student.studentCode);
+    if (Number.isSafeInteger(value)) used.add(value);
+  }
+  let code = 1;
+  while (used.has(code)) code += 1;
+  if (code > 999_999) return '';
+  return code < 1000 ? String(code).padStart(3, '0') : String(code);
+}
 
 function freezePreparedCommand(command: PreparedCommand): PreparedCommand {
   const copy = JSON.parse(JSON.stringify(command)) as PreparedCommand;
@@ -281,10 +257,6 @@ function intentFor(command: PreparedCommand, leaseEpoch: number): CloudStudentCo
       expectedRevision: command.expectedRevision, status: command.status, reason: command.reason,
     },
   };
-  if (command.kind === 'opening-day') return {
-    kind: 'ensure-day',
-    input: { commandId: command.commandId, leaseEpoch, dayId: command.dayId },
-  };
   if (command.kind === 'refund') return {
     kind: 'refund',
     input: {
@@ -293,19 +265,11 @@ function intentFor(command: PreparedCommand, leaseEpoch: number): CloudStudentCo
       expectedDayRevision: command.expectedDayRevision, amount: command.amount, reason: command.reason,
     },
   };
-  if (command.kind === 'delete') return {
+  return {
     kind: 'delete',
     input: {
       commandId: command.commandId, leaseEpoch, studentId: command.studentId,
       expectedRevision: command.expectedRevision, reason: command.reason,
-    },
-  };
-  return {
-    kind: 'correct-opening',
-    input: {
-      commandId: command.commandId, leaseEpoch, studentId: command.studentId, dayId: command.dayId,
-      expectedStudentRevision: command.expectedStudentRevision, expectedDayRevision: command.expectedDayRevision,
-      amount: command.amount, note: command.note, reason: command.reason,
     },
   };
 }
@@ -324,6 +288,7 @@ const initialPageState = (identityKey: string, scopeVersion = 0): PageState => (
   search: '',
   createOpen: false,
   createDraft: freshCreateDraft(),
+  createSuggestedCode: '',
   editingId: null,
   editDisplayName: '',
   editAliasesText: '',
@@ -332,22 +297,18 @@ const initialPageState = (identityKey: string, scopeVersion = 0): PageState => (
   codeStudent: null,
   changeCodeValue: '',
   changeCodeReason: '',
-  openingStudent: null,
-  openingAmountText: '',
-  openingNote: '',
-  openingReason: '',
-  openingDay: { state: 'loading' },
   recovery: null,
   deleteDialog: null,
 });
 
 function clearDrafts(): Pick<PageState,
-  'search' | 'createOpen' | 'createDraft' | 'editingId' | 'editDisplayName' | 'editAliasesText' | 'statusStudent' | 'statusReason' | 'codeStudent' | 'changeCodeValue' | 'changeCodeReason'
-  | 'openingStudent' | 'openingAmountText' | 'openingNote' | 'openingReason' | 'openingDay'> {
+  'search' | 'createOpen' | 'createDraft' | 'createSuggestedCode' | 'editingId' | 'editDisplayName' | 'editAliasesText' | 'statusStudent' | 'statusReason'
+  | 'codeStudent' | 'changeCodeValue' | 'changeCodeReason'> {
   return {
     search: '',
     createOpen: false,
     createDraft: freshCreateDraft(),
+    createSuggestedCode: '',
     editingId: null,
     editDisplayName: '',
     editAliasesText: '',
@@ -356,11 +317,6 @@ function clearDrafts(): Pick<PageState,
     codeStudent: null,
     changeCodeValue: '',
     changeCodeReason: '',
-    openingStudent: null,
-    openingAmountText: '',
-    openingNote: '',
-    openingReason: '',
-    openingDay: { state: 'loading' },
   };
 }
 
@@ -416,93 +372,13 @@ function isAuthorizationLoss(error: unknown): boolean {
   return ['LEASE_LOST', 'UNAUTHORIZED', 'ACCESS_BUSY'].includes(errorCode(error));
 }
 
-function parseOpeningAmount(text: string): number | null {
-  if (!/^-?\d+$/.test(text)) return null;
-  const amount = Number(text);
-  if (!Number.isSafeInteger(amount) || amount < -1_000_000_000 || amount > 1_000_000_000) return null;
-  return amount === 0 ? 0 : amount;
-}
-
 function commandLabel(command: PreparedCommand): string {
   if (command.kind === 'create') return `新增 ${command.studentCode}`;
   if (command.kind === 'edit') return `修改 ${command.studentCode}`;
   if (command.kind === 'code') return `改編號 ${command.studentCode} → ${command.newStudentCode}`;
-  if (command.kind === 'opening-day') return `建立期初日營業日 ${command.dayId}（${command.studentCode} 期初更正前置）`;
-  if (command.kind === 'opening') return `更正 ${command.studentCode} 期初為 ${formatAccountBalanceText(command.amount)}`;
   if (command.kind === 'refund') return `退款 ${command.studentCode} ${formatAccountBalanceText(command.amount)}（刪除帳號前）`;
   if (command.kind === 'delete') return `刪除帳號 ${command.studentCode}`;
-  return command.status === 'inactive' ? `停用 ${command.studentCode}` : `恢復 ${command.studentCode}`;
-}
-
-interface OpeningCorrectionFormProps {
-  student: CloudStudentRecord;
-  day: OpeningDayView;
-  amountText: string;
-  note: string;
-  reason: string;
-  busy: boolean;
-  onAmountChange: (value: string) => void;
-  onNoteChange: (value: string) => void;
-  onReasonChange: (value: string) => void;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
-  onEnsureDay: () => void;
-  onRetryDay: () => void;
-  onCancel: () => void;
-}
-
-function OpeningCorrectionForm({
-  student, day, amountText, note, reason, busy,
-  onAmountChange, onNoteChange, onReasonChange, onSubmit, onEnsureDay, onRetryDay, onCancel,
-}: OpeningCorrectionFormProps) {
-  const dayId = student.openingBalance.asOfDate;
-  const amount = parseOpeningAmount(amountText);
-  const nextBalance = amount === null ? null : student.currentBalance - student.openingBalance.amount + amount;
-  const cancel = <button type="button" className="cloud-students__secondary" onClick={onCancel} disabled={busy}>取消</button>;
-
-  if (day.state !== 'ready' || day.status === 'closed') {
-    return (
-      <div className="cloud-students__status-form cloud-students__opening-form" role="group" aria-label={`更正期初 ${student.studentCode}`}>
-        <p>更正期初（期初日 {dayId}）</p>
-        {day.state === 'loading' && <span role="status">正在向伺服器確認期初日營業日…</span>}
-        {day.state === 'error' && <span role="alert">{day.message}</span>}
-        {day.state === 'missing' && (
-          <span>期初日 {dayId} 還沒有營業日資料。期初更正會記在期初日，請先建立該營業日；建立營業日不影響現金。</span>
-        )}
-        {day.state === 'ready' && (
-          <span role="alert">期初日 {dayId} 已關帳。請先到「日結」頁填寫原因重開該日，更正期初後再重新關帳。</span>
-        )}
-        <div className="cloud-students__actions">
-          {day.state === 'missing' && (
-            <button type="button" className="cloud-students__primary" onClick={onEnsureDay} disabled={busy}>先建立營業日 {dayId}</button>
-          )}
-          {(day.state === 'error' || day.state === 'ready') && (
-            <button type="button" className="cloud-students__secondary" onClick={onRetryDay} disabled={busy}>重新確認營業日</button>
-          )}
-          {cancel}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <form className="cloud-students__status-form cloud-students__opening-form" aria-label={`更正期初 ${student.studentCode}`} onSubmit={onSubmit}>
-      <p>更正期初（期初日 {dayId} 不變）</p>
-      <label>期初結餘（整數新臺幣）<input className="cloud-students__input cloud-students__mono" type="text" inputMode="numeric" value={amountText} onChange={event => onAmountChange(event.target.value)} disabled={busy} /></label>
-      <label>期初備註（選填，最多 500 字）<input className="cloud-students__input" value={note} maxLength={500} onChange={event => onNoteChange(event.target.value)} disabled={busy} /></label>
-      <label>更正原因（必填）<textarea className="cloud-students__input" rows={2} maxLength={500} value={reason} onChange={event => onReasonChange(event.target.value)} disabled={busy} /></label>
-      <dl className="cloud-students__opening-preview" aria-label="期初更正預覽">
-        <dt>期初</dt>
-        <dd><CloudAccountBalance amount={student.openingBalance.amount} /> → {amount === null ? '（金額未完成）' : <CloudAccountBalance amount={amount} />}</dd>
-        <dt>目前結餘</dt>
-        <dd><CloudAccountBalance amount={student.currentBalance} /> → {nextBalance === null ? '（金額未完成）' : <CloudAccountBalance amount={nextBalance} />}</dd>
-      </dl>
-      <small>只調整這位學生的期初與目前結餘，不影響今日現金，也不改期初日。</small>
-      <div className="cloud-students__actions">
-        <button type="submit" className="cloud-students__primary" disabled={busy}>確認更正期初</button>
-        {cancel}
-      </div>
-    </form>
-  );
+  return `恢復使用 ${command.studentCode}`;
 }
 
 export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationStateChange, onDraftCleared }: CloudStudentsPageProps) {
@@ -518,7 +394,6 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
   const listRequestRef = useRef(0);
   const revokedIdentityRef = useRef<string | null>(null);
   const pendingCommandIdRef = useRef<string | null>(null);
-  const openingDayRequestRef = useRef(0);
   const operationRef = useRef<StudentCommandOperation | null>(null);
   /** P2: one delete flow at a time; a second press while it runs does nothing. */
   const deleteRunningRef = useRef(false);
@@ -534,7 +409,6 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
     operationRef.current = null;
     generationRef.current += 1;
     listRequestRef.current += 1;
-    openingDayRequestRef.current += 1;
     revokedIdentityRef.current = null;
     pendingCommandIdRef.current = null;
     scopeRef.current = { db, uid: currentUid, identityKey, leaseEpoch, version: scopeRef.current.version + 1 };
@@ -710,7 +584,6 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
           recovery: confirmsPending ? null : previous.recovery,
           toast: confirmsPending
             ? `已確認 ${confirmedCommand ? commandLabel(confirmedCommand) : '學生操作'} 完成${
-              confirmedCommand?.kind === 'opening-day' ? '。請再按該學生的「更正期初」繼續' : ''}${
               refundedBeforeDelete !== null ? `（已退款 ${formatAccountBalanceText(refundedBeforeDelete)}）` : ''}`
             : previous.toast,
         };
@@ -1051,40 +924,19 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       setPageState(previous => ({ ...previous, actionError: '姓名必須為 1 至 100 字。' }));
       return;
     }
-    const aliases = validateAliases(draft.aliasesText);
-    if (!aliases.ok) {
-      setPageState(previous => ({ ...previous, actionError: aliases.message }));
-      return;
-    }
-    if (draft.amountText === '' || !/^-?\d+$/.test(draft.amountText)) {
-      setPageState(previous => ({ ...previous, actionError: '期初結餘必須明確輸入整數；沒有結餘請輸入 0。' }));
-      return;
-    }
-    const parsedAmount = Number(draft.amountText);
-    if (!Number.isSafeInteger(parsedAmount) || parsedAmount < -1_000_000_000 || parsedAmount > 1_000_000_000) {
-      setPageState(previous => ({ ...previous, actionError: '期初結餘限 -1,000,000,000 至 1,000,000,000 元的整數。' }));
-      return;
-    }
-    if (draft.note.length > 500) {
-      setPageState(previous => ({ ...previous, actionError: '期初備註不得超過 500 字。' }));
-      return;
-    }
-    if (!draft.openingMode) {
-      setPageState(previous => ({ ...previous, actionError: '請選擇期初結餘沿用既有餘額，或建立新學生。' }));
-      return;
-    }
-    const asOfDate = draft.openingMode === 'existing-balance' ? page.snapshot.goLiveDate : clientTaipeiDate();
     const commandId = makeCommandId();
     if (!commandId) return;
     const studentId = makeCommandId() ?? `student-${commandId}`;
+    // P3: every new account starts at 0 on the go-live date (Rules allow exactly that date); a different starting
+    // balance is recorded at the counter as a payment, an order or a refund.
     void runPreparedCommand({
       kind: 'create',
       commandId,
       studentId,
       studentCode,
       displayName,
-      aliases: aliases.aliases,
-      openingBalance: { amount: parsedAmount === 0 ? 0 : parsedAmount, asOfDate, note: draft.note },
+      aliases: [],
+      openingBalance: { amount: 0, asOfDate: page.snapshot.goLiveDate, note: '' },
     });
   };
 
@@ -1390,10 +1242,10 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
   const submitStatus = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const student = page.statusStudent;
-    if (operationRef.current || !student || page.recovery || !page.snapshot) return;
+    if (operationRef.current || !student || student.status !== 'inactive' || page.recovery || !page.snapshot) return;
     const reason = page.statusReason.trim();
     if (!reason || reason.length > 500) {
-      setPageState(previous => ({ ...previous, actionError: '請輸入具體的停用或恢復原因（最多 500 字）。' }));
+      setPageState(previous => ({ ...previous, actionError: '請輸入具體的恢復使用原因（1 至 500 字）。' }));
       return;
     }
     const commandId = makeCommandId();
@@ -1404,112 +1256,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       studentId: student.studentId,
       studentCode: student.studentCode,
       expectedRevision: student.revision,
-      status: student.status === 'active' ? 'inactive' : 'active',
-      reason,
-    });
-  };
-
-  const beginOpening = async (student: CloudStudentRecord) => {
-    const key = identityKey;
-    const generation = generationRef.current;
-    const requestId = ++openingDayRequestRef.current;
-    const dayId = student.openingBalance.asOfDate;
-    setPageState(previous => ({
-      ...previous,
-      actionError: '',
-      openingStudent: student,
-      openingAmountText: String(student.openingBalance.amount),
-      openingNote: student.openingBalance.note,
-      openingReason: '',
-      openingDay: { state: 'loading' },
-    }));
-    const stillWanted = (previous: PageState) => requestId === openingDayRequestRef.current
-      && previous.openingStudent?.studentId === student.studentId;
-    try {
-      const day = await repository.readOpeningDay(dayId);
-      if (!isCurrent(key, generation)) return;
-      updateFor(key, generation, previous => (stillWanted(previous) ? {
-        ...previous,
-        openingDay: day ? { state: 'ready', revision: day.revision, status: day.status } : { state: 'missing' },
-      } : previous));
-    } catch (error) {
-      if (!isCurrent(key, generation)) return;
-      if (isAuthorizationLoss(error)) {
-        revokeAuthorization(key, generation, null, error);
-        return;
-      }
-      updateFor(key, generation, previous => (stillWanted(previous) ? {
-        ...previous,
-        openingDay: { state: 'error', message: `無法確認期初日營業日。${displayError(error)}` },
-      } : previous));
-    }
-  };
-
-  const closeOpening = () => {
-    openingDayRequestRef.current += 1;
-    setPageState(previous => ({
-      ...previous,
-      openingStudent: null,
-      openingAmountText: '',
-      openingNote: '',
-      openingReason: '',
-      openingDay: { state: 'loading' },
-      actionError: '',
-    }));
-  };
-
-  const submitOpeningDay = () => {
-    const student = page.openingStudent;
-    if (operationRef.current || !student || page.recovery || !page.snapshot || page.openingDay.state !== 'missing') return;
-    const commandId = makeCommandId();
-    if (!commandId) return;
-    void runPreparedCommand({
-      kind: 'opening-day',
-      commandId,
-      studentCode: student.studentCode,
-      dayId: student.openingBalance.asOfDate,
-    });
-  };
-
-  const submitOpening = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const student = page.openingStudent;
-    const day = page.openingDay;
-    if (operationRef.current || !student || page.recovery || !page.snapshot || day.state !== 'ready') return;
-    if (day.status === 'closed') {
-      setPageState(previous => ({ ...previous, actionError: '期初日已關帳，請先到「日結」頁填寫原因重開該日，再更正期初。' }));
-      return;
-    }
-    const amount = parseOpeningAmount(page.openingAmountText);
-    if (amount === null) {
-      setPageState(previous => ({ ...previous, actionError: '期初結餘限 -1,000,000,000 至 1,000,000,000 元的整數；沒有結餘請輸入 0。' }));
-      return;
-    }
-    if (page.openingNote.length > 500) {
-      setPageState(previous => ({ ...previous, actionError: '期初備註不得超過 500 字。' }));
-      return;
-    }
-    if (amount === student.openingBalance.amount && page.openingNote === student.openingBalance.note) {
-      setPageState(previous => ({ ...previous, actionError: '期初金額與備註都沒有變更，無需更正。' }));
-      return;
-    }
-    const reason = page.openingReason.trim();
-    if (!reason || reason.length > 500) {
-      setPageState(previous => ({ ...previous, actionError: '請輸入具體的期初更正原因（1 至 500 字）。' }));
-      return;
-    }
-    const commandId = makeCommandId();
-    if (!commandId) return;
-    void runPreparedCommand({
-      kind: 'opening',
-      commandId,
-      studentId: student.studentId,
-      studentCode: student.studentCode,
-      dayId: student.openingBalance.asOfDate,
-      expectedStudentRevision: student.revision,
-      expectedDayRevision: day.revision,
-      amount,
-      note: page.openingNote,
+      status: 'active',
       reason,
     });
   };
@@ -1648,74 +1395,27 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
     });
   }, [liveStudents]);
 
-  type DisplayRow =
-    | { type: 'student'; student: CloudStudentRecord }
-    | { type: 'gap'; startCode: string; endCode: string; count: number; prefillCode: string };
-
-  const displayRows = useMemo((): DisplayRow[] => {
+  const displayRows = useMemo((): CloudStudentRecord[] => {
     const query = page.search.trim().toLocaleLowerCase();
-    if (query) {
-      return sortedStudents
-        .filter(student => [student.studentCode, student.displayName, ...student.aliases]
-          .some(value => value.toLocaleLowerCase().includes(query)))
-        .map(student => ({ type: 'student', student }));
-    }
-
-    if (sortedStudents.length === 0) return [];
-
-    const studentByCode = new Map<number, CloudStudentRecord>();
-    const nonNumericStudents: CloudStudentRecord[] = [];
-    let maxCode = 0;
-    for (const student of sortedStudents) {
-      const num = parseInt(student.studentCode, 10);
-      if (Number.isFinite(num)) {
-        studentByCode.set(num, student);
-        if (num > maxCode) maxCode = num;
-      } else {
-        nonNumericStudents.push(student);
-      }
-    }
-
-    const rows: DisplayRow[] = [];
-    let n = 1;
-    while (n <= maxCode) {
-      if (studentByCode.has(n)) {
-        rows.push({ type: 'student', student: studentByCode.get(n)! });
-        n += 1;
-      } else {
-        const gapStart = n;
-        while (n <= maxCode && !studentByCode.has(n)) {
-          n += 1;
-        }
-        const gapEnd = n - 1;
-        const count = gapEnd - gapStart + 1;
-        const startCode = gapStart < 1000 ? String(gapStart).padStart(3, '0') : String(gapStart);
-        const endCode = gapEnd < 1000 ? String(gapEnd).padStart(3, '0') : String(gapEnd);
-        rows.push({
-          type: 'gap',
-          startCode,
-          endCode,
-          count,
-          prefillCode: startCode,
-        });
-      }
-    }
-    for (const student of nonNumericStudents) {
-      rows.push({ type: 'student', student });
-    }
-    return rows;
+    if (!query) return sortedStudents;
+    return sortedStudents.filter(student => [student.studentCode, student.displayName, ...student.aliases]
+      .some(value => value.toLocaleLowerCase().includes(query)));
   }, [sortedStudents, page.search]);
 
-  const visibleStudentCount = displayRows.filter(r => r.type === 'student').length;
+  const visibleStudentCount = displayRows.length;
 
-  const openCreate = (studentCode?: string) => {
+  const openCreate = () => {
     setCreateDiscardPending(false);
-    setPageState(previous => ({
-      ...previous,
-      createOpen: true,
-      actionError: '',
-      ...(studentCode === undefined ? {} : { createDraft: { ...freshCreateDraft(), studentCode } }),
-    }));
+    setPageState(previous => {
+      const suggested = smallestFreeStudentCode(previous.snapshot?.students ?? []);
+      return {
+        ...previous,
+        createOpen: true,
+        actionError: '',
+        createDraft: freshCreateDraft(suggested),
+        createSuggestedCode: suggested,
+      };
+    });
   };
 
   const closeCreate = () => {
@@ -1724,9 +1424,10 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       ...previous,
       createOpen: false,
       createDraft: freshCreateDraft(),
+      createSuggestedCode: '',
       actionError: '',
     }));
-    if (!page.editingId && !page.statusStudent && !page.codeStudent && !page.openingStudent) onDraftCleared?.();
+    if (!page.editingId && !page.statusStudent && !page.codeStudent) onDraftCleared?.();
   };
 
   const requestCreateClose = () => {
@@ -1735,7 +1436,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       setCreateDiscardPending(false);
       return;
     }
-    if (Object.values(page.createDraft).some(value => value !== '')) {
+    if (page.createDraft.displayName.trim() !== '' || page.createDraft.studentCode !== page.createSuggestedCode) {
       setCreateDiscardPending(true);
       return;
     }
@@ -1821,7 +1522,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       <CommandProgress active={progressActive} />
       <header className="cloud-students__header">
         <div>
-          <h1>學生名單與期初結餘 <HelpTip label="名單規則說明">名單由伺服器完整載入。期初結餘在新增學生時建立；之後只能以「更正期初」修改金額與備註，期初日不變，並須填寫原因。</HelpTip></h1>
+          <h1>學生名單 <HelpTip label="名單規則說明">名單由伺服器完整載入。新增的學生結餘從 0 開始；要改變結餘，請到櫃台記收款、訂餐或退款。</HelpTip></h1>
         </div>
         <div className="cloud-students__header-actions">
           <button
@@ -1849,7 +1550,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
         </Callout>
       )}
       {page.notice && <div className="cloud-students__notice" role="status">{page.notice}</div>}
-      <Toast message={page.toast} durationMs={/更正期初/.test(page.toast) ? 8000 : 4000} />
+      <Toast message={page.toast} durationMs={4000} />
 
       {!page.createOpen && !page.deleteDialog && recoveryPanel}
 
@@ -1888,131 +1589,81 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
               <div className="cloud-students__table-wrap">
                 <table className="dt">
                   <thead>
-                    <tr><th>編號</th><th>姓名與別名</th><th>狀態</th><th className="dt-num">目前結餘</th><th>期初資料</th><th>操作</th></tr>
+                    <tr><th>編號</th><th>姓名與別名</th><th>狀態</th><th className="dt-num">目前結餘</th><th>操作</th></tr>
                   </thead>
                   <tbody>
-                    {displayRows.map(row => {
-                      if (row.type === 'gap') {
-                        return (
-                          <tr
-                            key={`gap-${row.startCode}-${row.endCode}`}
-                            className="cloud-students__gap-row"
-                            data-testid={`cloud-student-gap-${row.startCode}`}
-                            tabIndex={0}
-                            onClick={() => openCreate(row.prefillCode)}
-                            onKeyDown={event => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault();
-                                openCreate(row.prefillCode);
-                              }
-                            }}
-                          >
-                            <td colSpan={6}>
-                              {row.count === 1 ? `${row.startCode} 尚無人使用` : `${row.startCode}–${row.endCode} 尚無人使用（${row.count} 個號碼）`}
-                              <span className="cloud-students__gap-hint">（點擊填入新增表單）</span>
-                            </td>
-                          </tr>
-                        );
-                      }
-                      const student = row.student;
-                      return (
-                        <tr key={student.studentId} data-testid={`cloud-student-row-${student.studentCode}`}>
-                          <td className="cloud-students__mono">{student.studentCode}</td>
-                          <td>
-                            {page.editingId === student.studentId ? (
-                              <form className="cloud-students__edit-form" aria-label={`編輯學生 ${student.studentCode}`} onSubmit={event => submitEdit(event, student)}>
-                                <label>姓名<input className="cloud-students__input" value={page.editDisplayName} maxLength={100} onChange={event => setPageState(previous => ({ ...previous, editDisplayName: event.target.value }))} disabled={busy} /></label>
-                                <label>別名<textarea className="cloud-students__input" rows={2} value={page.editAliasesText} onChange={event => setPageState(previous => ({ ...previous, editAliasesText: event.target.value }))} disabled={busy} /></label>
-                                <div className="cloud-students__actions">
-                                  <button type="submit" className="cloud-students__primary" disabled={busy}>儲存姓名與別名</button>
-                                  <button type="button" className="cloud-students__secondary" onClick={() => setPageState(previous => ({ ...previous, editingId: null, actionError: '' }))} disabled={busy}>取消</button>
-                                </div>
-                              </form>
-                            ) : (
-                              <>
-                                <strong>{student.displayName}</strong>
-                                {student.aliases.length > 0 && <div className="cloud-students__aliases">別名：{student.aliases.join('、')}</div>}
-                              </>
-                            )}
-                          </td>
-                          <td>
-                            <StatusBadge variant={student.status === 'active' ? 'ok' : 'neutral'} className={`cloud-students__status cloud-students__status--${student.status}`}>
-                              {student.status === 'active' ? '使用中' : '已停用'}
-                            </StatusBadge>
-                          </td>
-                          <td className="cloud-students__balance dt-num"><CloudAccountBalance amount={student.currentBalance} /></td>
-                          <td>
-                            <details className="cloud-students__opening-details">
-                              <summary>查看期初資料</summary>
-                              <dl>
-                                <dt>期初結餘</dt><dd><CloudAccountBalance amount={student.openingBalance.amount} /></dd>
-                                <dt>期初日期</dt><dd>{student.openingBalance.asOfDate}</dd>
-                                <dt>期初備註</dt><dd>{student.openingBalance.note || '（無）'}</dd>
-                              </dl>
-                            </details>
-                          </td>
-                          <td>
-                            {page.codeStudent?.studentId === student.studentId ? (
-                              <form className="cloud-students__code-form" aria-label={`改編號 ${student.studentCode}`} onSubmit={submitChangeCode}>
-                                <p>修改編號（原編號 {student.studentCode}）</p>
-                                <label>新編號<input className="cloud-students__input cloud-students__mono" value={page.changeCodeValue} maxLength={6} placeholder="例如 015" onChange={event => setPageState(previous => ({ ...previous, changeCodeValue: event.target.value }))} disabled={busy} /></label>
-                                <label>改號原因（必填）<textarea className="cloud-students__input" rows={2} maxLength={500} value={page.changeCodeReason} onChange={event => setPageState(previous => ({ ...previous, changeCodeReason: event.target.value }))} disabled={busy} /></label>
-                                <div className="cloud-students__actions">
-                                  <button type="submit" className="cloud-students__primary" disabled={busy}>確認改號</button>
-                                  <button type="button" className="cloud-students__secondary" onClick={() => setPageState(previous => ({ ...previous, codeStudent: null, changeCodeValue: '', changeCodeReason: '', actionError: '' }))} disabled={busy}>取消</button>
-                                </div>
-                              </form>
-                            ) : page.openingStudent?.studentId === student.studentId ? (
-                              <OpeningCorrectionForm
-                                student={student}
-                                day={page.openingDay}
-                                amountText={page.openingAmountText}
-                                note={page.openingNote}
-                                reason={page.openingReason}
-                                busy={busy}
-                                onAmountChange={value => setPageState(previous => ({ ...previous, openingAmountText: value }))}
-                                onNoteChange={value => setPageState(previous => ({ ...previous, openingNote: value }))}
-                                onReasonChange={value => setPageState(previous => ({ ...previous, openingReason: value }))}
-                                onSubmit={submitOpening}
-                                onEnsureDay={submitOpeningDay}
-                                onRetryDay={() => void beginOpening(student)}
-                                onCancel={closeOpening}
-                              />
-                            ) : page.statusStudent?.studentId === student.studentId ? (
-                              <form className="cloud-students__status-form" aria-label={`${student.status === 'active' ? '停用' : '恢復'}學生 ${student.studentCode}`} onSubmit={submitStatus}>
-                                <p>{student.status === 'active' ? '確認停用這位學生？' : '確認恢復這位學生？'}</p>
-                                <label>原因（必填）<textarea className="cloud-students__input" rows={2} maxLength={500} value={page.statusReason} onChange={event => setPageState(previous => ({ ...previous, statusReason: event.target.value }))} disabled={busy} /></label>
-                                <div className="cloud-students__actions">
-                                  <button type="submit" className="cloud-students__primary" disabled={busy}>{student.status === 'active' ? '確認停用' : '確認恢復'}</button>
-                                  <button type="button" className="cloud-students__secondary" onClick={() => setPageState(previous => ({ ...previous, statusStudent: null, statusReason: '', actionError: '' }))} disabled={busy}>取消</button>
-                                </div>
-                              </form>
-                            ) : (
-                              <div className="cloud-students__row-actions">
-                                <button type="button" className="cloud-students__secondary" onClick={() => beginEdit(student)} disabled={busy}>編輯姓名與別名</button>
-                                <details className="cloud-students__more">
-                                  <summary aria-label={`${student.displayName} 的其他操作`}>⋯</summary>
-                                  <div className="cloud-students__more-menu">
-                                    <button type="button" className="cloud-students__secondary" onClick={() => setPageState(previous => ({ ...previous, codeStudent: student, changeCodeValue: '', changeCodeReason: '', actionError: '' }))} disabled={busy}>改編號</button>
-                                    <button type="button" className="cloud-students__secondary" onClick={() => void beginOpening(student)} disabled={busy}>更正期初</button>
-                                    <button type="button" className="cloud-students__secondary" onClick={() => setPageState(previous => ({ ...previous, statusStudent: student, statusReason: '', actionError: '' }))} disabled={busy}>
-                                      {student.status === 'active' ? '停用' : '恢復'}
-                                    </button>
-                                    <button type="button" className="cloud-students__secondary" onClick={() => void openDelete(student)} disabled={busy}>刪除帳號</button>
-                                  </div>
-                                </details>
+                    {displayRows.map(student => (
+                      <tr key={student.studentId} data-testid={`cloud-student-row-${student.studentCode}`}>
+                        <td className="cloud-students__mono">{student.studentCode}</td>
+                        <td>
+                          {page.editingId === student.studentId ? (
+                            <form className="cloud-students__edit-form" aria-label={`編輯學生 ${student.studentCode}`} onSubmit={event => submitEdit(event, student)}>
+                              <label>姓名<input className="cloud-students__input" value={page.editDisplayName} maxLength={100} onChange={event => setPageState(previous => ({ ...previous, editDisplayName: event.target.value }))} disabled={busy} /></label>
+                              <label>別名<textarea className="cloud-students__input" rows={2} value={page.editAliasesText} onChange={event => setPageState(previous => ({ ...previous, editAliasesText: event.target.value }))} disabled={busy} /></label>
+                              <div className="cloud-students__actions">
+                                <button type="submit" className="cloud-students__primary" disabled={busy}>儲存姓名與別名</button>
+                                <button type="button" className="cloud-students__secondary" onClick={() => setPageState(previous => ({ ...previous, editingId: null, actionError: '' }))} disabled={busy}>取消</button>
                               </div>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                            </form>
+                          ) : (
+                            <>
+                              <strong>{student.displayName}</strong>
+                              {student.aliases.length > 0 && <div className="cloud-students__aliases">別名：{student.aliases.join('、')}</div>}
+                            </>
+                          )}
+                        </td>
+                        <td>
+                          <StatusBadge variant={student.status === 'active' ? 'ok' : 'neutral'} className={`cloud-students__status cloud-students__status--${student.status}`}>
+                            {student.status === 'active' ? '使用中' : '已停用'}
+                          </StatusBadge>
+                        </td>
+                        <td className="cloud-students__balance dt-num"><CloudAccountBalance amount={student.currentBalance} /></td>
+                        <td>
+                          {page.codeStudent?.studentId === student.studentId ? (
+                            <form className="cloud-students__code-form" aria-label={`改編號 ${student.studentCode}`} onSubmit={submitChangeCode}>
+                              <p>修改編號（原編號 {student.studentCode}）</p>
+                              <label>新編號<input className="cloud-students__input cloud-students__mono" value={page.changeCodeValue} maxLength={6} placeholder="例如 015" onChange={event => setPageState(previous => ({ ...previous, changeCodeValue: event.target.value }))} disabled={busy} /></label>
+                              <label>改號原因（必填）<textarea className="cloud-students__input" rows={2} maxLength={500} value={page.changeCodeReason} onChange={event => setPageState(previous => ({ ...previous, changeCodeReason: event.target.value }))} disabled={busy} /></label>
+                              <div className="cloud-students__actions">
+                                <button type="submit" className="cloud-students__primary" disabled={busy}>確認改號</button>
+                                <button type="button" className="cloud-students__secondary" onClick={() => setPageState(previous => ({ ...previous, codeStudent: null, changeCodeValue: '', changeCodeReason: '', actionError: '' }))} disabled={busy}>取消</button>
+                              </div>
+                            </form>
+                          ) : page.statusStudent?.studentId === student.studentId ? (
+                            <form className="cloud-students__status-form" aria-label={`恢復使用 ${student.studentCode}`} onSubmit={submitStatus}>
+                              <p>確認讓這位學生恢復使用？</p>
+                              <label>原因（必填）<textarea className="cloud-students__input" rows={2} maxLength={500} value={page.statusReason} onChange={event => setPageState(previous => ({ ...previous, statusReason: event.target.value }))} disabled={busy} /></label>
+                              <div className="cloud-students__actions">
+                                <button type="submit" className="cloud-students__primary" disabled={busy}>確認恢復使用</button>
+                                <button type="button" className="cloud-students__secondary" onClick={() => setPageState(previous => ({ ...previous, statusStudent: null, statusReason: '', actionError: '' }))} disabled={busy}>取消</button>
+                              </div>
+                            </form>
+                          ) : (
+                            <div className="cloud-students__row-actions">
+                              <button type="button" className="cloud-students__secondary" onClick={() => beginEdit(student)} disabled={busy}>編輯姓名與別名</button>
+                              <details className="cloud-students__more">
+                                <summary aria-label={`${student.displayName} 的其他操作`}>⋯</summary>
+                                <div className="cloud-students__more-menu">
+                                  <button type="button" className="cloud-students__secondary" onClick={() => setPageState(previous => ({ ...previous, codeStudent: student, changeCodeValue: '', changeCodeReason: '', actionError: '' }))} disabled={busy}>改編號</button>
+                                  {student.status === 'inactive' && (
+                                    <button type="button" className="cloud-students__secondary" onClick={() => setPageState(previous => ({ ...previous, statusStudent: student, statusReason: '', actionError: '' }))} disabled={busy}>
+                                      恢復使用
+                                    </button>
+                                  )}
+                                  <button type="button" className="cloud-students__secondary" onClick={() => void openDelete(student)} disabled={busy}>刪除帳號</button>
+                                </div>
+                              </details>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
             )}
           </section>
-          <p className="cloud-students__footnote">資料來源 <HelpTip label="學生資料來源說明">學生資料由雲端伺服器提供。編號、姓名及期初資料不會儲存在本機離線草稿。</HelpTip></p>
+          <p className="cloud-students__footnote">資料來源 <HelpTip label="學生資料來源說明">學生資料由雲端伺服器提供。編號與姓名不會儲存在本機離線草稿。</HelpTip></p>
         </div>
       )}
 
@@ -2042,7 +1693,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
           ) : snapshot && (!page.loading || showingStale) ? (
             <form className="cloud-students__form cloud-students__form--dialog" aria-label="新增學生" onSubmit={submitCreate}>
               <h2>手動新增學生</h2>
-              <Callout variant="warn" className="cloud-students__callout"><p>請自行核對實際結餘。金額沒有預設值，輸入 0 才代表零元。</p></Callout>
+              <Callout variant="info" className="cloud-students__callout"><p>新學生的結餘從 $0 開始；要調整請到櫃台記收款或訂餐。</p></Callout>
               <div className="cloud-students__form-grid">
                 <div className="cloud-students__code-field">
                   <label>
@@ -2055,31 +1706,6 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
                   姓名
                   <input className="cloud-students__input" value={page.createDraft.displayName} maxLength={100} onChange={event => setPageState(previous => ({ ...previous, createDraft: { ...previous.createDraft, displayName: event.target.value } }))} disabled={busy} />
                 </label>
-                <label className="cloud-students__field-wide">
-                  別名（逗號、頓號或換行分隔；最多 10 個）
-                  <textarea className="cloud-students__input" value={page.createDraft.aliasesText} rows={2} onChange={event => setPageState(previous => ({ ...previous, createDraft: { ...previous.createDraft, aliasesText: event.target.value } }))} disabled={busy} />
-                </label>
-                <label>
-                  期初結餘（整數新臺幣，可為正、0 或負數）
-                  <input className="cloud-students__input cloud-students__mono" type="text" inputMode="numeric" value={page.createDraft.amountText} onChange={event => setPageState(previous => ({ ...previous, createDraft: { ...previous.createDraft, amountText: event.target.value } }))} disabled={busy} />
-                </label>
-                <label>
-                  期初備註（選填，最多 500 字）
-                  <input className="cloud-students__input" value={page.createDraft.note} maxLength={500} onChange={event => setPageState(previous => ({ ...previous, createDraft: { ...previous.createDraft, note: event.target.value } }))} disabled={busy} />
-                </label>
-                <fieldset className="cloud-students__field-wide cloud-students__opening-choice">
-                  <legend>期初基準（請明確選擇）</legend>
-                  <label>
-                    <input type="radio" name="opening-mode" value="existing-balance" checked={page.createDraft.openingMode === 'existing-balance'} onChange={() => setPageState(previous => ({ ...previous, createDraft: { ...previous.createDraft, openingMode: 'existing-balance' } }))} disabled={busy} />
-                    沿用既有核對結餘，期初日為 {snapshot.goLiveDate}
-                  </label>
-                  <label>
-                    <input type="radio" name="opening-mode" value="new-student" checked={page.createDraft.openingMode === 'new-student'} onChange={() => setPageState(previous => ({ ...previous, createDraft: { ...previous.createDraft, openingMode: 'new-student' } }))} disabled={busy} />
-                    建立新學生，期初日預填臺北今天 {clientTaipeiDate()}（伺服器會再次核對日期）
-                  </label>
-                  <HelpTip label="期初日期說明">瀏覽器日期只用於顯示與預填；伺服器日期檢查才是最後依據。</HelpTip>
-                  <Callout variant="warn" className="cloud-students__callout"><p>日期不符時請先確認連線與系統時間，不會自動改寫未確認的命令。</p></Callout>
-                </fieldset>
               </div>
               <div className="cloud-students__actions">
                 <button type="submit" className="cloud-students__primary" disabled={busy}>建立學生</button>

@@ -40,7 +40,7 @@
 
 ### 3.1 必須交付
 
-- F3 學生／共用帳戶：手動建檔、編號與前導零、姓名、別名、明確輸入期初（含零／負數）、期初日期與說明；修改姓名／別名、停用／恢復、可追溯的期初更正。停用帳戶仍可查帳及補繳／更正，禁止新增餐點。
+- F3 學生／共用帳戶：手動建檔、編號與前導零、姓名、別名；修改姓名／別名、刪除帳號（P2）。P3 起新增學生只填編號（預填最小未使用號碼）與姓名，期初一律 0、期初日為 goLiveDate、無說明；其他起始金額到櫃台以收款／訂餐／退款記錄。畫面不再提供停用與期初更正（`SetStudentStatus`、`CorrectOpening` 命令保留相容既有資料）；舊資料的停用帳戶顯示「已停用」，可恢復使用或刪除，仍可查帳及補繳／更正，禁止新增餐點。
 - F4 供應商逐筆建立、編輯聯絡資料、停用／恢復、移除。停用才可移除；雲端保留稽核用 tombstone 與歷史快照，正常清單不再出現；不是清除歷史交易。
 - F3 按日菜單與當日開帳。每天只有晚餐；菜單表單提供「複製上週菜單」（列出上一個自然週一～五各日的菜單供挑選，帶入後仍可修改，以直接設定儲存），F1 提醒未設定菜單但不阻擋；尚無任何菜單時擋今日餐點，仍可繳費與明確輸入的其他餐點。
 - F1 保留 Q/W/E，新增 R 開啟其他餐點、重複訂餐確認、每次一份、其他餐點、繳費、櫃台現金收入／支出、成功後 5 秒撤回；換人與取消不殘留金額。正式版必須等待雲端確認才顯示成功。
@@ -127,10 +127,10 @@ readCommand(commandId: string): Promise<CommandReceipt | null>
 
 | kind | 固定受影響文件（另加 command＋dataHead） | 驗證重點 |
 |---|---|---|
-| CreateStudent／EditStudent／SetStudentStatus | student（CreateStudent 另建 studentCodes 索引） | studentId 為 UUID 穩定鍵；CreateStudent 同步建立 studentCodes 唯一索引；不可直接改 balance；停用不刪歷史；SetStudentStatus 理由必填 1–500 字（停用仍保留編號） |
+| CreateStudent／EditStudent／SetStudentStatus | student（CreateStudent 另建 studentCodes 索引） | studentId 為 UUID 穩定鍵；CreateStudent 同步建立 studentCodes 唯一索引；不可直接改 balance；停用不刪歷史；SetStudentStatus 理由必填 1–500 字（停用仍保留編號）；P3 起畫面只對舊資料的停用帳戶送 `active`（恢復使用），不再送 `inactive`，命令與 Rules 不變 |
 | ChangeStudentCode | student＋studentCodes/{newCode}（create）＋studentCodes/{oldCode}（delete） | 理由必填 1–500 字（command.reason == payload.reason）；允許停用帳戶改號；原子刪舊建新索引；兩帳戶互換號碼須經暫時空號分兩次；舊索引刪除與 `DeleteStudent` 的索引刪除同為 §6.3 的 client delete 例外（`studentCodes/{oldCode}`） |
 | DeleteStudent（P1） | student（update）＋studentCodes/{oldCode}（delete） | 理由必填 1–500 字（command.reason == payload.reason）；帳號須為 active／inactive 且 currentBalance == 0；只改 status→`deleted`、revision、lastCommandId、updatedAt（代號、姓名、餘額、期初不變）；舊索引原子刪除、代號可給新帳號重用；`deleted` 為終局：之後任何學生寫入（訂餐、收款、退款、更正、期初更正、改名、改號、停用／恢復、再刪除）都由 Rules 拒絕；不能綁定刷臉；帳務不變（不產生交易、不影響現金） |
-| CorrectOpening | student＋期初日 day | 原日期不改、理由必填、該日須可寫；餘額加期初差額；不增加收現 |
+| CorrectOpening | student＋期初日 day | 原日期不改、理由必填、該日須可寫；餘額加期初差額；不增加收現；P3 起畫面不再提供入口，命令與 Rules 保留（相容既有資料與回執恢復） |
 | SaveVendor／RemoveVendor | vendor | revision、防整陣列覆寫、移除須先停用 |
 | EnsureDay／SetDayMenu／SetOpeningCash | day | 合法台北日期、未關帳；opening 明確確認且非負，沿用既有 20,000 上限 |
 | CreateOrder／CreatePayment | transaction＋student＋day | 非負整數、payment>0、order 帳戶 active、三方 delta 一致 |
@@ -221,7 +221,7 @@ quota exceeded／permission denied／schema mismatch／maintenance 均阻止操�
 
 查詢策略：
 
-- 學生名單依 ID 載入（驗證規模500名），server snapshot 後按 `studentCode` 數值升冪排序，並自 `001` 列出至當前最大號的缺號列（停用帳戶算已使用，搜尋時隱藏缺號列）；P1 起 `listCloudStudents` 也回傳已刪除墓碑（報表與帳戶歷史仍要解析它們的交易），墓碑不佔用代號，同代號可有一個墓碑加一個新帳號；畫面隱藏墓碑與不把它算作已使用號碼由 P2 交付；F5 查帳由記憶體 `studentCode -> studentId` 對映直接查詢，不另讀 `studentCodes` 集合；同 UID 頁面共享訂閱協調為優化，不是安全依賴。
+- 學生名單依 ID 載入（驗證規模500名），server snapshot 後按 `studentCode` 數值升冪排序；P3 起不再列缺號列，改由新增學生表單預填最小未使用號碼（停用帳戶算已使用，已刪除帳戶不算）；P1 起 `listCloudStudents` 也回傳已刪除墓碑（報表與帳戶歷史仍要解析它們的交易），墓碑不佔用代號，同代號可有一個墓碑加一個新帳號；畫面隱藏墓碑與不把它算作已使用號碼已由 P2 交付；F5 查帳由記憶體 `studentCode -> studentId` 對映直接查詢，不另讀 `studentCodes` 集合；同 UID 頁面共享訂閱協調為優化，不是安全依賴。
 - 只監聽 lease、目前日期 day、必要學生 heads 與當日交易；不監聽全歷史／全 commands。歷史 query cursor 分頁，預設每頁100。另有一個只在「已確認持有」分頁存在的最新 command 回執監聽（#587，`commands` 依 `seq` 倒序取 1；刻意不監聽 `system/dataHead`，因為 SDK 對同一文件共用 watch target，會讓 repository 以 `getDocFromServer` 讀 head 的前後圍欄讀到稍舊的值）：每個 command 都新增一份回執，頁面只拿 `seq`／`targets`／`after.head.datasetId` 當「別台裝置寫入了」的提示，不授予權限；失去持有立即取消，監聽錯誤只回報空值（遮罩仍由租約流程負責）。櫃台頁在閒置（無草稿、對話框、進行中命令或復原）時，若回執 `seq` 恰好比快照多 1 個且同資料集，只讀該 command 改動的文件做增量補讀（與自己命令後的 `refreshSnapshot` 同一套檢查），否則整頁重讀（重讀前再確認一次閒置，並把搜尋框焦點放回）；補讀期間不清畫面。學生、供應商、日結、報表、查帳頁不自動重讀（表單可能有輸入），只在標題下方顯示「其他裝置已更新資料。」與「重新載入」，自己讀取或命令進行中不顯示。
 - 每個 list 查詢都必須帶 `limit`，且不得超過 500：Rules 的每個 `allow list` 以 `listWithinLimit()`（`request.query.limit != null && request.query.limit <= 500`）拒絕沒帶 limit 或超過 500 的查詢（P16c）。完整讀取靠 cursor 分頁，頁大小上限 200；一次讀完的集合（日結版本 200 個、未關帳日 200 天）以 `limit(上限 + 1)` 探測並在超出時 fail closed，`documentId in` 分塊以 `limit(分塊大小)`，不得改成無 limit 讀取。單一文件 `get` 與文件 listener 不受影響。
 - F2 週從台北週一開始，月為曆月；加總最多31個 day heads。原始明細與 CSV 分頁完整讀取，不能只匯出第一頁。
@@ -234,7 +234,7 @@ quota exceeded／permission denied／schema mismatch／maintenance 均阻止操�
 
 ### 9.1 從空白上線
 
-預設正式空庫＋手動學生期初建檔，不自動匯入 prototype 交易。沿用公司現在核對過的結餘，期初日設 goLiveDate；之後新增學生的期初日為建檔日。實際期初／開帳金額必須由操作者輸入確認，不能填4000或範例。
+預設正式空庫＋手動學生期初建檔，不自動匯入 prototype 交易。P3 起所有新增學生的期初一律為 0、期初日為 goLiveDate（Rules 允許的唯一日期）；公司核對過的既有結餘由操作者在櫃台以收款或訂餐（欠費）記錄補上，不在建檔表單輸入。開帳金額仍必須由操作者輸入確認，不能填4000或範例。
 
 prototype 已移除（#709）；舊練習快照可作本機參考，禁止將整包練習交易直接 restore 到正式庫。需要大量真資料匯入才另立映射／dry-run 需求，不是本輪上線必要依賴。
 
@@ -296,7 +296,7 @@ Hosting 使用 HTTPS、SPA rewrites、CSP／安全header承接 `vercel.json` 的
 | L09 | 不帶command改balance、漏day／student、造audit、batch夾帶額外row、重放舊cmd | 全部拒絕且沒有部分寫入 |
 | L10 | 負數、小數、超界、零元payment、不同帳戶／日期改單 | rules拒絕；負學生餘額本身允許 |
 | L11 | 分別撤回繳費100、櫃台收入50、支出80（各自獨立fixture） | 學生繳費回復前餘額；現金delta依序−100／−50／+80；expense不影響學生；原單與理由均保留 |
-| D01 | 空白建檔、前導零、同名不同ID、停用／恢復、改期初 | 名稱不當主鍵；期初不計收現；更正需重開asOfDate，餘額加差額、day現金不變、新版重結、舊版不改 |
+| D01 | 空白建檔（預填最小空號、期初0）、前導零、同名不同ID、改名、改號 | 名稱不當主鍵；期初0日期為goLiveDate；畫面無停用、期初欄與更正期初（P3；D07：新帳號從0開始，以其他餐點記欠費，現金不變） |
 | D02 | 上週菜單複製、改價、供應商移除 | 複製上週菜單帶入可編輯表單並以直接設定儲存；舊單快照不變；移除不刪歷史 |
 | R01 | 3個晚餐日＋F2週/月＋F5查詢＋CSV／列印 | 欄位／筆數／份數／金額一致，跨頁完整且有發起稽核 |
 | R02 | 全量bootstrap＋兩次增量，加更正／void／重開後還原 | 任選H完整重播一致；缺seq／錯hash／錯密碼拒絕 |

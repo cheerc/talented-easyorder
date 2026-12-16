@@ -2,19 +2,22 @@
 
 > **2026-09-29 範圍更新：** 本檔保留為既有設計／實作基線。本輪目標見 [Frontend prototype workflow spec](frontend-prototype-workflow-spec.md)。本輪手動名單建檔、獨立期初與停用行為以新 spec 為準；領域型別或 Firebase CRUD 存在不代表管理 UI 已完成。
 
+> **P3 簡化（學生刪除計畫第三階段）：** 雲端學生頁新增學生只填學員編號（預填最小未使用號碼，已刪除帳號的號碼可再用）與姓名，期初一律 `{ amount: 0, asOfDate: goLiveDate, note: '' }`；要讓學生從非 0 的金額開始，到櫃台記收款、訂餐或退款。畫面不再有「停用」、期初欄位、「更正期初」與缺號列。舊資料中已停用的帳戶仍顯示「已停用」，可「恢復使用」（`SetStudentStatus` → `active`，需原因）或「刪除帳號」。`SetStudentStatus` 與 `CorrectOpening` 命令、Rules 與命令種類都保留，以相容既有資料與回執恢復。
+
 ## 功能描述
 
 Student Account Management 定義學員主檔、帳戶餘額、搜尋、匯入驗證流程，以及 Phase 2 人臉辨識 enrollment 所需的學員端資料邊界。
 
-已實作完整的學員領域層（`domain/student.ts`）：`StudentAccount` 型別含 studentId、displayName、status、currentBalance、aliases、className、groupName、faceProfileId、faceEnrollmentStatus。搜尋支援學號/姓名/別名（`searchActiveStudents`）。匯入驗證（`validateStudentImportRows`）檢查重複 studentId、空白姓名、非數字餘額。Firebase 整合層（`firebase/studentRepository.ts`（已於 P13d3 刪除）；雲端路徑改走 `cloudStudentRepository` 與不可變命令）處理 CRUD。
+已實作完整的學員領域層（`domain/student.ts`）：`StudentAccount` 型別含 studentId、displayName、status、currentBalance、aliases、className、groupName、faceProfileId、faceEnrollmentStatus。學員編號正規化（`normalizeStudentCode`／`normalizeStudentCodeOrThrow`）。櫃台搜尋支援學號/姓名/別名（`components/ui/studentSearch.ts` 的 `filterStudents`）。名冊匯入驗證、本機建帳與缺號清單函式已於 P3 移除（無呼叫端）。Firebase 整合層（`firebase/studentRepository.ts`（已於 P13d3 刪除）；雲端路徑改走 `cloudStudentRepository` 與不可變命令）處理 CRUD。
 
 核心原則：學員基本資料可以修正，但歷史交易保留當下快照（`StudentSnapshot`）；餘額只能透過可稽核交易改變，不能被一般表單直接覆寫。
 
 ## 使用者故事
 
-- As an admin, I want to import a student roster with ids, names, and opening balances so that the POS can start from a controlled source of truth.
+- As an admin, I want to add a student with only a code and a name, starting from a balance of 0, so that any other starting amount goes through the counter's audited payment, order or refund records.
 - As an admin, I want to edit a student's display name and aliases so that operators can find the right student when names change or nicknames are used.
-- As an admin, I want to deactivate a student instead of deleting them so that historical ledgers and settlements remain auditable.
+- As an admin, I want to delete an account that has left (after settling its balance to 0) while its tombstone keeps historical ledgers and reports auditable; a student on leave simply keeps the account.
+- As an admin, I want a legacy deactivated account to be restorable (恢復使用, with a reason) so that old data stays usable without a deactivate action on screen.
 - As a counter operator, I want search results to show id, name, and balance status so that I can confidently pick the correct account during a queue.
 - As a counter operator, I want inactive students hidden from normal POS search so that old accounts do not get accidental new transactions.
 - [PLANNED] As an enrollment admin, I want to link one face profile to one active student so that Phase 2 recognition can hand off a stable student id to the PC.
@@ -22,23 +25,19 @@ Student Account Management 定義學員主檔、帳戶餘額、搜尋、匯入�
 
 ## 驗收標準
 
-### Roster Import
+### Account Creation（P3）
 
-Given an admin imports a roster file with unique student ids, non-empty names, and numeric opening balances
-When `validateStudentImportRows` processes the rows
-Then it returns `valid` rows and `errors` array. Valid rows have no blocking errors.
+Given the cloud student page has loaded the server list
+When the operator opens 新增學生
+Then the form has only 學員編號 (prefilled with the smallest code no live account uses; a deleted account's code counts as free) and 姓名, plus a note that a new student's balance starts at $0.
 
-Given an imported roster contains duplicate `studentId` values
-When validation runs
-Then each duplicate row is listed with row number and `Duplicate studentId` message. Duplicate rows are excluded from `valid`.
+Given the operator submits a valid, unused code and a 1–100 character name
+When the page sends `CreateStudent`
+Then the payload has `aliases: []` and `openingBalance: { amount: 0, asOfDate: goLiveDate, note: '' }` (the Rules allow exactly the go-live date), and the page waits for the server list re-read before showing the account.
 
-Given an imported roster contains an empty display name
-When validation runs
-Then the row has a `displayName` field error: "Display name is required". Row excluded from `valid`.
-
-Given an imported roster contains a non-numeric opening balance
-When validation runs
-Then the row has an `openingBalance` field error: "Opening balance must be numeric". Row excluded from `valid`.
+Given the code is already used by a live account
+When the operator submits
+Then the page rejects it before sending (`學員編號 {code} 已存在。`).
 
 ### Student Maintenance
 
@@ -47,16 +46,16 @@ When an admin edits the student's `displayName`
 Then future search and admin screens show the new name, and existing transactions keep their original `studentNameSnapshot` (captured via `createStudentSnapshot`).
 
 Given a student has existing ledger history
-When an admin tries to delete the student
-Then hard delete is unavailable; the UI offers deactivate instead (`status = 'inactive'`).
+When an admin removes the account
+Then there is no hard delete; 刪除帳號 (P2) refunds any positive balance, removes face bindings and writes a `deleted` tombstone. The page offers no deactivate action (P3).
 
-Given a student is deactivated
-When a counter operator searches via `searchActiveStudents` or `filterActiveStudents`
-Then the inactive student is filtered out (only `status === 'active'` returned).
+Given a legacy account is `inactive`
+When the student page lists it
+Then it shows 已停用 with 恢復使用 (a `SetStudentStatus` → `active` command with a 1–500 character reason) and 刪除帳號; the counter search shows only active accounts.
 
-Given a student is deactivated
-When an admin searches from the student management screen with "include inactive" enabled
-Then the inactive student is visible and can be reactivated.
+Given an account's opening needs a different amount
+When the operator looks for a way to change it
+Then the page offers no 更正期初 (P3); the difference is recorded at the counter as a payment, an order or a refund. The `CorrectOpening` command stays for existing data and receipt recovery.
 
 ### Account Deletion（雲端 `DeleteStudent`，P1 已交付資料與 Rules 契約；畫面入口為 P2）
 
@@ -95,18 +94,19 @@ The `StudentAccount` type includes `faceProfileId` (optional string) and `faceEn
 - Student ids are stable business identifiers. UI list keys must not depend on array index.
 - Historical transactions store `studentNameSnapshot` via `createStudentSnapshot`.
 - `currentBalance` is derived/current-state cache updated by ledger operations.
-- Import validation is deterministic and testable as pure functions (`validateStudentImportRows`).
+- Student code normalization is deterministic and testable as pure functions (`normalizeStudentCode`).
 - Face metadata stores profile references and enrollment status only. Raw biometric data is not stored.
 - Test chain: `npx tsc --noEmit`, `npm run lint`, `npx vitest run`, `npm run build`.
 
 ## 實際型別（對齊 `domain/student.ts`）
 
 ```ts
-export type StudentStatus = 'active' | 'inactive';
+export type StudentStatus = 'active' | 'inactive' | 'deleted';
 export type FaceEnrollmentStatus = 'none' | 'enrolled' | 'disabled' | 'needs_review';
 
 export interface StudentAccount {
   studentId: string;
+  studentCode?: string;
   displayName: string;
   status: StudentStatus;
   currentBalance: number;
@@ -115,31 +115,23 @@ export interface StudentAccount {
   groupName?: string;
   faceProfileId?: string;
   faceEnrollmentStatus: FaceEnrollmentStatus;
+  faceCount?: number;
+  openingBalance?: OpeningBalance;
   createdAt: string;
   updatedAt: string;
   revision: number;
 }
 
+export interface OpeningBalance {
+  amount: number;
+  asOfDate: string;
+  note: string;
+  createdAt: string;
+}
+
 export interface StudentSnapshot {
   studentId: string;
   studentNameSnapshot: string;
-}
-
-export interface StudentImportRow {
-  studentId: string;
-  displayName: string;
-  openingBalance: string;
-}
-
-export interface ImportFieldError {
-  row: number;
-  field: 'studentId' | 'displayName' | 'openingBalance';
-  message: string;
-}
-
-export interface StudentImportResult {
-  valid: StudentImportRow[];
-  errors: ImportFieldError[];
 }
 ```
 
@@ -147,7 +139,7 @@ export interface StudentImportResult {
 
 ### 輸入
 
-- Roster import rows from manual upload/paste or Firebase migration.
+- Manual account creation on the cloud student page (code and name; opening 0 on the go-live date).
 - Balance-changing events from `pc-pos-order-flow-spec` and `order-ledger-cash-close-spec`.
 - Sync status updates from Firebase (`firebase/studentRepository.ts`, deleted in P13d3).
 - [PLANNED] Face enrollment link/unlink events from `ipad-face-auth-handoff-spec`.
@@ -156,7 +148,7 @@ export interface StudentImportResult {
 
 - `StudentAccount` records for POS search, admin list/detail, ledger joins, and sync serialization.
 - `StudentSnapshot` for transactions: `studentId` and `studentNameSnapshot`.
-- Search results via `searchActiveStudents` (text) and `resolveScannedStudent` (barcode).
+- Counter search results via `filterStudents` (`components/ui/studentSearch.ts`).
 
 ### 依賴關係
 
