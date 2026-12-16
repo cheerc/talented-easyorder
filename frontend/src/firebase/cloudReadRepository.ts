@@ -299,6 +299,7 @@ function toReportStudent(student: CloudStudentRecord): CloudReportStudent {
     studentCode: student.studentCode,
     displayName: student.displayName,
     aliases: [...student.aliases],
+    status: student.status,
   };
 }
 

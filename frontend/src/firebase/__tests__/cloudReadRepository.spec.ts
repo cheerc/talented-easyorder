@@ -879,8 +879,8 @@ describeWithEmulator('P12a complete cloud report reads and rules', () => {
     expect(report.transactions.find(row => row.transactionId === uuidFrom(808))?.afterBalance).toBe(0);
     expect(report.transactions.find(row => row.transactionId === uuidFrom(809))).toMatchObject({ studentNameSnapshot: '新帳號丙', afterBalance: -2 });
     expect(report.students).toEqual(expect.arrayContaining([
-      expect.objectContaining({ studentId: studentB, studentCode: '002', displayName: '新姓名乙' }),
-      expect.objectContaining({ studentId: studentC, studentCode: '002', displayName: '新帳號丙' }),
+      expect.objectContaining({ studentId: studentB, studentCode: '002', displayName: '新姓名乙', status: 'deleted' }),
+      expect.objectContaining({ studentId: studentC, studentCode: '002', displayName: '新帳號丙', status: 'active' }),
     ]));
 
     const history = await repository().readAccountHistory({ studentId: studentB, range, leaseEpoch: 7 });

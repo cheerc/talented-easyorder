@@ -20,6 +20,7 @@ import {
   createCloudCommandRepository,
   type CloudCommandRepositoryOptions,
 } from './cloudCommandRepository';
+import type { CreateCloudRefundInput } from './cloudOrderRepository';
 import type { CloudRecoveryReader } from './cloudRecoveryReader';
 import { dataHeadPath, dayPath } from './firestorePaths';
 
@@ -143,6 +144,8 @@ export type CloudStudentCommandIntent =
   | { kind: 'change-code'; input: ChangeCloudStudentCodeInput }
   | { kind: 'status'; input: SetCloudStudentStatusInput }
   | { kind: 'delete'; input: DeleteCloudStudentInput }
+  /** P2: the full refund before a delete; the same `CreateRefund` the counter sends, so the student page's recovery covers it. */
+  | { kind: 'refund'; input: CreateCloudRefundInput }
   | { kind: 'ensure-day'; input: EnsureCloudOpeningDayInput }
   | { kind: 'correct-opening'; input: CorrectCloudOpeningInput };
 
@@ -206,6 +209,17 @@ function buildStudentCommand(intent: CloudStudentCommandIntent): CanonicalEnable
         targets: { studentId },
         expectedRevisions: { student: expectedRevision },
         payload: { reason },
+      });
+    }
+    case 'refund': {
+      const input = intent.input;
+      return normalizeEnabledCommandInput({
+        commandId: input.commandId,
+        kind: 'CreateRefund',
+        leaseEpoch: input.leaseEpoch,
+        targets: { transactionId: input.transactionId, studentId: input.studentId, dayId: input.dayId },
+        expectedRevisions: { transaction: 0, student: input.expectedStudentRevision, day: input.expectedDayRevision },
+        payload: { amount: input.amount, reason: input.reason },
       });
     }
     case 'ensure-day': {

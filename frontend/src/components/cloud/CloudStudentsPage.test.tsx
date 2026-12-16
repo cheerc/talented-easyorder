@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Firestore } from 'firebase/firestore';
 import type { CloudStudentList, CloudStudentRecord } from '../../firebase/cloudStudentRepository';
 import type { CommandReceipt, CommandResult } from '../../domain/cloudCommands';
+import { FaceBridgeRepositoryError } from '../../firebase/faceBridgeRepository';
 import { CloudStudentsPage } from './CloudStudentsPage';
 
 const repository = vi.hoisted(() => ({
@@ -17,9 +18,16 @@ const repository = vi.hoisted(() => ({
   ensureOpeningDay: vi.fn(),
   correctOpening: vi.fn(),
   readCommand: vi.fn(),
+  createRefund: vi.fn(),
+  deleteStudent: vi.fn(),
   commitStudentCommand: vi.fn(),
   confirmPendingIntent: vi.fn(),
   cleanupConfirmedIntent: vi.fn(),
+}));
+
+const faceRepository = vi.hoisted(() => ({
+  readStudentBindings: vi.fn(),
+  removeBinding: vi.fn(),
 }));
 
 const currentAuth = vi.hoisted(() => ({ uid: 'uid-a' }));
@@ -30,6 +38,11 @@ vi.mock('../../providers/FirebaseProvider', () => ({ useDataHead: () => headMock
 vi.mock('../../firebase/cloudStudentRepository', () => ({
   createCloudStudentRepository: () => repository,
 }));
+
+vi.mock('../../firebase/faceBridgeRepository', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../firebase/faceBridgeRepository')>();
+  return { ...actual, createFaceBridgeRepository: () => faceRepository };
+});
 
 vi.mock('../../firebase/cloudRecoveryReader', () => ({
   getCloudRecoveryReader: () => ({ assertCurrent: vi.fn() }),
@@ -132,6 +145,8 @@ describe('CloudStudentsPage', () => {
       if (intent.kind === 'change-code') return repository.changeStudentCode(intent.input);
       if (intent.kind === 'status') return repository.setStudentStatus(intent.input);
       if (intent.kind === 'ensure-day') return repository.ensureOpeningDay(intent.input);
+      if (intent.kind === 'refund') return repository.createRefund(intent.input);
+      if (intent.kind === 'delete') return repository.deleteStudent(intent.input);
       return repository.correctOpening(intent.input);
     });
   });
@@ -1102,6 +1117,412 @@ describe('CloudStudentsPage', () => {
       expect(repository.createStudent).toHaveBeenCalledTimes(1);
       expect(repository.list).toHaveBeenCalledTimes(3);
       expect(repository.confirmPendingIntent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('P2 刪除帳號（退款 → 移除刷臉綁定 → 刪除）', () => {
+    type ServerBinding = { enrollmentId: string; bindingRevision: number };
+    let uuid = 0;
+    let serverStudents: CloudStudentRecord[] = [];
+    let serverBindings: ServerBinding[] = [];
+
+    const taipeiToday = () => {
+      const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' })
+        .formatToParts(new Date());
+      const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
+      return `${part('year')}-${part('month')}-${part('day')}`;
+    };
+
+    function bindingRecord(item: ServerBinding, studentId: string) {
+      return {
+        schemaVersion: 1, enrollmentId: item.enrollmentId, deviceUid: 'device-synthetic', label: '', codeHint: '',
+        requestedAtIso: '2026-01-01T00:00:00.000Z', requestedAtMs: 0, faceRevision: 1, bindingRevision: item.bindingRevision,
+        state: 'bound', decisionLeaseEpoch: 4, studentId, studentCode: '001', decidedAtIso: null, decidedAtMs: null,
+      };
+    }
+
+    function account(overrides: Partial<CloudStudentRecord> = {}): CloudStudentRecord {
+      return student('uuid-1', { studentCode: '001', displayName: '合成甲', revision: 5, ...overrides });
+    }
+
+    beforeEach(() => {
+      uuid = 0;
+      serverStudents = [];
+      serverBindings = [];
+      vi.stubGlobal('crypto', { randomUUID: vi.fn(() => `id-${++uuid}`) });
+      repository.list.mockImplementation(async () => snapshot(serverStudents.map(item => ({ ...item }))));
+      repository.readOpeningDay.mockImplementation(async (dayId: string) => ({ dayId, revision: 3, status: 'open' }));
+      repository.createRefund.mockImplementation(async input => {
+        serverStudents = serverStudents.map(item => item.studentId === input.studentId
+          ? { ...item, currentBalance: item.currentBalance - input.amount, revision: item.revision + 1 }
+          : item);
+        return { ok: true, receipt: { ...receipt(input.commandId, 'CreateRefund', input.studentId), targets: { transactionId: input.transactionId, studentId: input.studentId, dayId: input.dayId } } };
+      });
+      repository.deleteStudent.mockImplementation(async input => {
+        serverStudents = serverStudents.map(item => item.studentId === input.studentId
+          ? { ...item, status: 'deleted', revision: item.revision + 1 }
+          : item);
+        return successful(input.commandId, 'DeleteStudent', input.studentId);
+      });
+      faceRepository.readStudentBindings.mockImplementation(async (studentId: string) => ({
+        bindings: serverBindings.map(item => bindingRecord(item, studentId)),
+        overflow: false,
+      }));
+      faceRepository.removeBinding.mockImplementation(async (input: { enrollmentId: string; expectedBindingRevision: number }) => {
+        serverBindings = serverBindings.filter(item => item.enrollmentId !== input.enrollmentId);
+        return { enrollmentId: input.enrollmentId, state: 'removed', studentId: null, bindingRevision: input.expectedBindingRevision + 1 };
+      });
+    });
+
+    async function openDeleteDialog(code = '001') {
+      const row = await screen.findByTestId(`cloud-student-row-${code}`);
+      openRowMenu(row);
+      fireEvent.click(within(row).getByRole('button', { name: '刪除帳號' }));
+      const dialog = await screen.findByRole('dialog', { name: `刪除帳號 ${code}` });
+      await within(dialog).findByText(/將移除刷臉綁定 \d+ 個|刷臉綁定超過 100 個/);
+      return dialog;
+    }
+
+    function typeReason(dialog: HTMLElement, value = '合成：重複建立的帳號') {
+      fireEvent.change(within(dialog).getByLabelText('刪除理由（必填）'), { target: { value } });
+    }
+
+    it('deletes a zero-balance account with a required reason, hides it everywhere on this page, and frees its code', async () => {
+      serverStudents = [account({ currentBalance: 0, revision: 4 })];
+      renderPage();
+      const dialog = await openDeleteDialog();
+
+      expect(dialog).toHaveTextContent('目前結餘');
+      expect(dialog).toHaveTextContent('將移除刷臉綁定 0 個');
+      expect(dialog).not.toHaveTextContent('將退款');
+      expect(within(dialog).getByText('刪除後此帳戶的交易不能再更正，要更正請先處理')).toBeInTheDocument();
+      const confirm = within(dialog).getByRole('button', { name: '確認刪除' });
+      expect(document.activeElement).toBe(within(dialog).getByLabelText('刪除理由（必填）'));
+      expect(confirm).toBeDisabled();
+      typeReason(dialog, '   ');
+      expect(confirm).toBeDisabled();
+      typeReason(dialog, '合'.repeat(501));
+      expect(confirm).toBeDisabled();
+      typeReason(dialog);
+      expect(confirm).toBeEnabled();
+      fireEvent.click(confirm);
+
+      await waitFor(() => expect(repository.deleteStudent).toHaveBeenCalledWith({
+        commandId: 'id-1',
+        leaseEpoch: 4,
+        studentId: 'uuid-1',
+        expectedRevision: 4,
+        reason: '合成：重複建立的帳號',
+      }));
+      expect(repository.createRefund).not.toHaveBeenCalled();
+      expect(faceRepository.removeBinding).not.toHaveBeenCalled();
+      expect(await screen.findByText(/已確認 刪除帳號 001 完成/)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '刪除帳號 001' })).not.toBeInTheDocument());
+      expect(screen.queryByTestId('cloud-student-row-001')).not.toBeInTheDocument();
+      expect(screen.getByText('學生文件 1／500（含已刪除 1）')).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('搜尋編號、姓名或別名'), { target: { value: '合成甲' } });
+      expect(screen.getByText('找不到符合「合成甲」的學生。')).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('搜尋編號、姓名或別名'), { target: { value: '' } });
+
+      openCreateForm();
+      fillCreateForm({ id: '001', name: '合成乙', amount: '0', mode: '沿用既有核對結餘' });
+      fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
+      await waitFor(() => expect(repository.createStudent).toHaveBeenCalledWith(expect.objectContaining({ studentCode: '001', displayName: '合成乙' })));
+    });
+
+    it('refunds a positive balance in full for Taipei today, removes every face binding, re-reads them, then deletes', async () => {
+      serverStudents = [account({ currentBalance: 150, revision: 5 })];
+      serverBindings = [{ enrollmentId: 'enr-1', bindingRevision: 2 }, { enrollmentId: 'enr-2', bindingRevision: 3 }];
+      renderPage();
+      const dialog = await openDeleteDialog();
+      expect(dialog).toHaveTextContent('將退款 $150');
+      expect(dialog).toHaveTextContent('將移除刷臉綁定 2 個');
+      typeReason(dialog);
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+
+      await waitFor(() => expect(repository.deleteStudent).toHaveBeenCalledTimes(1));
+      const today = taipeiToday();
+      expect(repository.readOpeningDay).toHaveBeenCalledWith(today);
+      expect(repository.createRefund).toHaveBeenCalledTimes(1);
+      const refund = repository.createRefund.mock.calls[0][0];
+      expect(refund).toEqual({
+        commandId: expect.any(String),
+        transactionId: expect.any(String),
+        leaseEpoch: 4,
+        studentId: 'uuid-1',
+        dayId: today,
+        expectedStudentRevision: 5,
+        expectedDayRevision: 3,
+        amount: 150,
+        reason: '合成：重複建立的帳號',
+      });
+      expect(refund.commandId).not.toBe(refund.transactionId);
+      expect(faceRepository.removeBinding.mock.calls.map(call => call[0])).toEqual([
+        { enrollmentId: 'enr-1', expectedBindingRevision: 2, leaseEpoch: 4 },
+        { enrollmentId: 'enr-2', expectedBindingRevision: 3, leaseEpoch: 4 },
+      ]);
+      expect(repository.deleteStudent.mock.calls[0][0]).toMatchObject({ studentId: 'uuid-1', expectedRevision: 6, leaseEpoch: 4 });
+      expect(repository.deleteStudent.mock.calls[0][0].commandId).not.toBe(refund.commandId);
+
+      const refundOrder = repository.createRefund.mock.invocationCallOrder[0];
+      const removeOrders = faceRepository.removeBinding.mock.invocationCallOrder;
+      const lastBindingRead = faceRepository.readStudentBindings.mock.invocationCallOrder.at(-1)!;
+      const deleteOrder = repository.deleteStudent.mock.invocationCallOrder[0];
+      expect(refundOrder).toBeLessThan(removeOrders[0]);
+      expect(removeOrders[1]).toBeLessThan(lastBindingRead);
+      expect(lastBindingRead).toBeLessThan(deleteOrder);
+      expect(await screen.findByText(/已確認 刪除帳號 001 完成/)).toBeInTheDocument();
+    });
+
+    it('reads the latest account from the server when the dialog opens and shows that balance, not the older list', async () => {
+      serverStudents = [account({ currentBalance: 150, revision: 5 })];
+      renderPage();
+      expect(await screen.findByTestId('cloud-student-row-001')).toHaveTextContent('$150');
+      // A face order on another device lowers the balance after the list was read.
+      serverStudents = [account({ currentBalance: 130, revision: 6 })];
+      const listReadsBeforeOpen = repository.list.mock.calls.length;
+      const dialog = await openDeleteDialog();
+
+      await waitFor(() => expect(dialog).toHaveTextContent('將退款 $130'));
+      expect(dialog).not.toHaveTextContent('將退款 $150');
+      expect(repository.list.mock.calls.length).toBeGreaterThan(listReadsBeforeOpen);
+      expect(repository.createRefund).not.toHaveBeenCalled();
+    });
+
+    it('stops before any command when the balance changed after the dialog showed it, then refunds the new amount on a second press', async () => {
+      serverStudents = [account({ currentBalance: 150, revision: 5 })];
+      renderPage();
+      const dialog = await openDeleteDialog();
+      await waitFor(() => expect(dialog).toHaveTextContent('將退款 $150'));
+      typeReason(dialog);
+      // Between opening the dialog and pressing confirm, a face order lowers the balance to 120.
+      serverStudents = [account({ currentBalance: 120, revision: 6 })];
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+
+      expect(await within(dialog).findByText(/結餘已變更為 \$120，請確認後再按一次/)).toBeInTheDocument();
+      expect(dialog).toHaveTextContent('將退款 $120');
+      expect(dialog).not.toHaveTextContent('將退款 $150');
+      expect(repository.readOpeningDay).not.toHaveBeenCalled();
+      expect(repository.createRefund).not.toHaveBeenCalled();
+      expect(faceRepository.removeBinding).not.toHaveBeenCalled();
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+      expect(screen.getByTestId('cloud-student-row-001')).toBeInTheDocument();
+
+      const confirm = within(dialog).getByRole('button', { name: '確認刪除' });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      fireEvent.click(confirm);
+      await waitFor(() => expect(repository.deleteStudent).toHaveBeenCalledTimes(1));
+      expect(repository.createRefund).toHaveBeenCalledTimes(1);
+      expect(repository.createRefund.mock.calls[0][0]).toMatchObject({ studentId: 'uuid-1', amount: 120, expectedStudentRevision: 6 });
+      expect(repository.deleteStudent.mock.calls[0][0]).toMatchObject({ studentId: 'uuid-1', expectedRevision: 7 });
+      // The refunded cash stays named on the page after the dialog closes, not replaced by the delete toast alone.
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '刪除帳號 001' })).not.toBeInTheDocument());
+      expect(screen.getByText(/已刪除帳號 001.*已退款 \$120/)).toBeInTheDocument();
+    });
+
+    it('stops before any command when the account went into debt after the dialog showed a refund', async () => {
+      serverStudents = [account({ currentBalance: 50, revision: 5 })];
+      renderPage();
+      const dialog = await openDeleteDialog();
+      await waitFor(() => expect(dialog).toHaveTextContent('將退款 $50'));
+      typeReason(dialog);
+      serverStudents = [account({ currentBalance: -20, revision: 6 })];
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+
+      expect(await within(dialog).findByText(/結餘已變更為/)).toBeInTheDocument();
+      expect(within(dialog).getByText('尚有欠款 20 元，請先收款再刪除')).toBeInTheDocument();
+      expect(dialog).not.toHaveTextContent('將退款');
+      expect(within(dialog).getByRole('button', { name: '確認刪除' })).toBeDisabled();
+      expect(repository.createRefund).not.toHaveBeenCalled();
+      expect(faceRepository.removeBinding).not.toHaveBeenCalled();
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+    });
+
+    it('sends an unknown refund result to recovery, retries it only with the same command ID, then skips the refund on the next press', async () => {
+      serverStudents = [account({ currentBalance: 150, revision: 5 })];
+      const refundOnServer = repository.createRefund.getMockImplementation()!;
+      repository.createRefund.mockImplementationOnce(async () => ({ ok: false, error: { code: 'UNKNOWN_RESULT', message: 'unknown' } }));
+      renderPage();
+      const dialog = await openDeleteDialog();
+      typeReason(dialog);
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+
+      expect(await within(dialog).findByText('結果確認中，請勿重複建立／修改。')).toBeInTheDocument();
+      expect(within(dialog).getByText(/上一步結果確認中/)).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: '確認刪除' })).toBeDisabled();
+      expect(faceRepository.removeBinding).not.toHaveBeenCalled();
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole('button', { name: '查詢原命令結果' }));
+      expect(await within(dialog).findByText(/伺服器目前尚未找到這筆命令/)).toBeInTheDocument();
+      repository.createRefund.mockImplementationOnce(refundOnServer);
+      fireEvent.click(within(dialog).getByRole('button', { name: '以相同命令編號重試' }));
+
+      await waitFor(() => expect(repository.createRefund).toHaveBeenCalledTimes(2));
+      expect(repository.createRefund.mock.calls[1][0]).toEqual(repository.createRefund.mock.calls[0][0]);
+      expect(await within(dialog).findByText(/已退款 \$150/)).toBeInTheDocument();
+      expect(dialog).not.toHaveTextContent('將退款');
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+
+      const confirm = within(dialog).getByRole('button', { name: '確認刪除' });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      fireEvent.click(confirm);
+      await waitFor(() => expect(repository.deleteStudent).toHaveBeenCalledTimes(1));
+      expect(repository.createRefund).toHaveBeenCalledTimes(2);
+      expect(repository.deleteStudent.mock.calls[0][0]).toMatchObject({ studentId: 'uuid-1', expectedRevision: 6 });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '刪除帳號 001' })).not.toBeInTheDocument());
+      expect(screen.getByText(/已刪除帳號 001.*已退款 \$150/)).toBeInTheDocument();
+    });
+
+    it('blocks deleting an account in debt and asks to collect first', async () => {
+      serverStudents = [account({ currentBalance: -90 })];
+      renderPage();
+      const dialog = await openDeleteDialog();
+      expect(within(dialog).getByText('尚有欠款 90 元，請先收款再刪除')).toBeInTheDocument();
+      typeReason(dialog);
+      const confirm = within(dialog).getByRole('button', { name: '確認刪除' });
+      expect(confirm).toBeDisabled();
+      fireEvent.click(confirm);
+      expect(repository.createRefund).not.toHaveBeenCalled();
+      expect(faceRepository.removeBinding).not.toHaveBeenCalled();
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+    });
+
+    it('after the refund succeeded and the delete failed, keeps the zero-balance account and resumes with only the delete', async () => {
+      serverStudents = [account({ currentBalance: 150, revision: 5 })];
+      repository.deleteStudent.mockResolvedValueOnce({ ok: false, error: { code: 'REVISION_CONFLICT', message: '資料已變更' } });
+      renderPage();
+      const dialog = await openDeleteDialog();
+      typeReason(dialog);
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+
+      expect(await within(dialog).findByText(/從中斷處繼續/)).toBeInTheDocument();
+      expect(repository.createRefund).toHaveBeenCalledTimes(1);
+      expect(repository.deleteStudent).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(dialog).toHaveTextContent('將移除刷臉綁定 0 個'));
+      expect(dialog).not.toHaveTextContent('將退款');
+      expect(screen.getByTestId('cloud-student-row-001')).toBeInTheDocument();
+
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+      await waitFor(() => expect(repository.deleteStudent).toHaveBeenCalledTimes(2));
+      expect(repository.createRefund).toHaveBeenCalledTimes(1);
+      expect(repository.deleteStudent.mock.calls[1][0]).toMatchObject({ studentId: 'uuid-1', expectedRevision: 6 });
+      expect(repository.deleteStudent.mock.calls[1][0].commandId).not.toBe(repository.deleteStudent.mock.calls[0][0].commandId);
+      expect(await screen.findByText(/已確認 刪除帳號 001 完成/)).toBeInTheDocument();
+      expect(screen.queryByTestId('cloud-student-row-001')).not.toBeInTheDocument();
+    });
+
+    it('sends an unknown delete result to the existing recovery and retries only with the same command ID', async () => {
+      serverStudents = [account({ currentBalance: 0, revision: 4 })];
+      repository.deleteStudent.mockResolvedValueOnce({ ok: false, error: { code: 'UNKNOWN_RESULT', message: 'unknown' } });
+      renderPage();
+      const dialog = await openDeleteDialog();
+      typeReason(dialog);
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+
+      expect(await within(dialog).findByText('結果確認中，請勿重複建立／修改。')).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: '確認刪除' })).toBeDisabled();
+      fireEvent.click(within(dialog).getByRole('button', { name: '查詢原命令結果' }));
+      expect(await within(dialog).findByText(/伺服器目前尚未找到這筆命令/)).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole('button', { name: '以相同命令編號重試' }));
+
+      await waitFor(() => expect(repository.deleteStudent).toHaveBeenCalledTimes(2));
+      expect(repository.deleteStudent.mock.calls[1][0]).toEqual(repository.deleteStudent.mock.calls[0][0]);
+      expect(await screen.findByText(/已確認 刪除帳號 001 完成/)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '刪除帳號 001' })).not.toBeInTheDocument());
+      expect(repository.createRefund).not.toHaveBeenCalled();
+    });
+
+    it('stops before the refund when today is not open, or is closed', async () => {
+      serverStudents = [account({ currentBalance: 50 })];
+      repository.readOpeningDay.mockResolvedValueOnce(null);
+      renderPage();
+      const dialog = await openDeleteDialog();
+      typeReason(dialog);
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+      expect(await within(dialog).findByText(/今天要先開帳（或重開）才能退款/)).toBeInTheDocument();
+
+      repository.readOpeningDay.mockResolvedValueOnce({ dayId: taipeiToday(), revision: 9, status: 'closed' });
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+      await waitFor(() => expect(repository.readOpeningDay).toHaveBeenCalledTimes(2));
+      expect(within(dialog).getByText(/今天要先開帳（或重開）才能退款/)).toBeInTheDocument();
+      expect(repository.createRefund).not.toHaveBeenCalled();
+      expect(faceRepository.removeBinding).not.toHaveBeenCalled();
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+    });
+
+    it('stops when the face binding read overflows, and sends no command', async () => {
+      serverStudents = [account({ currentBalance: 0 })];
+      faceRepository.readStudentBindings.mockResolvedValue({ bindings: [], overflow: true });
+      renderPage();
+      const dialog = await openDeleteDialog();
+      expect(within(dialog).getByText(/刷臉綁定超過 100 個，請先到刷臉頁處理/)).toBeInTheDocument();
+      typeReason(dialog);
+      expect(within(dialog).getByRole('button', { name: '確認刪除' })).toBeDisabled();
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+    });
+
+    it('does not delete while a binding is still on the server after removal', async () => {
+      serverStudents = [account({ currentBalance: 0 })];
+      serverBindings = [{ enrollmentId: 'enr-1', bindingRevision: 2 }];
+      faceRepository.removeBinding.mockResolvedValue({ enrollmentId: 'enr-1', state: 'removed', studentId: null, bindingRevision: 3 });
+      renderPage();
+      const dialog = await openDeleteDialog();
+      typeReason(dialog);
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+      expect(await within(dialog).findByText(/仍有刷臉綁定/)).toBeInTheDocument();
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+    });
+
+    it('stops at a failed binding removal, then resumes from the server state on the next press', async () => {
+      serverStudents = [account({ currentBalance: 0, revision: 4 })];
+      serverBindings = [{ enrollmentId: 'enr-1', bindingRevision: 2 }];
+      faceRepository.removeBinding.mockRejectedValueOnce(new FaceBridgeRepositoryError('REVISION_CONFLICT', '綁定已變更'));
+      renderPage();
+      const dialog = await openDeleteDialog();
+      typeReason(dialog);
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+      expect(await within(dialog).findByText(/移除刷臉綁定未完成/)).toBeInTheDocument();
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+      expect(screen.getByTestId('cloud-student-row-001')).toBeInTheDocument();
+
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+      await waitFor(() => expect(repository.deleteStudent).toHaveBeenCalledTimes(1));
+      expect(faceRepository.removeBinding).toHaveBeenCalledTimes(2);
+      expect(repository.deleteStudent.mock.calls[0][0]).toMatchObject({ studentId: 'uuid-1', expectedRevision: 4 });
+    });
+
+    it('hides deleted accounts from the list, shows their codes as free, and counts all student documents', async () => {
+      serverStudents = [
+        student('uuid-a', { studentCode: '001', displayName: '合成一' }),
+        student('uuid-b', { studentCode: '002', displayName: '合成已刪', status: 'deleted' }),
+        student('uuid-c', { studentCode: '003', displayName: '合成三', status: 'inactive' }),
+      ];
+      renderPage();
+      expect(await screen.findByTestId('cloud-student-row-001')).toBeInTheDocument();
+      expect(screen.queryByTestId('cloud-student-row-002')).not.toBeInTheDocument();
+      expect(screen.getByTestId('cloud-student-gap-002')).toHaveTextContent('002 尚無人使用');
+      expect(screen.getByTestId('cloud-student-row-003')).toBeInTheDocument();
+      expect(screen.getByText('學生文件 3／500（含已刪除 1）')).toBeInTheDocument();
+      expect(screen.getByText('2 / 2 位')).toBeInTheDocument();
+      expect(screen.queryByText(/接近 500 上限/)).not.toBeInTheDocument();
+      expect(screen.queryByText('合成已刪')).not.toBeInTheDocument();
+    });
+
+    it('warns once the student documents, deleted ones included, reach 450', async () => {
+      const many = (active: number, deleted: number) => [
+        ...Array.from({ length: active }, (_, index) => student(`uuid-a${index}`, { studentCode: String(index + 1).padStart(3, '0') })),
+        ...Array.from({ length: deleted }, (_, index) => student(`uuid-d${index}`, { studentCode: String(index + 1).padStart(3, '0'), status: 'deleted' })),
+      ];
+      serverStudents = many(49, 400);
+      const first = renderPage();
+      expect(await screen.findByText('學生文件 449／500（含已刪除 400）')).toBeInTheDocument();
+      expect(screen.queryByText(/接近 500 上限/)).not.toBeInTheDocument();
+      first.unmount();
+
+      serverStudents = many(50, 400);
+      renderPage();
+      expect(await screen.findByText('學生文件 450／500（含已刪除 400）')).toBeInTheDocument();
+      expect(screen.getByText(/接近 500 上限/).closest('.callout-ui')).not.toBeNull();
     });
   });
 });

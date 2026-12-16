@@ -328,6 +328,34 @@ describe('CloudAccountHistoryPage', () => {
     expect(mocks.mutateTransaction).not.toHaveBeenCalled();
   });
 
+  it('P2: freezes corrections of a deleted account, says why, and sends nothing (opened from the report link)', async () => {
+    mocks.listStudents.mockResolvedValue({ datasetId: 'dataset-a', seq: 11, goLiveDate: '2026-10-01', students: [{ ...student, status: 'deleted', currentBalance: 0 }] });
+    mocks.readAccountHistory.mockResolvedValue({ ...account, studentStatus: 'deleted', currentBalance: 0 });
+    render(<CloudAccountHistoryPage db={{} as never} leaseEpoch={4} identityKey="operator-a:4" initialStudentId={studentId} initialRange={range} />);
+    await screen.findByTestId('account-history-ready');
+
+    expect(screen.getByText('已刪除')).toHaveClass('badge-ui');
+    expect(screen.queryByRole('button', { name: '更正' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '作廢' })).toBeNull();
+    expect(screen.getByText('此帳戶已刪除，交易不能更正')).toBeVisible();
+    expect(mocks.mutateTransaction).not.toHaveBeenCalled();
+  });
+
+  it('P2: never offers a deleted account as a candidate; its freed code finds only the new account', async () => {
+    const reused = { ...student, studentId: '33333333-3333-4333-8333-333333333333', displayName: '陳新生', aliases: [] };
+    mocks.listStudents.mockResolvedValue({ datasetId: 'dataset-a', seq: 11, goLiveDate: '2026-10-01', students: [{ ...student, status: 'deleted', currentBalance: 0 }, reused] });
+    render(<CloudAccountHistoryPage db={{} as never} leaseEpoch={4} identityKey="operator-a:4" />);
+    await screen.findByText('請搜尋並選取目前學生名單中的帳戶。');
+
+    fireEvent.change(screen.getByLabelText('搜尋目前學生帳戶'), { target: { value: '林小明' } });
+    expect(await screen.findByText('沒有符合「林小明」的目前帳戶。')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('搜尋目前學生帳戶'), { target: { value: '001' } });
+    const candidates = await screen.findByLabelText('目前帳戶候選');
+    expect(within(candidates).getAllByRole('button')).toHaveLength(1);
+    expect(candidates).toHaveTextContent('陳新生（001）');
+    expect(candidates).not.toHaveTextContent('林小明');
+  });
+
   it('queries an unknown correction read-only and resends the frozen command only after an explicit retry click', async () => {
     mocks.mutateTransaction
       .mockResolvedValueOnce({ ok: false, error: { code: 'UNKNOWN_RESULT', message: 'unknown' } })

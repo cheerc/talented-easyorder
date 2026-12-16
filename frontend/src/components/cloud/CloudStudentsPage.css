@@ -176,6 +176,42 @@
   white-space: nowrap;
 }
 
+.cloud-students__documents {
+  margin: -8px 0 12px;
+  color: var(--ink-hint);
+  font-size: var(--t-xs);
+}
+
+/* P2 刪除帳號 dialog: same panel width rules as the create dialog, narrower. */
+.cloud-students__delete-modal.modal-panel {
+  width: min(560px, calc(100vw - 32px));
+  max-width: 560px;
+}
+
+.cloud-students__delete-form {
+  display: grid;
+  gap: 12px;
+}
+
+.cloud-students__delete-form > label {
+  display: grid;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.cloud-students__delete-summary {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.cloud-students__delete-step {
+  margin: 0;
+  color: var(--ink-hint);
+  font-size: var(--t-xs);
+}
+
 .cloud-students__form {
   margin: 16px 0 22px;
   padding: 20px;

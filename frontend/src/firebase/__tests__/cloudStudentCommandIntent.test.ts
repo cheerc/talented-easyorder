@@ -131,6 +131,33 @@ const intentCases: IntentCase[] = [
     }),
   },
   {
+    // P2: the full refund before a delete is the same CreateRefund the counter sends, carried by the student page's recovery.
+    name: 'CreateRefund (before DeleteStudent)',
+    intent: {
+      kind: 'refund', input: {
+        commandId: '00000000-0000-4000-8000-000000000108', transactionId: '20000000-0000-4000-8000-000000000108',
+        leaseEpoch: 4, studentId: '10000000-0000-4000-8000-000000000108', dayId: '2026-10-20',
+        expectedStudentRevision: 7, expectedDayRevision: 3, amount: 150, reason: '已離校',
+      },
+    },
+    expected: normalizeEnabledCommandInput({
+      commandId: '00000000-0000-4000-8000-000000000108', kind: 'CreateRefund', leaseEpoch: 4,
+      targets: {
+        transactionId: '20000000-0000-4000-8000-000000000108',
+        studentId: '10000000-0000-4000-8000-000000000108', dayId: '2026-10-20',
+      },
+      expectedRevisions: { transaction: 0, student: 7, day: 3 },
+      payload: { amount: 150, reason: '已離校' },
+    }),
+    commit: repository => repository.commitStudentCommand({
+      kind: 'refund', input: {
+        commandId: '00000000-0000-4000-8000-000000000108', transactionId: '20000000-0000-4000-8000-000000000108',
+        leaseEpoch: 4, studentId: '10000000-0000-4000-8000-000000000108', dayId: '2026-10-20',
+        expectedStudentRevision: 7, expectedDayRevision: 3, amount: 150, reason: '已離校',
+      },
+    }),
+  },
+  {
     name: 'EnsureDay',
     intent: {
       kind: 'ensure-day', input: {

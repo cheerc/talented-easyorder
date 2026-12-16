@@ -128,7 +128,7 @@ readCommand(commandId: string): Promise<CommandReceipt | null>
 | kind | 固定受影響文件（另加 command＋dataHead） | 驗證重點 |
 |---|---|---|
 | CreateStudent／EditStudent／SetStudentStatus | student（CreateStudent 另建 studentCodes 索引） | studentId 為 UUID 穩定鍵；CreateStudent 同步建立 studentCodes 唯一索引；不可直接改 balance；停用不刪歷史；SetStudentStatus 理由必填 1–500 字（停用仍保留編號） |
-| ChangeStudentCode | student＋studentCodes/{newCode}（create）＋studentCodes/{oldCode}（delete） | 理由必填 1–500 字（command.reason == payload.reason）；允許停用帳戶改號；原子刪舊建新索引；兩帳戶互換號碼須經暫時空號分兩次；舊索引刪除為 §6.3 唯一 client delete 例外 |
+| ChangeStudentCode | student＋studentCodes/{newCode}（create）＋studentCodes/{oldCode}（delete） | 理由必填 1–500 字（command.reason == payload.reason）；允許停用帳戶改號；原子刪舊建新索引；兩帳戶互換號碼須經暫時空號分兩次；舊索引刪除與 `DeleteStudent` 的索引刪除同為 §6.3 的 client delete 例外（`studentCodes/{oldCode}`） |
 | DeleteStudent（P1） | student（update）＋studentCodes/{oldCode}（delete） | 理由必填 1–500 字（command.reason == payload.reason）；帳號須為 active／inactive 且 currentBalance == 0；只改 status→`deleted`、revision、lastCommandId、updatedAt（代號、姓名、餘額、期初不變）；舊索引原子刪除、代號可給新帳號重用；`deleted` 為終局：之後任何學生寫入（訂餐、收款、退款、更正、期初更正、改名、改號、停用／恢復、再刪除）都由 Rules 拒絕；不能綁定刷臉；帳務不變（不產生交易、不影響現金） |
 | CorrectOpening | student＋期初日 day | 原日期不改、理由必填、該日須可寫；餘額加期初差額；不增加收現 |
 | SaveVendor／RemoveVendor | vendor | revision、防整陣列覆寫、移除須先停用 |

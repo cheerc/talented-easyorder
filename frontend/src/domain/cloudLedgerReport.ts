@@ -43,6 +43,8 @@ export interface CloudReportStudent {
   studentCode: string;
   displayName: string;
   aliases: readonly string[];
+  /** A deleted account (tombstone) stays in the report so its old rows can be found and selected (P2, R10). */
+  status: 'active' | 'inactive' | 'deleted';
 }
 
 export interface CloudReportGroup {
