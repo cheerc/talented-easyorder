@@ -8,9 +8,10 @@
 - [刷臉訂餐串接契約](superpowers/specs/faceorder-handoff-spec.md)：EasyOrder 與 FaceOrder 平板的串接契約（目前 v3）。
 - [部署指南](ops/DEPLOYMENT-GUIDE.md)：`firebase-test`／`firebase-production` 部署方式與授權。
 
-## 目前接手點（2026-12-15）
+## 目前接手點（2026-12-16）
 
-- main `d663ee7`；沒有開啟中的 PR。唯一開啟的 issue 是 #769（nightly e2e 於 `d663ee7` 失敗一次，之後同 commit 的 nightly 均通過）。
+- main `04ed937`；沒有開啟中的 PR。唯一開啟的 issue 是 #769（nightly e2e 於 `d663ee7` 失敗一次，之後同 commit 的 nightly 均通過）。
+- **刪除帳號與學生名單簡化（2026-12-16，#774、#775、#776）：** 新增 `DeleteStudent` 命令（第 28 種）：結餘 0、理由 1–500 字，寫入 `deleted` 墓碑並刪除代號索引，代號可重用；已刪除帳戶的舊交易不能更正。學生頁「刪除帳號」依序全額退款（記入今日帳戶退款）、移除刷臉綁定、刪除；欠款不能刪。新增學生只填編號與姓名、結餘從 0 開始；移除停用、期初、更正期初與缺號列，欠費改在櫃台記未付的其他餐點；舊的停用帳戶可「恢復使用」。Rules 有變更，**尚未部署**：Owner 會自行部署到 `firebase-test` 測試，Rules 與前端要一起部署。墓碑仍計入 500 份學生文件上限（學生頁顯示「學生文件 N／500（含已刪除 M）」）。
 - **帳號管理（2026-12-15）：** 「今日設定 → 帳號」以 Google email 邀請、被邀請者首次登入自動加入、可刪除他人不能刪自己；沒有 RBAC。Rules 新增 `operatorInvites/{email}` 並開放持有者列出／刪除 `operators`（spec §4.1、§5）。Owner 會自行部署到 `firebase-test` 測試；Rules 與前端要一起部署。
 - **環境：** 只有 `firebase-test`；`firebase-production` 尚未設定，未授權部署。
 - **FaceOrder 契約 v3：** EasyOrder #765（共用帳戶每個已綁定的人每天一份）、#767（綁定寫入帳號編號快照）與 FaceOrder FO-1 #17–#21 均已合併；v3 已部署至 `firebase-test`（[run 48454248643](https://github.com/cheerc/talented-easyorder/actions/runs/48454248643)，`31d7e84`）。契約 v2（#760）已於 2026-12-09 部署（run 48238567146，`51f2899`）。

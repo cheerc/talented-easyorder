@@ -19,7 +19,7 @@ Student Account Management 定義學員主檔、帳戶餘額、搜尋、匯入�
 - As an admin, I want to delete an account that has left (after settling its balance to 0) while its tombstone keeps historical ledgers and reports auditable; a student on leave simply keeps the account.
 - As an admin, I want a legacy deactivated account to be restorable (恢復使用, with a reason) so that old data stays usable without a deactivate action on screen.
 - As a counter operator, I want search results to show id, name, and balance status so that I can confidently pick the correct account during a queue.
-- As a counter operator, I want inactive students hidden from normal POS search so that old accounts do not get accidental new transactions.
+- As a counter operator, I want a legacy inactive account to stay searchable but blocked from new meals (payment and refund only) so that old accounts do not get accidental new orders.
 - [PLANNED] As an enrollment admin, I want to link one face profile to one active student so that Phase 2 recognition can hand off a stable student id to the PC.
 - As an accounting user, I want every balance correction to create an auditable record so that unexplained balance drift is impossible.
 
@@ -51,7 +51,7 @@ Then there is no hard delete; 刪除帳號 (P2) refunds any positive balance, re
 
 Given a legacy account is `inactive`
 When the student page lists it
-Then it shows 已停用 with 恢復使用 (a `SetStudentStatus` → `active` command with a 1–500 character reason) and 刪除帳號; the counter search still finds it, and selecting it allows only a payment.
+Then it shows 已停用 with 恢復使用 (a `SetStudentStatus` → `active` command with a 1–500 character reason) and 刪除帳號; the counter search still finds it; selecting it opens payment mode, where payment and refund are allowed and new meals are blocked.
 
 Given an account's opening needs a different amount
 When the operator looks for a way to change it
