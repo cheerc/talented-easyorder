@@ -1068,3 +1068,33 @@ Same probe as the #601 appendix (`1 == 1 && ` terms at the start of one `allow` 
 | `txUpdate` | `P10.11` corrections (`cloudTransactionMutation.spec.ts`) | +96 / +97 | +96 / +97 |
 
 Every anchor is equal or better: the transaction create gains two terms (+15 → +17, the removed regex call). The tightest anchors are unchanged: day update +11, command create +20. `txUpdate` +96 / +97 is the usual compile boundary on both sides (see P13d1), so the removed correction clause does not show there.
+
+## Student delete P1 — `DeleteStudent` (terminal tombstone)
+
+Contract: backend spec §5, §6.1, §6.3, §8 and the student account management spec ("Account Deletion"). Plan: `plan/student-delete-simplify` §5.
+
+Rules SHA-256: main (`fa1fc18`) `beb6cf1812e5bb927b5104ebac27a9d092087179e49318358b2cb68583b5d56e`; branch (P1 GREEN) `4759247d077bd5faafeef8babcb04b85bfc55732c0fbc77b1a59badebc206d7b`. Later commits on the P1 branch may change this hash.
+
+### Rule layout
+
+- `validCommandCreate`: no new top-level `||`. `(kind == 'DeleteStudent' && validDeleteStudent(...))` is the last item of the last nested operand (after `RecordExport`／`RecordPrint`), as P11 did, so no existing kind pays an extra dispatch expression.
+- `commandEnvelope`: `DeleteStudent` joins the kind list and the reason-required list. `p07CommandEnvelope` is unchanged.
+- `studentWriteCommand`: `before.status != 'deleted'` right after `!exists(command)` (one comparison on every student projection write; this makes `deleted` terminal), and the `DeleteStudent` branch is last (after `CorrectOpening`).
+- `studentCodeDeleteCommand`: the shared checks (`targets.studentId`, `before.student.studentCode == code`) stay first; the ChangeStudentCode conditions are unchanged inside the first alternative, the DeleteStudent alternative is second. No access call added.
+- `validStudentCore`: `status in ['active', 'inactive', 'deleted']`. Only `validDeleteStudent` can produce `deleted` (every other branch keeps status or, for SetStudentStatus, takes `active|inactive` from its payload; CreateStudent requires `active`).
+- Face binding staff update: the bound branch reads the student once (`validFaceBindingStudent(get(...).data, after)`) and checks code match plus `status != 'deleted'`; same single `get` as before.
+
+### Access calls (statically counted; proven by successful Emulator commits)
+
+| Document write | Calls | Detail |
+|---|---:|---|
+| `commands/{id}` create | 8 | `commandHolder` 2, head `get`／`getAfter` 2, student `get`／`getAfter` 2, old index `get` 1, `existsAfter` 1 |
+| `system/dataHead` update | 2 | unchanged path |
+| `students/{id}` update | 2 | `studentWriteCommand`: `exists` + `getAfter(command)` |
+| `studentCodes/{oldCode}` delete | 3 | `getAfter(student)`, `getAfter(command)`, `exists(command)` |
+| lease verify | 1 | `VerifyMutation` |
+| **Request** | **16 / 20** | max per document 8 / 10 (`cloudCapacity.spec.ts` `P05_COMMIT_ACCESS_CALLS.DeleteStudent = 16`) |
+
+### Expression headroom
+
+Not re-measured with the `rules-probe` bisect tool (not available in this session). Evidence instead: the closest-to-ceiling suites pass unchanged on the branch — P10a `cloudTransactionMutation.spec.ts` (48/48), P10b `cloudOpeningCorrection.spec.ts` (42/42), P09b `cloudRefund.spec.ts` (43/43), P06 `cloudCommands.spec.ts` + `cloudStudentRepository.spec.ts` (204/204) and `cloudRulesMatrix.spec.ts` (every kind, positive and causal negatives). Existing kinds pay one extra comparison only on the student projection write (`before.status != 'deleted'`); command create dispatch is unchanged for them.

@@ -65,7 +65,9 @@ export async function buildValidateReport(chain: LoadedChain, replayed: Replayed
   }
   const students = grouped.students.map(([, value]) => value as Record<string, unknown>);
   const balanceSum = students.reduce((sum, student) => sum + (Number.isSafeInteger(student.currentBalance) ? Number(student.currentBalance) : 0), 0);
-  const studentCodes = new Set(students.map(student => student.studentCode).filter((code): code is string => typeof code === 'string' && code.length > 0));
+  // P1: a deleted tombstone has no studentCodes index, so it does not count toward the index writes.
+  const studentCodes = new Set(students.filter(student => student.status !== 'deleted')
+    .map(student => student.studentCode).filter((code): code is string => typeof code === 'string' && code.length > 0));
 
   const digests = {} as ValidateReport['digests'];
   for (const collection of COLLECTIONS) digests[collection] = await sha256Hex(stableJson(grouped[collection]));

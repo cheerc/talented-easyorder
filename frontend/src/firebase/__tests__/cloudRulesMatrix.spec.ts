@@ -569,7 +569,8 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
         expect(after.revision).toBe((before.revision as number) + 1);
         expect(after.lastCommandId).toBe(input.commandId);
         const unchanged = (data: DocumentData) => {
-          const { status: _status, revision: _revision, lastCommandId: _last, updatedAt: _updated, ...rest } = data;
+          const rest: DocumentData = { ...data };
+          for (const key of ['status', 'revision', 'lastCommandId', 'updatedAt']) delete rest[key];
           return rest;
         };
         expect(unchanged(after)).toEqual(unchanged(before));

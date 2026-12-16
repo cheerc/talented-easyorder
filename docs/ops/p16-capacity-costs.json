@@ -448,6 +448,42 @@
         }
       }
     },
+    "command.DeleteStudent": {
+      "reads": {
+        "fixed": 16,
+        "perUnit": {}
+      },
+      "readAuthorization": {
+        "fixed": 20,
+        "perUnit": {}
+      },
+      "readAuthorizationDeduped": {
+        "fixed": 20,
+        "perUnit": {}
+      },
+      "writes": 3,
+      "deletes": 1,
+      "detail": {
+        "reads": {
+          "doc system/dataHead": 3,
+          "doc system/accessLease": 3,
+          "doc operators/*": 3,
+          "tx-doc commands/*": 1,
+          "tx-doc system/dataHead": 1,
+          "tx-doc operators/*": 1,
+          "tx-doc system/accessLease": 1,
+          "tx-doc students/*": 1,
+          "tx-doc studentCodes/*": 1,
+          "doc commands/*": 1
+        },
+        "writes": {
+          "update students/*": 1,
+          "delete studentCodes/*": 1,
+          "update system/dataHead": 1,
+          "set commands/*": 1
+        }
+      }
+    },
     "command.EditStudent": {
       "reads": {
         "fixed": 15,
@@ -13973,6 +14009,11 @@
       "commitAccessCalls": 20,
       "commitDistinctDocuments": 4,
       "source": "platform cap 20/20: p05 has no per-kind figure"
+    },
+    "DeleteStudent": {
+      "commitAccessCalls": 16,
+      "commitDistinctDocuments": 5,
+      "source": "p05 P1 DeleteStudent 16/20"
     }
   }
 }

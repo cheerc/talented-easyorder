@@ -111,7 +111,7 @@ export interface CloudStudentDoc {
   studentCode: string;
   displayName: string;
   aliases: string[];
-  status: 'active' | 'inactive';
+  status: 'active' | 'inactive' | 'deleted';
   openingBalance: CloudStudentOpeningBalance;
   currentBalance: number;
   createdAt: FirestoreTimestamp;
@@ -308,8 +308,8 @@ export function validateCloudStudentDoc(input: Record<string, unknown>): Validat
   if (typeof input.studentCode !== 'string' || !STUDENT_CODE_REGEX.test(input.studentCode)) {
     return { ok: false, reason: 'studentCode 必須為有效正規化格式（001–999999）' };
   }
-  if (input.status !== 'active' && input.status !== 'inactive') {
-    return { ok: false, reason: 'status 必須為 active 或 inactive' };
+  if (input.status !== 'active' && input.status !== 'inactive' && input.status !== 'deleted') {
+    return { ok: false, reason: 'status 必須為 active、inactive 或 deleted' };
   }
   if (typeof input.displayName !== 'string' || !input.displayName.trim()) {
     return { ok: false, reason: 'displayName 必須為非空字串' };

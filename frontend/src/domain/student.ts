@@ -1,4 +1,4 @@
-export type StudentStatus = 'active' | 'inactive';
+export type StudentStatus = 'active' | 'inactive' | 'deleted';
 export type FaceEnrollmentStatus = 'none' | 'enrolled' | 'disabled' | 'needs_review';
 
 export interface StudentAccount {

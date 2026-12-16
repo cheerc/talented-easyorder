@@ -163,7 +163,7 @@ service cloud.firestore {
         && validStudentCode(student.studentCode)
         && validDisplayName(student.displayName)
         && student.aliases is list
-        && student.status in ['active', 'inactive']
+        && student.status in ['active', 'inactive', 'deleted']
         && exactMap(student.openingBalance, ['amount', 'asOfDate', 'note', 'createdAt'])
         && student.openingBalance.amount is int
         && student.openingBalance.amount >= -1000000000 && student.openingBalance.amount <= 1000000000
@@ -271,7 +271,7 @@ service cloud.firestore {
         && command.commandId == commandId
         && command.kind in [
           'EnsureDay', 'CreateOrder', 'CreatePayment', 'CreateStudent', 'ChangeStudentCode', 'EditStudent', 'SetStudentStatus',
-          'SaveVendor', 'RemoveVendor', 'SetDayMenu', 'SetOpeningCash'
+          'SaveVendor', 'RemoveVendor', 'SetDayMenu', 'SetOpeningCash', 'DeleteStudent'
         ]
         && command.seq is int && command.seq == head.seq + 1
         && command.leaseEpoch is int && command.leaseEpoch >= 0
@@ -280,7 +280,7 @@ service cloud.firestore {
         && command.actor.uid == request.auth.uid
         && command.actor.email == request.auth.token.email
         && command.committedAt == request.time
-        && (command.kind in ['SetStudentStatus', 'RemoveVendor', 'ChangeStudentCode']
+        && (command.kind in ['SetStudentStatus', 'RemoveVendor', 'ChangeStudentCode', 'DeleteStudent']
           ? (command.reason is string && command.reason.size() >= 1 && command.reason.size() <= 500)
           : command.reason == null)
         && command.inputFingerprint is string
@@ -480,6 +480,51 @@ service cloud.firestore {
         && newIndexAfter.studentId == studentId
         && newIndexAfter.lastCommandId == commandId
         && newIndexAfter.updatedAt == request.time
+        && oldIndexBefore is map
+        && oldIndexBefore.studentId == studentId
+        && !existsAfter(/databases/$(database)/documents/studentCodes/$(oldCode))
+        && validStudentCashEffect(command.cashEffect);
+    }
+
+    // DeleteStudent (P1): a zero-balance active／inactive account becomes a terminal tombstone.
+    // Only status, revision, lastCommandId and updatedAt change; the document stays so reports and
+    // history keep resolving its transactions, and the old code index is deleted so the code can
+    // be reused. Its write set is a subset of ChangeStudentCode (no new index create).
+    function validDeleteStudent(commandId, command) {
+      let head = get(/databases/$(database)/documents/system/dataHead).data;
+      let headAfter = getAfter(/databases/$(database)/documents/system/dataHead).data;
+      let studentId = command.targets.studentId;
+      let studentBefore = get(/databases/$(database)/documents/students/$(studentId)).data;
+      let studentAfter = getAfter(/databases/$(database)/documents/students/$(studentId)).data;
+      let oldCode = studentBefore.studentCode;
+      let oldIndexBefore = get(/databases/$(database)/documents/studentCodes/$(oldCode)).data;
+      return commandHolder(command.leaseEpoch)
+        && commandEnvelope(commandId, command, head, headAfter)
+        && command.kind == 'DeleteStudent'
+        && exactMap(command.targets, ['studentId'])
+        && validStudentId(studentId)
+        && exactMap(command.expectedRevisions, ['student'])
+        && command.expectedRevisions.student is int
+        && command.expectedRevisions.student >= 1
+        && exactMap(command.payload, ['reason'])
+        && command.payload.reason is string && command.payload.reason.size() >= 1 && command.payload.reason.size() <= 500
+        && exactMap(command.before, ['head', 'student'])
+        && exactMap(command.after, ['head', 'student'])
+        && command.before.head == head
+        && command.after.head == headAfter
+        && command.before.student == studentBefore
+        && command.after.student == studentAfter
+        && command.studentId == studentId
+        && command.businessDate == null
+        && command.reason == command.payload.reason
+        && studentBefore.revision == command.expectedRevisions.student
+        && studentBefore.status in ['active', 'inactive']
+        && studentBefore.currentBalance == 0
+        && studentAfter.status == 'deleted'
+        && studentAfter.revision == studentBefore.revision + 1
+        && studentAfter.lastCommandId == commandId
+        && studentAfter.updatedAt == request.time
+        && studentAfter.diff(studentBefore).affectedKeys().hasOnly(['status', 'revision', 'lastCommandId', 'updatedAt'])
         && oldIndexBefore is map
         && oldIndexBefore.studentId == studentId
         && !existsAfter(/databases/$(database)/documents/studentCodes/$(oldCode))
@@ -1296,7 +1341,8 @@ service cloud.firestore {
           || (kind == 'BackfillOpeningCash' && validBackfillOpeningCash(commandId, command))
           || (kind == 'StartBackfill' && validStartBackfill(commandId, command))
           || (kind == 'RecordPostCloseEntry' && validRecordPostCloseEntry(commandId, command))
-          || (kind in ['RecordExport', 'RecordPrint'] && validReportAction(commandId, command)));
+          || (kind in ['RecordExport', 'RecordPrint'] && validReportAction(commandId, command))
+          || (kind == 'DeleteStudent' && validDeleteStudent(commandId, command)));
     }
 
     // BackfillOpeningCash: a past open／reopened day that never confirmed its opening cash (for
@@ -2075,6 +2121,7 @@ service cloud.firestore {
       let command = getAfter(/databases/$(database)/documents/commands/$(commandId)).data;
       let mealPrice = command.kind == 'CreateOrder' ? command.payload.mealPrice : 0;
       return !exists(/databases/$(database)/documents/commands/$(commandId))
+        && before.status != 'deleted'
         && command.commandId == commandId
         && command.committedAt == request.time
         && command.targets.studentId == studentId
@@ -2093,7 +2140,9 @@ service cloud.firestore {
             && validStudentMutationBalance(commandId, command, before, after))
           || (command.kind == 'CorrectOpening'
             && command.expectedRevisions.student == before.revision
-            && validStudentOpeningCorrection(commandId, command, before, after)));
+            && validStudentOpeningCorrection(commandId, command, before, after))
+          || (command.kind == 'DeleteStudent'
+            && command.expectedRevisions.student == before.revision));
     }
 
     function studentCreateCommand(commandId, studentId, after) {
@@ -2129,12 +2178,16 @@ service cloud.firestore {
       return !exists(/databases/$(database)/documents/commands/$(commandId))
         && command.commandId == commandId
         && command.committedAt == request.time
-        && command.kind == 'ChangeStudentCode'
         && command.targets.studentId == beforeData.studentId
         && command.before.student.studentCode == code
-        && command.after.student.studentCode != code
-        && command.after.student.studentCode == command.payload.studentCode
-        && studentAfter.studentCode == command.payload.studentCode;
+        && ((command.kind == 'ChangeStudentCode'
+          && command.after.student.studentCode != code
+          && command.after.student.studentCode == command.payload.studentCode
+          && studentAfter.studentCode == command.payload.studentCode)
+          || (command.kind == 'DeleteStudent'
+            && command.after.student.status == 'deleted'
+            && studentAfter.status == 'deleted'
+            && studentAfter.studentCode == code));
     }
 
     function transactionCommand(commandId, transactionId, after) {
@@ -2322,6 +2375,12 @@ service cloud.firestore {
         );
     }
 
+    // P1: one student read checks both the code match and that the account is not a deleted tombstone.
+    function validFaceBindingStudent(student, after) {
+      return student.studentCode == after.studentCode
+        && student.status != 'deleted';
+    }
+
     function validFaceBindingStaffUpdate(enrollmentId, before, after) {
       return after.decisionLeaseEpoch is int
         && after.decisionLeaseEpoch >= 0
@@ -2345,7 +2404,7 @@ service cloud.firestore {
             && validStudentId(after.studentId)
             && 'studentCode' in after
             && validStudentCode(after.studentCode)
-            && get(/databases/$(database)/documents/students/$(after.studentId)).data.studentCode == after.studentCode)
+            && validFaceBindingStudent(get(/databases/$(database)/documents/students/$(after.studentId)).data, after))
           || (after.state == 'pending'
             && !('studentCode' in after)
             && after.label == before.label

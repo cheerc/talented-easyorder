@@ -35,7 +35,8 @@ export interface CloudStudentRecord {
   studentCode: string;
   displayName: string;
   aliases: string[];
-  status: 'active' | 'inactive';
+  /** P1: `deleted` is a terminal tombstone written only by DeleteStudent (its code index is gone). */
+  status: 'active' | 'inactive' | 'deleted';
   openingBalance: {
     amount: number;
     asOfDate: string;
@@ -92,6 +93,14 @@ export interface ChangeCloudStudentCodeInput {
   reason: string;
 }
 
+export interface DeleteCloudStudentInput {
+  commandId: string;
+  leaseEpoch: number;
+  studentId: string;
+  expectedRevision: number;
+  reason: string;
+}
+
 export interface EditCloudStudentInput {
   commandId: string;
   leaseEpoch: number;
@@ -133,6 +142,7 @@ export type CloudStudentCommandIntent =
   | { kind: 'edit'; input: EditCloudStudentInput }
   | { kind: 'change-code'; input: ChangeCloudStudentCodeInput }
   | { kind: 'status'; input: SetCloudStudentStatusInput }
+  | { kind: 'delete'; input: DeleteCloudStudentInput }
   | { kind: 'ensure-day'; input: EnsureCloudOpeningDayInput }
   | { kind: 'correct-opening'; input: CorrectCloudOpeningInput };
 
@@ -185,6 +195,17 @@ function buildStudentCommand(intent: CloudStudentCommandIntent): CanonicalEnable
         targets: { studentId },
         expectedRevisions: { student: expectedRevision },
         payload,
+      });
+    }
+    case 'delete': {
+      const { commandId, leaseEpoch, studentId, expectedRevision, reason } = intent.input;
+      return normalizeEnabledCommandInput({
+        commandId,
+        kind: 'DeleteStudent',
+        leaseEpoch,
+        targets: { studentId },
+        expectedRevisions: { student: expectedRevision },
+        payload: { reason },
       });
     }
     case 'ensure-day': {
@@ -287,7 +308,7 @@ export function decodeCloudStudentRecord(id: string, value: unknown): CloudStude
     || typeof value.displayName !== 'string' || value.displayName.length < 1 || value.displayName.length > 100
     || !Array.isArray(value.aliases) || value.aliases.length > 10
     || !value.aliases.every(alias => typeof alias === 'string' && alias.length > 0 && alias.length <= 100)
-    || (value.status !== 'active' && value.status !== 'inactive')
+    || (value.status !== 'active' && value.status !== 'inactive' && value.status !== 'deleted')
     || !exactKeys(value.openingBalance, ['amount', 'asOfDate', 'note', 'createdAt'])
     || !integer(value.openingBalance.amount, -1_000_000_000)
     || !validDate(value.openingBalance.asOfDate)
@@ -468,6 +489,7 @@ export function createCloudStudentRepository(db: Firestore, options: CloudStuden
     changeStudentCode: (input: ChangeCloudStudentCodeInput): Promise<CommandResult> => commitStudentCommand({ kind: 'change-code', input }),
     editStudent: (input: EditCloudStudentInput): Promise<CommandResult> => commitStudentCommand({ kind: 'edit', input }),
     setStudentStatus: (input: SetCloudStudentStatusInput): Promise<CommandResult> => commitStudentCommand({ kind: 'status', input }),
+    deleteStudent: (input: DeleteCloudStudentInput): Promise<CommandResult> => commitStudentCommand({ kind: 'delete', input }),
     readOpeningDay: (dayId: string) => readCloudOpeningDay(db, dayId, options),
     ensureOpeningDay: (input: EnsureCloudOpeningDayInput): Promise<CommandResult> => commitStudentCommand({ kind: 'ensure-day', input }),
     correctOpening: (input: CorrectCloudOpeningInput): Promise<CommandResult> => commitStudentCommand({ kind: 'correct-opening', input }),
