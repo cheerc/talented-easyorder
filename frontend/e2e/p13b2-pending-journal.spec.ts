@@ -1164,15 +1164,13 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
     try {
       await enterSystem(page, { reload: true });
       await expect(page.locator('.operator-strip')).toHaveAttribute('data-lease-epoch', '1');
-      await expect(page.getByRole('heading', { name: '學生名單與期初結餘' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '學生名單' })).toBeVisible();
       await expect(page.getByTestId(`cloud-student-row-${seedStudentCode}`)).toBeVisible();
 
       await page.getByRole('button', { name: '新增學生' }).click();
       const form = page.getByRole('form', { name: '新增學生' });
       await form.getByLabel('學員編號').fill(studentCode);
       await form.getByRole('textbox', { name: '姓名', exact: true }).fill('P13b2b2a 新學生');
-      await form.getByRole('textbox', { name: /期初結餘（整數/ }).fill('0');
-      await form.getByRole('radio', { name: /沿用既有核對結餘/ }).check();
       activeWriteGate = writeGate;
       await form.getByRole('button', { name: '建立學生' }).click();
 
@@ -1366,8 +1364,6 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
       const form = page.getByRole('form', { name: '新增學生' });
       await form.getByLabel('學員編號').fill(studentCode);
       await form.getByRole('textbox', { name: '姓名', exact: true }).fill('P13b2b2a 尚未送達');
-      await form.getByRole('textbox', { name: /期初結餘（整數/ }).fill('0');
-      await form.getByRole('radio', { name: /沿用既有核對結餘/ }).check();
       activeWriteGate = writeGate;
       await form.getByRole('button', { name: '建立學生' }).click();
       const intercepted = await Promise.race([
@@ -1450,15 +1446,13 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
     try {
       await enterSystem(page, { reload: true });
       await expect(page.locator('.operator-strip')).toHaveAttribute('data-lease-epoch', '1');
-      await expect(page.getByRole('heading', { name: '學生名單與期初結餘' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '學生名單' })).toBeVisible();
       await expect(page.getByTestId(`cloud-student-row-${seedStudentCode}`)).toBeVisible();
 
       await page.getByRole('button', { name: '新增學生' }).click();
       const form = page.getByRole('form', { name: '新增學生' });
       await form.getByLabel('學員編號').fill(studentCode);
       await form.getByRole('textbox', { name: '姓名', exact: true }).fill('P13b2b2a Dataset A 新學生');
-      await form.getByRole('textbox', { name: /期初結餘（整數/ }).fill('0');
-      await form.getByRole('radio', { name: /沿用既有核對結餘/ }).check();
       activeWriteGate = writeGate;
       await form.getByRole('button', { name: '建立學生' }).click();
 

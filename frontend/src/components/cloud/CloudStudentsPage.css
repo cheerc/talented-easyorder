@@ -283,41 +283,6 @@
   font-weight: 650;
 }
 
-.cloud-students__field-wide {
-  grid-column: 1 / -1;
-}
-
-.cloud-students__opening-choice {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.cloud-students__opening-choice legend {
-  padding: 0 5px;
-  font-size: var(--t-xs);
-  font-weight: 700;
-}
-
-.cloud-students__opening-choice label {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: var(--t-xs);
-}
-
-.cloud-students__opening-choice small {
-  color: var(--ink-hint);
-  line-height: 1.5;
-}
-
-.cloud-students__opening-choice input {
-  margin-top: 2px;
-}
-
 .cloud-students__actions {
   flex-wrap: wrap;
   margin-top: 12px;
@@ -364,30 +329,6 @@
   white-space: nowrap;
 }
 
-.cloud-students__gap-row {
-  cursor: pointer;
-}
-
-.cloud-students__gap-row:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-
-.cloud-students__gap-row > td {
-  color: var(--ink-hint);
-  font-size: var(--t-xs);
-  text-align: center;
-}
-
-.cloud-students__gap-row:hover {
-  background: var(--surface-sunken);
-}
-
-.cloud-students__gap-hint {
-  margin-left: 8px;
-  opacity: .8;
-}
-
 .cloud-students tbody tr:last-child td {
   border-bottom: 0;
 }
@@ -411,31 +352,6 @@
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   white-space: nowrap;
-}
-
-.cloud-students__opening-details summary {
-  color: var(--accent-ink);
-  cursor: pointer;
-  font-size: var(--t-xs);
-  white-space: nowrap;
-}
-
-.cloud-students__opening-details dl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 10px;
-  min-width: 220px;
-  margin: 10px 0 0;
-  font-size: var(--t-xs);
-}
-
-.cloud-students__opening-details dt {
-  color: var(--ink-hint);
-}
-
-.cloud-students__opening-details dd {
-  margin: 0;
-  overflow-wrap: anywhere;
 }
 
 .cloud-students__row-actions {
@@ -563,10 +479,6 @@
     grid-template-columns: 1fr;
   }
 
-  .cloud-students__field-wide {
-    grid-column: auto;
-  }
-
   .cloud-students__toolbar > .cloud-students__input {
     flex-basis: 100%;
     max-width: none;
@@ -576,29 +488,6 @@
     align-items: flex-start;
     flex-direction: column;
   }
-}
-
-.cloud-students__opening-form > span,
-.cloud-students__opening-form small {
-  font-size: var(--t-xs);
-  line-height: 1.5;
-}
-
-.cloud-students__opening-preview {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 8px;
-  margin: 0;
-  font-size: var(--t-xs);
-}
-
-.cloud-students__opening-preview dt {
-  font-weight: 700;
-}
-
-.cloud-students__opening-preview dd {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
 }
 
 .cloud-students__callout { margin-top: var(--s4); }

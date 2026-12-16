@@ -106,15 +106,9 @@ function openCreateForm() {
   fireEvent.click(screen.getByRole('button', { name: '新增學生' }));
 }
 
-function fillCreateForm(input: { id?: string; name?: string; amount?: string; mode?: string }) {
+function fillCreateForm(input: { id?: string; name?: string }) {
   fireEvent.change(screen.getByLabelText('學員編號'), { target: { value: input.id ?? '001' } });
   fireEvent.change(screen.getByLabelText('姓名'), { target: { value: input.name ?? '新學生' } });
-  if (input.amount !== undefined) {
-    fireEvent.change(screen.getByLabelText(/期初結餘/), { target: { value: input.amount } });
-  }
-  if (input.mode) {
-    fireEvent.click(screen.getByRole('radio', { name: new RegExp(input.mode) }));
-  }
 }
 
 function openRowMenu(row: HTMLElement) {
@@ -209,9 +203,7 @@ describe('CloudStudentsPage', () => {
     expect(debtRow.querySelector('.cloud-students__balance .cloud-account-balance__debt')).toHaveTextContent('欠款');
     expect(debtRow.querySelector('.cloud-students__balance .badge-ui')).toBeNull();
     expect(debtRow).not.toHaveTextContent('NT$');
-    fireEvent.click(within(debtRow).getByText('查看期初資料'));
-    expect(debtRow).toHaveTextContent('期初結餘−$20 欠款');
-    expect(within(debtRow).getAllByText('欠款')).toHaveLength(2);
+    expect(within(debtRow).getAllByText('欠款')).toHaveLength(1);
 
     const positiveRow = screen.getByTestId('cloud-student-row-202');
     expect(positiveRow).toHaveTextContent('$15');
@@ -225,42 +217,145 @@ describe('CloudStudentsPage', () => {
     expect(within(zeroRow).getByText('已停用')).toHaveClass('badge-ui', 'badge-neutral');
   });
 
-  it('requires an explicit opening amount and opening mode before creating', async () => {
-    renderPage();
-    await screen.findByText(/目前伺服器名單是空的/);
-    openCreateForm();
-    fillCreateForm({ amount: undefined });
-    fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
+  describe('P3 新增學生只填編號與姓名，期初一律 0', () => {
+    it('offers only the code and the name, prefilled with the smallest code not in use (deleted accounts free theirs)', async () => {
+      repository.list.mockResolvedValue(snapshot([
+        student('uuid-1', { studentCode: '001' }),
+        student('uuid-2', { studentCode: '002', status: 'deleted' }),
+        student('uuid-3', { studentCode: '003', status: 'inactive' }),
+      ]));
+      renderPage();
+      await screen.findByTestId('cloud-student-row-001');
+      openCreateForm();
+      const dialog = screen.getByRole('dialog', { name: '新增學生' });
+      const form = within(dialog).getByRole('form', { name: '新增學生' });
+      expect(within(form).getByLabelText('學員編號')).toHaveValue('002');
+      expect(within(form).getAllByRole('textbox')).toHaveLength(2);
+      expect(within(form).getByRole('textbox', { name: '姓名' })).toHaveValue('');
+      expect(within(form).queryByRole('radio')).toBeNull();
+      expect(form).not.toHaveTextContent('期初');
+      expect(form).not.toHaveTextContent('別名');
+      expect(dialog).toHaveTextContent('新學生的結餘從 $0 開始');
+    });
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('期初結餘必須明確輸入整數');
-    expect(repository.createStudent).not.toHaveBeenCalled();
+    it('prefills 001 on an empty list', async () => {
+      renderPage();
+      await screen.findByText(/目前伺服器名單是空的/);
+      openCreateForm();
+      expect(screen.getByLabelText('學員編號')).toHaveValue('001');
+    });
+
+    it('suggests the next code after the last one when there is no gap', async () => {
+      repository.list.mockResolvedValue(snapshot([
+        student('uuid-1', { studentCode: '001' }),
+        student('uuid-2', { studentCode: '002' }),
+      ]));
+      renderPage();
+      await screen.findByTestId('cloud-student-row-002');
+      openCreateForm();
+      expect(screen.getByLabelText('學員編號')).toHaveValue('003');
+    });
+
+    it('closes without a discard question when only the suggested code is in the form', async () => {
+      repository.list.mockResolvedValue(snapshot([student('uuid-1', { studentCode: '001' })]));
+      renderPage();
+      await screen.findByTestId('cloud-student-row-001');
+      openCreateForm();
+      fireEvent.click(within(screen.getByRole('form', { name: '新增學生' })).getByRole('button', { name: '取消' }));
+      expect(screen.queryByRole('dialog', { name: '新增學生' })).not.toBeInTheDocument();
+    });
+
+    it('sends an opening of 0 dated the go-live date with no note and no aliases, then waits for a server list reload', async () => {
+      repository.list
+        .mockResolvedValueOnce({ ...snapshot(), goLiveDate: '2025-09-01' })
+        .mockResolvedValueOnce({ ...snapshot([student('001', {
+          displayName: '新學生',
+          openingBalance: { amount: 0, asOfDate: '2025-09-01', note: '', createdAt: '2026-01-02T00:00:00.000Z' },
+          lastCommandId: 'cmd-ui-001',
+        })]), goLiveDate: '2025-09-01' });
+      renderPage();
+      await screen.findByText(/目前伺服器名單是空的/);
+      openCreateForm();
+      fireEvent.change(screen.getByLabelText('姓名'), { target: { value: '  新學生 ' } });
+      fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
+
+      await waitFor(() => expect(repository.createStudent).toHaveBeenCalledWith({
+        commandId: 'cmd-ui-001',
+        leaseEpoch: 4,
+        studentId: 'cmd-ui-001',
+        studentCode: '001',
+        displayName: '新學生',
+        aliases: [],
+        openingBalance: { amount: 0, asOfDate: '2025-09-01', note: '' },
+      }));
+      expect(repository.list).toHaveBeenCalledTimes(2);
+      expect(await screen.findByText(/已確認 新增 001 完成/)).toBeInTheDocument();
+    });
+
+    it('still refuses a code that a live account uses, before sending anything', async () => {
+      repository.list.mockResolvedValue(snapshot([student('uuid-1', { studentCode: '001' })]));
+      renderPage();
+      await screen.findByTestId('cloud-student-row-001');
+      openCreateForm();
+      fillCreateForm({ id: '1', name: '重複編號' });
+      fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('學員編號 001 已存在');
+      expect(repository.createStudent).not.toHaveBeenCalled();
+    });
   });
 
-  it('sends a negative opening balance with the explicitly selected new-student date and waits for a server list reload', async () => {
-    repository.list
-      .mockResolvedValueOnce(snapshot())
-      .mockResolvedValueOnce(snapshot([student('001', {
-        displayName: '新學生',
-        openingBalance: { amount: -25, asOfDate: '2026-01-02', note: '', createdAt: '2026-01-02T00:00:00.000Z' },
-        currentBalance: -25,
-        lastCommandId: 'cmd-ui-001',
-      })]));
-    renderPage();
-    await screen.findByText(/目前伺服器名單是空的/);
-    openCreateForm();
-    fillCreateForm({ amount: '-25', mode: '建立新學生' });
-    fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
+  describe('P3 名單不再有停用、期初與缺號列', () => {
+    it('shows no gap rows, no opening column and no opening or deactivate actions; the title names only the list', async () => {
+      repository.list.mockResolvedValue(snapshot([
+        student('uuid-002', { studentCode: '002', displayName: '學生二號' }),
+        student('uuid-005', { studentCode: '005', displayName: '學生五號', openingBalance: { amount: 80, asOfDate: '2026-01-01', note: '舊期初', createdAt: '2026-01-01T00:00:00.000Z' } }),
+      ]));
+      renderPage();
+      const row = await screen.findByTestId('cloud-student-row-005');
+      expect(screen.queryByTestId(/^cloud-student-gap-/)).toBeNull();
+      expect(screen.getAllByRole('row')).toHaveLength(3);
+      expect(screen.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['編號', '姓名與別名', '狀態', '目前結餘', '操作']);
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^學生名單/);
+      openRowMenu(row);
+      expect(within(row).getByRole('button', { name: '改編號' })).toBeInTheDocument();
+      expect(within(row).getByRole('button', { name: '刪除帳號' })).toBeInTheDocument();
+      expect(within(row).queryByRole('button', { name: '停用' })).toBeNull();
+      expect(within(row).queryByRole('button', { name: '更正期初' })).toBeNull();
+      expect(within(row).queryByRole('button', { name: '恢復使用' })).toBeNull();
+      const pageText = screen.getByRole('main', { name: '雲端學生名單' }).textContent ?? '';
+      expect(pageText).not.toContain('期初');
+      expect(pageText).not.toContain('停用');
+    });
 
-    await waitFor(() => expect(repository.createStudent).toHaveBeenCalledWith(expect.objectContaining({
-      commandId: 'cmd-ui-001',
-      leaseEpoch: 4,
-      studentCode: '001',
-      displayName: '新學生',
-      openingBalance: expect.objectContaining({ amount: -25, note: '' }),
-    })));
-    expect(repository.createStudent.mock.calls[0][0].openingBalance.asOfDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(repository.list).toHaveBeenCalledTimes(2);
-    expect(await screen.findByText(/已確認 新增 001 完成/)).toBeInTheDocument();
+    it('labels a legacy inactive account 已停用 and offers 恢復使用 (reason required) and 刪除帳號', async () => {
+      repository.list
+        .mockResolvedValueOnce(snapshot([student('001', { status: 'inactive', revision: 5 })]))
+        .mockResolvedValueOnce(snapshot([student('001', { status: 'active', revision: 6 })]));
+      renderPage();
+      const row = await screen.findByTestId('cloud-student-row-001');
+      expect(within(row).getByText('已停用')).toHaveClass('badge-ui', 'badge-neutral');
+      openRowMenu(row);
+      expect(within(row).getByRole('button', { name: '刪除帳號' })).toBeInTheDocument();
+      expect(within(row).queryByRole('button', { name: '停用' })).toBeNull();
+      fireEvent.click(within(row).getByRole('button', { name: '恢復使用' }));
+      const form = within(row).getByRole('form', { name: '恢復使用 001' });
+      fireEvent.click(within(form).getByRole('button', { name: '確認恢復使用' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('請輸入具體的恢復使用原因');
+      expect(repository.setStudentStatus).not.toHaveBeenCalled();
+
+      fireEvent.change(within(form).getByLabelText('原因（必填）'), { target: { value: '學生請假結束，回來上課' } });
+      fireEvent.click(within(form).getByRole('button', { name: '確認恢復使用' }));
+      await waitFor(() => expect(repository.setStudentStatus).toHaveBeenCalledWith({
+        commandId: 'cmd-ui-001',
+        leaseEpoch: 4,
+        studentId: '001',
+        expectedRevision: 5,
+        status: 'active',
+        reason: '學生請假結束，回來上課',
+      }));
+      expect(await screen.findByText(/已確認 恢復使用 001 完成/)).toBeInTheDocument();
+      expect(await screen.findByText('使用中')).toBeInTheDocument();
+    });
   });
 
   it('allows duplicate names and edits only name and aliases at the expected revision', async () => {
@@ -278,7 +373,7 @@ describe('CloudStudentsPage', () => {
     renderPage();
     await screen.findByTestId('cloud-student-row-001');
     openCreateForm();
-    fillCreateForm({ id: '002', name: '相同姓名', amount: '0', mode: '沿用既有核對結餘' });
+    fillCreateForm({ id: '002', name: '相同姓名' });
     fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
     await screen.findByTestId('cloud-student-row-002');
 
@@ -300,31 +395,6 @@ describe('CloudStudentsPage', () => {
     expect(await screen.findByTestId('cloud-student-row-002')).toHaveTextContent('改過姓名');
   });
 
-  it('requires a human status reason and sends it with the captured revision', async () => {
-    repository.list
-      .mockResolvedValueOnce(snapshot([student('001', { revision: 5 })]))
-      .mockResolvedValueOnce(snapshot([student('001', { status: 'inactive', revision: 6 })]));
-    renderPage();
-    const row = await screen.findByTestId('cloud-student-row-001');
-    openRowMenu(row);
-    fireEvent.click(within(row).getByRole('button', { name: '停用' }));
-    fireEvent.click(within(row).getByRole('button', { name: '確認停用' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('請輸入具體的停用或恢復原因');
-    expect(repository.setStudentStatus).not.toHaveBeenCalled();
-
-    fireEvent.change(within(row).getByLabelText('原因（必填）'), { target: { value: '操作員確認此帳戶重複，暫時停用' } });
-    fireEvent.click(within(row).getByRole('button', { name: '確認停用' }));
-    await waitFor(() => expect(repository.setStudentStatus).toHaveBeenCalledWith({
-      commandId: 'cmd-ui-001',
-      leaseEpoch: 4,
-      studentId: '001',
-      expectedRevision: 5,
-      status: 'inactive',
-      reason: '操作員確認此帳戶重複，暫時停用',
-    }));
-    expect(await screen.findByText('已停用')).toBeInTheDocument();
-  });
-
   it('keeps an unknown command ID and frozen payload for receipt lookup and same-ID retry', async () => {
     const reportNavigationState = vi.fn();
     repository.createStudent
@@ -336,7 +406,7 @@ describe('CloudStudentsPage', () => {
     renderPage({}, reportNavigationState);
     await screen.findByText(/目前伺服器名單是空的/);
     openCreateForm();
-    fillCreateForm({ amount: '0', mode: '沿用既有核對結餘' });
+    fillCreateForm({});
     fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
     expect(await screen.findByText('結果確認中，請勿重複建立／修改。')).toBeInTheDocument();
     expect(repository.createStudent).toHaveBeenCalledTimes(1);
@@ -361,10 +431,6 @@ describe('CloudStudentsPage', () => {
     const form = within(screen.getByRole('form', { name: '新增學生' }));
     fireEvent.change(form.getByLabelText('學員編號'), { target: { value: '077' } });
     fireEvent.change(form.getByRole('textbox', { name: /^姓名$/ }), { target: { value: '敏感姓名' } });
-    fireEvent.change(form.getByRole('textbox', { name: /別名（逗號、頓號/ }), { target: { value: '敏感別名' } });
-    fireEvent.change(form.getByLabelText(/期初結餘/), { target: { value: '-7' } });
-    fireEvent.click(form.getByRole('radio', { name: /沿用既有核對結餘/ }));
-    fireEvent.change(form.getByLabelText('期初備註（選填，最多 500 字）'), { target: { value: '敏感備註' } });
     fireEvent.click(form.getByRole('button', { name: '建立學生' }));
     await screen.findByText('結果確認中，請勿重複建立／修改。');
 
@@ -373,7 +439,7 @@ describe('CloudStudentsPage', () => {
     expect(screen.getByText(/命令編號 cmd-ui-001/)).toBeInTheDocument();
     expect(screen.queryByText('查詢原命令結果')).not.toBeInTheDocument();
     const pageText = screen.getByRole('main', { name: '雲端學生名單' }).textContent ?? '';
-    for (const sensitiveValue of ['077', '敏感姓名', '敏感別名', '敏感備註']) {
+    for (const sensitiveValue of ['077', '敏感姓名']) {
       expect(pageText).not.toContain(sensitiveValue);
     }
   });
@@ -387,7 +453,7 @@ describe('CloudStudentsPage', () => {
     renderPage({}, reportNavigationState);
     await screen.findByText(/目前伺服器名單是空的/);
     openCreateForm();
-    fillCreateForm({ amount: '0', mode: '沿用既有核對結餘' });
+    fillCreateForm({});
     fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
 
     expect(await screen.findByText('已找到伺服器回執，名單尚待再次讀取。')).toBeInTheDocument();
@@ -421,7 +487,7 @@ describe('CloudStudentsPage', () => {
     renderPage({}, reportNavigationState);
     await screen.findByText(/目前伺服器名單是空的/);
     openCreateForm();
-    fillCreateForm({ id: '001', name: 'A 資料集學生', amount: '0', mode: '沿用既有核對結餘' });
+    fillCreateForm({ id: '001', name: 'A 資料集學生' });
     fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
     await screen.findByText('結果確認中，請勿重複建立／修改。');
 
@@ -461,7 +527,7 @@ describe('CloudStudentsPage', () => {
     renderPage();
     await screen.findByText(/目前伺服器名單是空的/);
     openCreateForm();
-    fillCreateForm({ id: '001', name: '原學生', amount: '0', mode: '沿用既有核對結餘' });
+    fillCreateForm({ id: '001', name: '原學生' });
     fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
     await screen.findByText('結果確認中，請勿重複建立／修改。');
 
@@ -482,7 +548,7 @@ describe('CloudStudentsPage', () => {
       renderPage();
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
       openCreateForm();
-      fillCreateForm({ amount: '0', mode: '沿用既有核對結餘' });
+      fillCreateForm({});
       fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
 
       expect(screen.queryByRole('button', { name: '查詢原命令結果' })).not.toBeInTheDocument();
@@ -520,7 +586,7 @@ describe('CloudStudentsPage', () => {
       renderPage();
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
       openCreateForm();
-      fillCreateForm({ amount: '0', mode: '沿用既有核對結餘' });
+      fillCreateForm({});
       fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
       await act(async () => { vi.advanceTimersByTime(10_000); });
       fireEvent.click(screen.getByRole('button', { name: '查詢原命令結果' }));
@@ -552,7 +618,7 @@ describe('CloudStudentsPage', () => {
     renderPage();
     await screen.findByText(/目前伺服器名單是空的/);
     openCreateForm();
-    fillCreateForm({ amount: '0', mode: '沿用既有核對結餘' });
+    fillCreateForm({});
     fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
     await screen.findByText('結果確認中，請勿重複建立／修改。');
 
@@ -577,10 +643,6 @@ describe('CloudStudentsPage', () => {
     openCreateForm();
     fireEvent.change(screen.getByLabelText('學員編號'), { target: { value: '077' } });
     fireEvent.change(screen.getByLabelText('姓名'), { target: { value: '敏感姓名' } });
-    fireEvent.change(screen.getByLabelText(/別名（逗號、頓號/), { target: { value: '敏感別名' } });
-    fireEvent.change(screen.getByLabelText(/期初結餘/), { target: { value: '-7' } });
-    fireEvent.click(screen.getByRole('radio', { name: /沿用既有核對結餘/ }));
-    fireEvent.change(screen.getByLabelText('期初備註（選填，最多 500 字）'), { target: { value: '敏感備註' } });
     fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
 
     // Before ten seconds only the progress bar says "sending" (#585): no recovery panel.
@@ -639,7 +701,7 @@ describe('CloudStudentsPage', () => {
     // Idle: the setup really renders the notice.
     expect(await screen.findByTestId('data-updated-notice')).toBeInTheDocument();
     openCreateForm();
-    fillCreateForm({ id: '088', name: '另一敏感姓名', amount: '0', mode: '沿用既有核對結餘' });
+    fillCreateForm({ id: '088', name: '另一敏感姓名' });
     fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
     await screen.findByText('結果確認中，請勿重複建立／修改。');
     fireEvent.click(screen.getByRole('button', { name: '查詢原命令結果' }));
@@ -697,8 +759,7 @@ describe('CloudStudentsPage', () => {
     );
     await screen.findByText(/目前伺服器名單是空的/);
     openCreateForm();
-    fillCreateForm({ id: '097', name: '待清除敏感姓名', amount: '8', mode: '建立新學生' });
-    fireEvent.change(screen.getByLabelText(/別名（逗號、頓號/), { target: { value: '待清除敏感別名' } });
+    fillCreateForm({ id: '097', name: '待清除敏感姓名' });
     fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
     // Before ten seconds only the progress bar says "sending" (#585): no recovery panel.
     await waitFor(() => expect(screen.getByTestId('command-progress')).toHaveAttribute('data-active', 'true'));
@@ -707,7 +768,6 @@ describe('CloudStudentsPage', () => {
 
     const main = screen.getByRole('main', { name: '雲端學生名單' });
     expect(main.textContent).not.toContain('待清除敏感姓名');
-    expect(main.textContent).not.toContain('待清除敏感別名');
     expect(main.textContent).not.toContain('097');
     expect(screen.queryByText(/命令編號 cmd-ui-001/)).not.toBeInTheDocument();
 
@@ -724,7 +784,7 @@ describe('CloudStudentsPage', () => {
     const view = renderPage();
     await screen.findByText(/目前伺服器名單是空的/);
     openCreateForm();
-    fillCreateForm({ id: '096', name: '卸載後不得回填', amount: '0', mode: '沿用既有核對結餘' });
+    fillCreateForm({ id: '096', name: '卸載後不得回填' });
     fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
     await screen.findByText(/命令編號 cmd-ui-001/);
     fireEvent.click(screen.getByRole('button', { name: '查詢原命令結果' }));
@@ -752,41 +812,6 @@ describe('CloudStudentsPage', () => {
     expect(rows[0]).toHaveTextContent('002');
     expect(rows[1]).toHaveTextContent('010');
     expect(rows[2]).toHaveTextContent('100');
-  });
-
-  it('renders gap rows for missing student codes and prefills code on click', async () => {
-    repository.list.mockResolvedValue(snapshot([
-      student('uuid-002', { studentCode: '002', displayName: '學生二號' }),
-      student('uuid-005', { studentCode: '005', displayName: '學生五號' }),
-    ]));
-    renderPage();
-
-    await screen.findByTestId('cloud-student-row-002');
-    // 001 is missing (single gap)
-    expect(screen.getByTestId('cloud-student-gap-001')).toHaveTextContent('001 尚無人使用');
-    // 003..004 are missing (consecutive gap)
-    expect(screen.getByTestId('cloud-student-gap-003')).toHaveTextContent('003–004 尚無人使用（2 個號碼）');
-
-    // Click gap row 003–004 to prefill 003 into create form
-    fireEvent.click(screen.getByTestId('cloud-student-gap-003'));
-    const form = screen.getByRole('form', { name: '新增學生' });
-    expect(within(form).getByLabelText('學員編號')).toHaveValue('003');
-  });
-
-  it('hides gap rows when searching', async () => {
-    repository.list.mockResolvedValue(snapshot([
-      student('uuid-002', { studentCode: '002', displayName: '學生二號' }),
-      student('uuid-005', { studentCode: '005', displayName: '學生五號' }),
-    ]));
-    renderPage();
-
-    await screen.findByTestId('cloud-student-row-002');
-    expect(screen.getByTestId('cloud-student-gap-001')).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText('搜尋編號、姓名或別名'), { target: { value: '二號' } });
-    expect(screen.queryByTestId('cloud-student-gap-001')).not.toBeInTheDocument();
-    expect(screen.getByTestId('cloud-student-row-002')).toBeInTheDocument();
-    expect(screen.queryByTestId('cloud-student-row-005')).not.toBeInTheDocument();
   });
 
   it('supports changing student code with ChangeStudentCode command and reason', async () => {
@@ -819,79 +844,6 @@ describe('CloudStudentsPage', () => {
     }));
   });
 
-  it('corrects an opening amount and note with a reason, both revisions, and a balance preview', async () => {
-    const original = student('uuid-001', {
-      studentCode: '001',
-      revision: 4,
-      currentBalance: 250,
-      openingBalance: { amount: 100, asOfDate: '2026-01-01', note: '舊帳', createdAt: '2026-01-01T00:00:00.000Z' },
-    });
-    repository.list
-      .mockResolvedValueOnce(snapshot([original]))
-      .mockResolvedValueOnce(snapshot([{ ...original, revision: 5, currentBalance: 230, openingBalance: { ...original.openingBalance, amount: 80, note: '核對後' } }]));
-    renderPage();
-    const row = await screen.findByTestId('cloud-student-row-001');
-    openRowMenu(row);
-    fireEvent.click(within(row).getByRole('button', { name: '更正期初' }));
-    const form = await within(row).findByRole('form', { name: '更正期初 001' });
-    expect(repository.readOpeningDay).toHaveBeenCalledWith('2026-01-01');
-    expect(within(form).getByText(/期初日 2026-01-01 不變/)).toBeInTheDocument();
-    expect(within(form).getByLabelText(/期初結餘/)).toHaveValue('100');
-
-    fireEvent.click(within(form).getByRole('button', { name: '確認更正期初' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('期初金額與備註都沒有變更');
-
-    fireEvent.change(within(form).getByLabelText(/期初結餘/), { target: { value: '80' } });
-    fireEvent.change(within(form).getByLabelText(/期初備註/), { target: { value: '核對後' } });
-    const preview = within(form).getByLabelText('期初更正預覽');
-    expect(preview).toHaveTextContent(/期初\s*\$100 → \$80/);
-    expect(preview).toHaveTextContent(/目前結餘\s*\$250 → \$230/);
-    expect(preview).not.toHaveTextContent('NT$');
-    fireEvent.click(within(form).getByRole('button', { name: '確認更正期初' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('請輸入具體的期初更正原因');
-    expect(repository.correctOpening).not.toHaveBeenCalled();
-
-    fireEvent.change(within(form).getByLabelText('更正原因（必填）'), { target: { value: '對帳發現少記 20 元' } });
-    fireEvent.click(within(form).getByRole('button', { name: '確認更正期初' }));
-    await waitFor(() => expect(repository.correctOpening).toHaveBeenCalledWith({
-      commandId: 'cmd-ui-001',
-      leaseEpoch: 4,
-      studentId: 'uuid-001',
-      dayId: '2026-01-01',
-      expectedStudentRevision: 4,
-      expectedDayRevision: 3,
-      amount: 80,
-      note: '核對後',
-      reason: '對帳發現少記 20 元',
-    }));
-    expect(await screen.findByText(/已確認 更正 001 期初為/)).toBeInTheDocument();
-  });
-
-  it('creates the missing opening day first and never sends a correction against a closed day', async () => {
-    repository.list.mockResolvedValue(snapshot([student('uuid-001', { studentCode: '001' })]));
-    repository.readOpeningDay.mockResolvedValueOnce(null);
-    renderPage();
-    let row = await screen.findByTestId('cloud-student-row-001');
-    openRowMenu(row);
-    fireEvent.click(within(row).getByRole('button', { name: '更正期初' }));
-    fireEvent.click(await within(row).findByRole('button', { name: '先建立營業日 2026-01-01' }));
-    await waitFor(() => expect(repository.ensureOpeningDay).toHaveBeenCalledWith({
-      commandId: 'cmd-ui-001',
-      leaseEpoch: 4,
-      dayId: '2026-01-01',
-    }));
-    expect(await screen.findByText(/請再按該學生的「更正期初」繼續/)).toBeInTheDocument();
-    expect(repository.correctOpening).not.toHaveBeenCalled();
-
-    repository.readOpeningDay.mockResolvedValueOnce({ dayId: '2026-01-01', revision: 7, status: 'closed' });
-    row = await screen.findByTestId('cloud-student-row-001');
-    openRowMenu(row);
-    fireEvent.click(within(row).getByRole('button', { name: '更正期初' }));
-    expect(await within(row).findByText(/已關帳。請先到「日結」頁填寫原因重開該日/)).toBeInTheDocument();
-    expect(within(row).queryByRole('button', { name: '確認更正期初' })).not.toBeInTheDocument();
-    expect(repository.correctOpening).not.toHaveBeenCalled();
-  });
-
   // #585 P2: a command is answered quietly: no text panel while sending, the page keeps its content while it re-reads after the
   // receipt, and the success sentence is a short toast (no sequence number).
   describe('#585 quiet command feedback', () => {
@@ -907,7 +859,7 @@ describe('CloudStudentsPage', () => {
       renderPage();
       await screen.findByText('既有學生');
       openCreateForm();
-      fillCreateForm({ amount: '0', mode: '沿用既有核對結餘' });
+      fillCreateForm({});
       fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
       await waitFor(() => expect(repository.createStudent).toHaveBeenCalledTimes(1));
 
@@ -932,7 +884,7 @@ describe('CloudStudentsPage', () => {
       renderPage();
       await screen.findByText('既有學生');
       openCreateForm();
-      fillCreateForm({ amount: '0', mode: '沿用既有核對結餘' });
+      fillCreateForm({});
       fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
       await waitFor(() => expect(repository.list).toHaveBeenCalledTimes(2));
 
@@ -960,7 +912,7 @@ describe('CloudStudentsPage', () => {
       renderPage();
       await screen.findByText('既有學生');
       openCreateForm();
-      fillCreateForm({ amount: '0', mode: '沿用既有核對結餘' });
+      fillCreateForm({});
       fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
       await waitFor(() => expect(repository.list).toHaveBeenCalledTimes(2));
       expect(screen.getByText('既有學生')).toBeInTheDocument();
@@ -978,7 +930,7 @@ describe('CloudStudentsPage', () => {
       renderPage();
       await screen.findByText('既有學生');
       openCreateForm();
-      fillCreateForm({ amount: '0', mode: '沿用既有核對結餘' });
+      fillCreateForm({});
       fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
 
       expect(await screen.findByText('已找到伺服器回執，名單尚待再次讀取。')).toBeInTheDocument();
@@ -1023,7 +975,7 @@ describe('CloudStudentsPage', () => {
       const view = renderPage();
       await screen.findByText(/目前伺服器名單是空的/);
       openCreateForm();
-      fillCreateForm({ amount: '0', mode: '沿用既有核對結餘' });
+      fillCreateForm({});
       fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
       expect(await screen.findByText('結果確認中，請勿重複建立／修改。')).toBeInTheDocument();
       headMock.current = head(5);
@@ -1044,8 +996,11 @@ describe('CloudStudentsPage', () => {
       renderPage();
       await screen.findByTestId('cloud-student-row-001');
       expect(document.querySelector('details.cloud-students__intro-details')).toBeNull();
-      expect(screen.queryByText('名單由伺服器完整載入。期初結餘在新增學生時建立；之後只能以「更正期初」修改金額與備註，期初日不變，並須填寫原因。')).toBeNull();
-      expect(openTip('名單規則說明')).toHaveTextContent('只能以「更正期初」修改金額與備註');
+      expect(screen.queryByText(/名單由伺服器完整載入/)).toBeNull();
+      const rules = openTip('名單規則說明');
+      expect(rules).toHaveTextContent('新增的學生結餘從 0 開始');
+      expect(rules).toHaveTextContent('請到櫃台');
+      expect(rules).not.toHaveTextContent('期初');
       fireEvent.blur(screen.getByRole('button', { name: '名單規則說明' }));
       expect(screen.queryByText(/不會儲存在本機離線草稿/)).toBeNull();
       expect(openTip('學生資料來源說明')).toHaveTextContent('不會儲存在本機離線草稿');
@@ -1069,24 +1024,19 @@ describe('CloudStudentsPage', () => {
       expect(within(confirmation).getByText('尚未送出的草稿會被捨棄。').closest('.callout-warn')).not.toBeNull();
     });
 
-    it('splits the create form notes: money check stays visible, code format and date basis go to HelpTip', async () => {
+    it('keeps the zero-balance note visible in the create form and the code format in HelpTip', async () => {
       renderPage();
       await screen.findByText(/目前伺服器名單是空的/);
       openCreateForm();
-      const form = screen.getByRole('form', { name: '新增學生' });
-      const money = within(form).getByText(/請自行核對實際結餘/);
-      expect(money.closest('.callout-warn')).not.toBeNull();
-      expect(money).toHaveTextContent('輸入 0 才代表零元');
-      expect(money).not.toHaveTextContent('正規化');
-      const dateBlock = within(form).getByText(/日期不符時請先確認連線與系統時間/);
-      expect(dateBlock.closest('.callout-warn')).not.toBeNull();
-      expect(dateBlock).not.toHaveTextContent('瀏覽器日期只用於顯示與預填');
-      expect(form.querySelector('small')).toBeNull();
+      const dialog = screen.getByRole('dialog', { name: '新增學生' });
+      const note = within(dialog).getByText(/新學生的結餘從 \$0 開始/);
+      expect(note.closest('.callout-info')).not.toBeNull();
+      expect(note).toHaveTextContent('到櫃台記收款或訂餐');
+      expect(note).not.toHaveTextContent('正規化');
+      expect(within(dialog).queryByRole('button', { name: '期初日期說明' })).toBeNull();
+      const form = within(dialog).getByRole('form', { name: '新增學生' });
       fireEvent.focus(within(form).getByRole('button', { name: '編號正規化說明' }));
       expect(screen.getByRole('tooltip')).toHaveTextContent('001、099、1000');
-      fireEvent.blur(within(form).getByRole('button', { name: '編號正規化說明' }));
-      fireEvent.focus(within(form).getByRole('button', { name: '期初日期說明' }));
-      expect(screen.getByRole('tooltip')).toHaveTextContent('瀏覽器日期只用於顯示與預填');
     });
   });
   describe('#710 P2: no standing reload button; the panel re-read is the receipt entry', () => {
@@ -1105,7 +1055,7 @@ describe('CloudStudentsPage', () => {
       renderPage();
       await screen.findByText(/目前伺服器名單是空的/);
       openCreateForm();
-      fillCreateForm({ amount: '0', mode: '沿用既有核對結餘' });
+      fillCreateForm({});
       fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
 
       expect(await screen.findByText('已找到伺服器回執，名單尚待再次讀取。')).toBeInTheDocument();
@@ -1225,7 +1175,8 @@ describe('CloudStudentsPage', () => {
       fireEvent.change(screen.getByLabelText('搜尋編號、姓名或別名'), { target: { value: '' } });
 
       openCreateForm();
-      fillCreateForm({ id: '001', name: '合成乙', amount: '0', mode: '沿用既有核對結餘' });
+      expect(screen.getByLabelText('學員編號')).toHaveValue('001');
+      fillCreateForm({ id: '001', name: '合成乙' });
       fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
       await waitFor(() => expect(repository.createStudent).toHaveBeenCalledWith(expect.objectContaining({ studentCode: '001', displayName: '合成乙' })));
     });
@@ -1373,6 +1324,48 @@ describe('CloudStudentsPage', () => {
       expect(screen.getByText(/已刪除帳號 001.*已退款 \$150/)).toBeInTheDocument();
     });
 
+    it('keeps showing the refunded account, not the older balance, when the list read after a recovered refund fails', async () => {
+      serverStudents = [account({ currentBalance: 150, revision: 5 })];
+      const refundOnServer = repository.createRefund.getMockImplementation()!;
+      repository.createRefund.mockImplementationOnce(async () => ({ ok: false, error: { code: 'UNKNOWN_RESULT', message: 'unknown' } }));
+      renderPage();
+      const dialog = await openDeleteDialog();
+      typeReason(dialog);
+      fireEvent.click(within(dialog).getByRole('button', { name: '確認刪除' }));
+      fireEvent.click(await within(dialog).findByRole('button', { name: '查詢原命令結果' }));
+      expect(await within(dialog).findByText(/伺服器目前尚未找到這筆命令/)).toBeInTheDocument();
+      repository.createRefund.mockImplementationOnce(refundOnServer);
+      fireEvent.click(within(dialog).getByRole('button', { name: '以相同命令編號重試' }));
+      expect(await within(dialog).findByText(/已退款 \$150/)).toBeInTheDocument();
+      const confirm = within(dialog).getByRole('button', { name: '確認刪除' });
+      await waitFor(() => expect(confirm).toBeEnabled());
+
+      // The next server read fails: the dialog must not fall back to the account as it was before the refund.
+      repository.list.mockRejectedValueOnce({ code: 'OFFLINE', message: 'offline' });
+      fireEvent.click(confirm);
+      expect(await within(dialog).findByText(/伺服器名單尚未讀取完成/)).toBeInTheDocument();
+      expect(within(dialog).getByText(/已退款 \$150/)).toBeInTheDocument();
+      expect(dialog).not.toHaveTextContent('將退款');
+      expect(repository.createRefund).toHaveBeenCalledTimes(2);
+      expect(repository.deleteStudent).not.toHaveBeenCalled();
+    });
+
+    it('returns focus to the row menu of that student when the dialog is cancelled (#581 D3)', async () => {
+      serverStudents = [account({ currentBalance: 0 })];
+      renderPage();
+      const row = await screen.findByTestId('cloud-student-row-001');
+      openRowMenu(row);
+      const trigger = within(row).getByRole('button', { name: '刪除帳號' });
+      trigger.focus();
+      fireEvent.click(trigger);
+      const dialog = await screen.findByRole('dialog', { name: '刪除帳號 001' });
+      await within(dialog).findByText(/將移除刷臉綁定 \d+ 個/);
+      fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '刪除帳號 001' })).not.toBeInTheDocument());
+      const rowAfter = await screen.findByTestId('cloud-student-row-001');
+      await waitFor(() => expect(rowAfter.querySelector('details.cloud-students__more > summary')).toHaveFocus());
+    });
+
     it('blocks deleting an account in debt and asks to collect first', async () => {
       serverStudents = [account({ currentBalance: -90 })];
       renderPage();
@@ -1491,7 +1484,7 @@ describe('CloudStudentsPage', () => {
       expect(repository.deleteStudent.mock.calls[0][0]).toMatchObject({ studentId: 'uuid-1', expectedRevision: 4 });
     });
 
-    it('hides deleted accounts from the list, shows their codes as free, and counts all student documents', async () => {
+    it('hides deleted accounts from the list, suggests their codes for new accounts, and counts all student documents', async () => {
       serverStudents = [
         student('uuid-a', { studentCode: '001', displayName: '合成一' }),
         student('uuid-b', { studentCode: '002', displayName: '合成已刪', status: 'deleted' }),
@@ -1500,12 +1493,13 @@ describe('CloudStudentsPage', () => {
       renderPage();
       expect(await screen.findByTestId('cloud-student-row-001')).toBeInTheDocument();
       expect(screen.queryByTestId('cloud-student-row-002')).not.toBeInTheDocument();
-      expect(screen.getByTestId('cloud-student-gap-002')).toHaveTextContent('002 尚無人使用');
       expect(screen.getByTestId('cloud-student-row-003')).toBeInTheDocument();
       expect(screen.getByText('學生文件 3／500（含已刪除 1）')).toBeInTheDocument();
       expect(screen.getByText('2 / 2 位')).toBeInTheDocument();
       expect(screen.queryByText(/接近 500 上限/)).not.toBeInTheDocument();
       expect(screen.queryByText('合成已刪')).not.toBeInTheDocument();
+      openCreateForm();
+      expect(screen.getByLabelText('學員編號')).toHaveValue('002');
     });
 
     it('warns once the student documents, deleted ones included, reach 450', async () => {
