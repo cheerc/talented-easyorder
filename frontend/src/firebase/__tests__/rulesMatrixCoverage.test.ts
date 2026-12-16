@@ -21,7 +21,7 @@ describe('P16b Rules matrix coverage (R6)', () => {
   });
 
   it('has an entry for every command kind and no entry for an unknown kind', () => {
-    expect(ALL_COMMAND_KINDS).toHaveLength(27);
+    expect(ALL_COMMAND_KINDS).toHaveLength(28);
     expect(Object.keys(KIND_MATRIX).sort()).toEqual([...ALL_COMMAND_KINDS].sort());
   });
 

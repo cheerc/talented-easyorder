@@ -111,6 +111,26 @@ const intentCases: IntentCase[] = [
     }),
   },
   {
+    name: 'DeleteStudent',
+    intent: {
+      kind: 'delete', input: {
+        commandId: '00000000-0000-4000-8000-000000000107', leaseEpoch: 4,
+        studentId: '10000000-0000-4000-8000-000000000107', expectedRevision: 5,
+        reason: '已離校',
+      },
+    },
+    expected: normalizeEnabledCommandInput({
+      commandId: '00000000-0000-4000-8000-000000000107', kind: 'DeleteStudent', leaseEpoch: 4,
+      targets: { studentId: '10000000-0000-4000-8000-000000000107' }, expectedRevisions: { student: 5 },
+      payload: { reason: '已離校' },
+    }),
+    commit: repository => repository.deleteStudent({
+      commandId: '00000000-0000-4000-8000-000000000107', leaseEpoch: 4,
+      studentId: '10000000-0000-4000-8000-000000000107', expectedRevision: 5,
+      reason: '已離校',
+    }),
+  },
+  {
     name: 'EnsureDay',
     intent: {
       kind: 'ensure-day', input: {

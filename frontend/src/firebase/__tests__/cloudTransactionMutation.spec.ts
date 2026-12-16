@@ -41,6 +41,7 @@ import {
   type CreateCloudCashMovementInput,
   type CreateCloudOrderInput,
 } from '../cloudOrderRepository';
+import { createCloudCommandRepository } from '../cloudCommandRepository';
 
 declare const process: { env: Record<string, string | undefined>; cwd: () => string };
 
@@ -886,5 +887,44 @@ describeWithEmulator('P10a transaction corrections, voids, cancels and undo: rep
     expect(snapshot.transactions.map(tx => [tx.type, tx.status])).toEqual([['payment', 'active'], ['payment', 'voided'], ['expense', 'active']]);
     expect(snapshot.day?.totals).toEqual({ ...emptyTotals(), activeTransactionCount: 2, retainedReceipts: 100, cashierIncome: 20 });
     expect(snapshot.students.find(item => item.studentId === studentA)?.currentBalance).toBe(200);
+  });
+
+  it('P1 (R4): every change of an old row of a deleted account is refused; the same closure is accepted while the account is not deleted', async () => {
+    // Student B starts at 0 and stays at 0: four orders paid in full, and a payment that is refunded.
+    const correctMeal = await order(studentB, 90);
+    const voidMeal = await order(studentB, 90);
+    const keepMeal = await order(studentB, 90);
+    const refundMeal = await order(studentB, 90);
+    const pay = await payment(studentB, 30);
+    await refund(studentB, 30);
+    const before = await withAdmin(async db => (await getDoc(doc(db, `students/${studentB}`))).data() as RawMap);
+    expect(before.currentBalance).toBe(0);
+    ok(await createCloudCommandRepository(authedDb(operatorA), { currentUser: () => fakeCurrentUser(operatorA) }).commitCommand({
+      commandId: uuid(), kind: 'DeleteStudent', leaseEpoch: epoch(), targets: { studentId: studentB },
+      expectedRevisions: { student: before.revision }, payload: { reason: '已離校' },
+    }));
+    expect((await state()).studentB).toMatchObject({ status: 'deleted', currentBalance: 0 });
+
+    // The production writer refuses before the Rules see anything.
+    expect(await mutate(correctMeal.transactionId, correct(await txDoc(correctMeal.transactionId), { mealPrice: 80 })))
+      .toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+
+    const cases: Array<[string, string, () => Promise<TransactionMutationPayload>]> = [
+      ['CorrectTransaction', correctMeal.transactionId, async () => correct(await txDoc(correctMeal.transactionId), { mealPrice: 80 }) as TransactionMutationPayload],
+      ['VoidTransaction', voidMeal.transactionId, async () => ({ kind: 'VoidTransaction', payload: { reason: '記錯' } })],
+      ['CancelKeepDeposit', keepMeal.transactionId, async () => ({ kind: 'CancelKeepDeposit', payload: { reason: '不吃了' } })],
+      ['CancelRefund', refundMeal.transactionId, async () => ({ kind: 'CancelRefund', payload: { reason: '不吃了，退現' } })],
+      ['Undo', pay.transactionId, async () => ({ kind: 'Undo', payload: { targetCommandId: pay.commandId, reason: UNDO_REASON } })],
+    ];
+    for (const [label, transactionId, mutation] of cases) {
+      const denied = await rawMutationArtifacts(transactionId, await mutation());
+      expect(denied.studentBefore?.status, label).toBe('deleted');
+      await expectRawDenied(denied);
+      // Positive control: the same change, built the same way, while the account is active.
+      await withAdmin(async db => updateDoc(doc(db, `students/${studentB}`), { status: 'active' }));
+      const accepted = await rawMutationArtifacts(transactionId, await mutation());
+      await assertSucceeds(rawMutationBatch(authedDb(operatorA), accepted).commit());
+      await withAdmin(async db => updateDoc(doc(db, `students/${studentB}`), { status: 'deleted' }));
+    }
   });
 });

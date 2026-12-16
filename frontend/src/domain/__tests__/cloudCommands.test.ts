@@ -13,10 +13,11 @@ describe('cloudCommands: 型別常數與 cashEffect 驗證', () => {
     expect(schemaVersion).toBe(1);
   });
 
-  it('涵蓋 spec §6.1 規定的 27 種 command kinds（含 P09b CreateRefund、補開帳、開始回填、關帳後補記）', () => {
-    expect(ALL_COMMAND_KINDS).toHaveLength(27);
+  it('涵蓋 spec §6.1 規定的 28 種 command kinds（含 P09b CreateRefund、補開帳、開始回填、關帳後補記、刪除帳號）', () => {
+    expect(ALL_COMMAND_KINDS).toHaveLength(28);
     expect(ALL_COMMAND_KINDS).toContain('CreateStudent');
     expect(ALL_COMMAND_KINDS).toContain('ChangeStudentCode');
+    expect(ALL_COMMAND_KINDS).toContain('DeleteStudent');
     expect(ALL_COMMAND_KINDS).toContain('EditStudent');
     expect(ALL_COMMAND_KINDS).toContain('SetStudentStatus');
     expect(ALL_COMMAND_KINDS).toContain('CorrectOpening');
