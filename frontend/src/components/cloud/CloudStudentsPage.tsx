@@ -22,6 +22,7 @@ import { CloudAccountBalance } from './CloudAccountBalance';
 import { DataUpdatedNotice } from './DataUpdatedNotice';
 import { formatAccountBalanceText } from './accountBalance';
 import { StudentDeleteDialog, type StudentDeleteBindings } from './StudentDeleteDialog';
+import { isValidDeleteReason } from './studentDeleteReason';
 import './CloudStudentsPage.css';
 
 export interface CloudStudentsPageProps {
@@ -183,6 +184,10 @@ interface PageState {
 interface DeleteDialogState {
   /** The account as last read from the server; the dialog prefers the current list's copy when there is one. */
   student: CloudStudentRecord;
+  /** The server read made when the dialog opened is in; until then the dialog shows no balance and cannot be confirmed. */
+  accountReady: boolean;
+  /** Total refunded in this dialog and confirmed by the server (cash handed over); kept so the end notice can name it. */
+  refunded: number | null;
   reason: string;
   bindings: StudentDeleteBindings | null;
   bindingsError: string;
@@ -684,9 +689,19 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
           && previous.recovery?.commandId === confirmedReceipt.commandId
           && previous.recovery.command !== undefined;
         const confirmedCommand = confirmsPending ? previous.recovery?.command : null;
+        const dialog = previous.deleteDialog;
+        // P2: a refund confirmed for the open delete dialog (directly or through the recovery panel) is remembered there, so
+        // the dialog and the end notice keep naming the cash that was handed over.
+        const deleteDialog = dialog && confirmedCommand?.kind === 'refund' && confirmedCommand.studentId === dialog.student.studentId
+          ? { ...dialog, refunded: (dialog.refunded ?? 0) + confirmedCommand.amount }
+          : dialog;
+        const refundedBeforeDelete = confirmedCommand?.kind === 'delete' && dialog?.student.studentId === confirmedCommand.studentId
+          ? dialog.refunded
+          : null;
         return {
           ...previous,
           ...(confirmsPending ? clearDrafts() : {}),
+          deleteDialog,
           snapshot,
           refreshingSnapshot: null,
           loading: false,
@@ -695,7 +710,8 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
           recovery: confirmsPending ? null : previous.recovery,
           toast: confirmsPending
             ? `已確認 ${confirmedCommand ? commandLabel(confirmedCommand) : '學生操作'} 完成${
-              confirmedCommand?.kind === 'opening-day' ? '。請再按該學生的「更正期初」繼續' : ''}`
+              confirmedCommand?.kind === 'opening-day' ? '。請再按該學生的「更正期初」繼續' : ''}${
+              refundedBeforeDelete !== null ? `（已退款 ${formatAccountBalanceText(refundedBeforeDelete)}）` : ''}`
             : previous.toast,
         };
       });
@@ -1147,26 +1163,53 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
     }
   };
 
-  const openDelete = (student: CloudStudentRecord) => {
+  /**
+   * Plan §6 P2 point 1: the dialog shows the account as the server has it now, not the page's older list, so the refund it
+   * names is the one the operator hands over. The list is re-read first, then the bindings.
+   */
+  const openDelete = async (student: CloudStudentRecord) => {
     if (operationRef.current || page.recovery || deleteRunningRef.current) return;
     const key = identityKey;
     const generation = generationRef.current;
+    const studentId = student.studentId;
     setPageState(previous => ({
       ...previous,
       actionError: '',
-      deleteDialog: { student, reason: '', bindings: null, bindingsError: '', running: false, step: '', error: '' },
+      deleteDialog: {
+        student, accountReady: false, refunded: null, reason: '', bindings: null, bindingsError: '', running: false, step: '', error: '',
+      },
     }));
-    void readDeleteBindings(key, generation, student.studentId);
+    const list = await loadSnapshot();
+    if (!isCurrent(key, generation)) return;
+    // A failed read shows the page's own error inside the dialog; the dialog stays unconfirmable until it is reopened.
+    if (!list) return;
+    const latest = list.students.find(item => item.studentId === studentId);
+    if (!latest || latest.status === 'deleted') {
+      updateDeleteDialog(key, generation, studentId, { error: '伺服器名單已沒有這個帳戶，沒有送出任何操作。' });
+      return;
+    }
+    updateDeleteDialog(key, generation, studentId, { student: latest, accountReady: true });
+    await readDeleteBindings(key, generation, studentId);
   };
 
   const closeDelete = () => {
     if (deleteRunningRef.current || operationRef.current) return;
-    setPageState(previous => ({ ...previous, deleteDialog: null }));
+    setPageState(previous => {
+      const dialog = previous.deleteDialog;
+      return {
+        ...previous,
+        deleteDialog: null,
+        notice: dialog?.refunded != null
+          ? `已退款 ${formatAccountBalanceText(dialog.refunded)} 給 ${dialog.student.studentCode}（已記入今天的帳戶退款）；帳號尚未刪除。`
+          : previous.notice,
+      };
+    });
   };
 
-  const submitDelete = async () => {
+  /** `shownBalance` is the balance the dialog showed when confirm was pressed: the refund sent is exactly that amount. */
+  const submitDelete = async (shownBalance: number) => {
     const dialog = page.deleteDialog;
-    if (!dialog || deleteRunningRef.current || operationRef.current || page.recovery) return;
+    if (!dialog || !dialog.accountReady || deleteRunningRef.current || operationRef.current || page.recovery) return;
     const reason = dialog.reason.trim();
     const studentId = dialog.student.studentId;
     const key = identityKey;
@@ -1175,7 +1218,9 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
     const stop = (message: string) => set({ running: false, step: '', error: message });
     const resumeHint = '帳戶仍保留；再按「確認刪除」會重新讀取伺服器狀態，從中斷處繼續。';
     const pendingHint = '上一步結果確認中；確認後再按「確認刪除」，會重新讀取伺服器狀態，從中斷處繼續。';
-    if (!reason || reason.length > 500) {
+    // `aborted` means the step was never sent (the page changed under it, e.g. another command or a scope change).
+    const abortedHint = (what: string) => `${what}沒有送出（頁面狀態已變更）。${resumeHint}`;
+    if (!Number.isSafeInteger(shownBalance) || !isValidDeleteReason(reason)) {
       stop('請輸入刪除理由（1 至 500 字）。');
       return;
     }
@@ -1189,6 +1234,12 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       if (!student) { stop('伺服器名單找不到這個帳戶，沒有送出任何操作。'); return; }
       if (student.status === 'deleted') { set({ running: false, step: '', error: '' }); return; }
       set({ student });
+      // The cash the operator hands over is the amount the dialog showed. If a face order or another device changed the
+      // balance since, nothing is sent: the dialog now shows the new amount and needs another press.
+      if (student.currentBalance !== shownBalance) {
+        stop(`結餘已變更為 ${formatAccountBalanceText(student.currentBalance)}，請確認後再按一次「確認刪除」。沒有送出任何操作。`);
+        return;
+      }
       if (student.currentBalance < 0) {
         stop(`尚有欠款 ${Math.abs(student.currentBalance)} 元，請先收款再刪除。`);
         return;
@@ -1200,8 +1251,8 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       if (!bindings) { stop(''); return; }
       if (bindings.overflow) { stop(''); return; }
 
-      if (student.currentBalance > 0) {
-        const amount = student.currentBalance;
+      if (shownBalance > 0) {
+        const amount = shownBalance;
         set({ step: `正在退款 ${formatAccountBalanceText(amount)}…` });
         const dayId = clientTaipeiDate();
         let day: Awaited<ReturnType<typeof repository.readOpeningDay>>;
@@ -1231,6 +1282,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
           void loadSnapshot();
           return;
         }
+        if (refund.status === 'aborted') { stop(abortedHint('退款')); return; }
         if (refund.status !== 'confirmed') { stop(pendingHint); return; }
         list = refund.snapshot;
         student = list.students.find(item => item.studentId === studentId);
@@ -1281,6 +1333,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
         void loadSnapshot();
         return;
       }
+      if (deleted.status === 'aborted') { stop(abortedHint('刪除帳號')); return; }
       if (deleted.status !== 'confirmed') { stop(pendingHint); return; }
       set({ running: false, step: '', error: '' });
     } finally {
@@ -1696,7 +1749,17 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
     && page.recovery === null && deleteDialogStudent?.status === 'deleted';
   useEffect(() => {
     // The delete is confirmed (directly or through the recovery panel) once the server list shows the account deleted.
-    if (deleteDialogDone) updateFor(identityKey, generationRef.current, previous => ({ ...previous, deleteDialog: null }));
+    // A refund made on the way stays named on the page (the toast fades), so the cash handed over is not lost from view.
+    if (deleteDialogDone) updateFor(identityKey, generationRef.current, previous => {
+      const dialog = previous.deleteDialog;
+      return {
+        ...previous,
+        deleteDialog: null,
+        notice: dialog?.refunded != null
+          ? `已刪除帳號 ${dialog.student.studentCode}；已退款 ${formatAccountBalanceText(dialog.refunded)}（已記入今天的帳戶退款，應有現金同步減少）。`
+          : previous.notice,
+      };
+    });
   }, [deleteDialogDone, identityKey, updateFor]);
 
   const recoveryPanel = showRecoveryPanel && recovery && (
@@ -1935,7 +1998,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
                                     <button type="button" className="cloud-students__secondary" onClick={() => setPageState(previous => ({ ...previous, statusStudent: student, statusReason: '', actionError: '' }))} disabled={busy}>
                                       {student.status === 'active' ? '停用' : '恢復'}
                                     </button>
-                                    <button type="button" className="cloud-students__secondary" onClick={() => openDelete(student)} disabled={busy}>刪除帳號</button>
+                                    <button type="button" className="cloud-students__secondary" onClick={() => void openDelete(student)} disabled={busy}>刪除帳號</button>
                                   </div>
                                 </details>
                               </div>
@@ -2032,6 +2095,8 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
       {page.deleteDialog && (
         <StudentDeleteDialog
           student={deleteDialogStudent ?? page.deleteDialog.student}
+          accountReady={page.deleteDialog.accountReady}
+          refunded={page.deleteDialog.refunded}
           bindings={page.deleteDialog.bindings}
           bindingsError={page.deleteDialog.bindingsError}
           reason={page.deleteDialog.reason}
@@ -2047,7 +2112,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
           onReasonChange={value => setPageState(previous => (previous.deleteDialog
             ? { ...previous, deleteDialog: { ...previous.deleteDialog, reason: value } }
             : previous))}
-          onConfirm={() => void submitDelete()}
+          onConfirm={shownBalance => void submitDelete(shownBalance)}
           onClose={closeDelete}
         />
       )}

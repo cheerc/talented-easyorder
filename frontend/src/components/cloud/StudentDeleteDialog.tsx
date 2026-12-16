@@ -4,14 +4,7 @@ import { Callout } from '../ui/Callout';
 import { Modal } from '../ui/Modal';
 import { CloudAccountBalance } from './CloudAccountBalance';
 import { formatAccountBalanceText } from './accountBalance';
-
-/** Same cap as every other reason the Rules take (spec §6.1); the page checks it again before it sends anything. */
-const DELETE_REASON_MAX_LENGTH = 500;
-
-function isValidDeleteReason(reason: string): boolean {
-  const trimmed = reason.trim();
-  return trimmed.length >= 1 && trimmed.length <= DELETE_REASON_MAX_LENGTH;
-}
+import { DELETE_REASON_MAX_LENGTH, isValidDeleteReason } from './studentDeleteReason';
 
 /** What the last server read of the account's face bindings found; `null` while it is being read. */
 export interface StudentDeleteBindings {
@@ -21,6 +14,10 @@ export interface StudentDeleteBindings {
 
 export interface StudentDeleteDialogProps {
   student: CloudStudentRecord;
+  /** False until the server read made when the dialog opened is in: the balance is not shown and nothing can be confirmed. */
+  accountReady: boolean;
+  /** The refund already confirmed in this dialog (cash handed over), or null. */
+  refunded: number | null;
   bindings: StudentDeleteBindings | null;
   bindingsError: string;
   reason: string;
@@ -32,7 +29,8 @@ export interface StudentDeleteDialogProps {
   /** The page's own error lines and its command recovery panel, shown inside the dialog while it is open. */
   pageAlerts?: ReactNode;
   onReasonChange: (value: string) => void;
-  onConfirm: () => void;
+  /** Called with the balance the dialog showed when confirm was pressed; the page stops if the server now has another one. */
+  onConfirm: (shownBalance: number) => void;
   onClose: () => void;
 }
 
@@ -41,13 +39,13 @@ export interface StudentDeleteDialogProps {
  * the steps (refund → remove bindings → re-read bindings → DeleteStudent, R5); this dialog only shows them.
  */
 export function StudentDeleteDialog({
-  student, bindings, bindingsError, reason, running, step, error, locked, pageAlerts,
+  student, accountReady, refunded, bindings, bindingsError, reason, running, step, error, locked, pageAlerts,
   onReasonChange, onConfirm, onClose,
 }: StudentDeleteDialogProps) {
   const balance = student.currentBalance;
-  const inDebt = balance < 0;
+  const inDebt = accountReady && balance < 0;
   const overflow = bindings?.overflow === true;
-  const confirmDisabled = running || locked || inDebt || overflow
+  const confirmDisabled = running || locked || !accountReady || inDebt || overflow
     || (bindings === null && !bindingsError) || !isValidDeleteReason(reason);
   const title = `刪除帳號 ${student.studentCode}`;
 
@@ -57,12 +55,13 @@ export function StudentDeleteDialog({
       <form
         className="cloud-students__form cloud-students__form--dialog cloud-students__delete-form"
         aria-label={title}
-        onSubmit={event => { event.preventDefault(); if (!confirmDisabled) onConfirm(); }}
+        onSubmit={event => { event.preventDefault(); if (!confirmDisabled) onConfirm(balance); }}
       >
         <p><strong>{student.displayName}</strong>（{student.studentCode}）</p>
         <ul className="cloud-students__delete-summary" aria-label="刪除前的處理">
-          <li>目前結餘 <CloudAccountBalance amount={balance} /></li>
-          {balance > 0 && <li>{`將退款 ${formatAccountBalanceText(balance)}`}（記入今天的帳戶退款，應有現金同步減少）</li>}
+          {refunded !== null && <li>{`已退款 ${formatAccountBalanceText(refunded)}`}（已記入今天的帳戶退款，請交付現金）</li>}
+          <li>目前結餘 {accountReady ? <CloudAccountBalance amount={balance} /> : '讀取中…'}</li>
+          {accountReady && balance > 0 && <li>{`將退款 ${formatAccountBalanceText(balance)}`}（記入今天的帳戶退款，應有現金同步減少）</li>}
           <li>
             {bindings === null
               ? (bindingsError ? '刷臉綁定：讀取未完成' : '刷臉綁定：讀取中…')
