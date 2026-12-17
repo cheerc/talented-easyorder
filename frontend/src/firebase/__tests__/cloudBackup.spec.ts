@@ -571,52 +571,55 @@ describeWithEmulator('P14 cloud backup', () => {
     expect(() => validateBackupManifest(forge(3, record => { (record.after!.vendor as Record<string, unknown>).phone = '09'; }))).toThrow(/seq 3/);
   });
 
-  it('DIAG: which Rules clause denies a vendor update with 10 bentos (temporary)', async () => {
+  it('DIAG3: candidate fixes for vendor updates with 10 bentos (temporary)', async () => {
     const original = readFileSync(rulesPath, 'utf8');
     const swap = (text: string, from: string, to: string) => {
       if (!text.includes(from)) throw new Error(`DIAG variant text not found: ${from.slice(0, 60)}`);
       return text.replace(from, to);
     };
-    const variants: Array<[string, string]> = [
-      ['control', original],
-      ['A after uses core only', swap(original, `        && validVendorCore(resource.data, vendorId)
+    const updateFn = `    function validVendorUpdate(vendor, before, vendorId) {
+      return validVendorCore(vendor, vendorId)
+        && (vendor.size() == 10
+          || (before.size() == 11 && vendor.menuItems == before.menuItems)
+          || validVendorMenuItems(vendor.menuItems));
+    }
+
+    function validDay(day, dayId) {`;
+    const fix1 = swap(swap(original, `    function validDay(day, dayId) {`, updateFn), `        && validVendorCore(resource.data, vendorId)
         && validVendor(request.resource.data, vendorId)`, `        && validVendorCore(resource.data, vendorId)
-        && validVendorCore(request.resource.data, vendorId)`)],
-      ['B no before core', swap(original, `        && validVendorCore(resource.data, vendorId)
-        && validVendor(request.resource.data, vendorId)`, `        && validVendor(request.resource.data, vendorId)`)],
-      ['C no before/after equality', swap(original, `        && command.before.vendor == before
-        && command.after.vendor == after
-        && (command.kind == 'SaveVendor'`, `        && (command.kind == 'SaveVendor'`)],
-      ['D no remove diff', swap(original, `            && after.diff(before).affectedKeys().hasOnly(['deleted', 'revision', 'lastCommandId', 'updatedAt']));`, `            && true);`)],
-      ['E items 0..4 only', swap(original, `        && (items.size() <= 5 || validVendorMenuItem(items[5]))
-        && (items.size() <= 6 || validVendorMenuItem(items[6]))
-        && (items.size() <= 7 || validVendorMenuItem(items[7]))
-        && (items.size() <= 8 || validVendorMenuItem(items[8]))
-        && (items.size() <= 9 || validVendorMenuItem(items[9]));`, `;`)],
-    ];
-    const items = (count: number) => Array.from({ length: count }, (_item, index) => ({ name: `${index}便當`, price: 90 + index }));
+        && validVendorUpdate(request.resource.data, resource.data, vendorId)`);
+    const fix2 = swap(fix1, `      return item is map && item.size() == 2`, `      return item.size() == 2`);
+    const fix3 = swap(swap(fix1, `          || validVendorMenuItems(vendor.menuItems));
+    }`, `          || true);
+    }`), `        && command.payload.menuItems is list
+        && vendorAfter.menuItems == command.payload.menuItems`, `        && validVendorMenuItems(command.payload.menuItems)
+        && vendorAfter.menuItems == command.payload.menuItems`);
+    const variants: Array<[string, string]> = [['F unchanged-items equality', fix1], ['G F + no item-is-map', fix2], ['I F + items checked at command leaf', fix3]];
+    const items = (count: number, length = 100) => Array.from({ length: count }, (_item, index) => ({ name: `${index}${'便'.repeat(length - 1)}`, price: index === 9 ? 1_000_000 : 90 + index }));
     const user = { uid: operator.uid, email: operator.email, emailVerified: true, providerData: [{ providerId: 'google.com' }] } as unknown as User;
     for (const [variantIndex, [label, rules]] of variants.entries()) {
-      const local = await initializeTestEnvironment({ projectId: `demo-easyorder-diag-${variantIndex}`, firestore: { host: '127.0.0.1', port: 8080, rules } });
+      const local = await initializeTestEnvironment({ projectId: `demo-easyorder-diag3-${variantIndex}`, firestore: { host: '127.0.0.1', port: 8080, rules } });
       try {
         await local.withSecurityRulesDisabled(async context => seed(context.firestore() as unknown as Firestore, 0, []));
         const db = local.authenticatedContext(operator.uid, { email: operator.email, email_verified: true, firebase: { sign_in_provider: 'google.com' } }).firestore() as unknown as Firestore;
         const writer = createCloudCommandRepository(db, { currentUser: () => user });
-        let next = 3_000 + variantIndex * 100;
+        let next = 4_000 + variantIndex * 100;
         const id = () => uuid(++next);
-        const counts = variantIndex === 0 ? [5, 6, 7, 8, 9, 10] : [10];
-        for (const count of counts) {
-          const vendorId = `v-${count}`;
-          const created = await writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: 7, targets: { vendorId }, expectedRevisions: { vendor: 0 },
-            payload: { vendorId, name: `Anonymous ${vendorId}`, phone: '', note: '', status: 'active', menuItems: items(count) } } as never);
-          const removed = await writer.commitCommand({ commandId: id(), kind: 'RemoveVendor', leaseEpoch: 7, targets: { vendorId }, expectedRevisions: { vendor: 1 }, payload: {} } as never);
-          const savedId = `s-${count}`;
-          await writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: 7, targets: { vendorId: savedId }, expectedRevisions: { vendor: 0 },
-            payload: { vendorId: savedId, name: `Anonymous ${savedId}`, phone: '', note: '', status: 'active', menuItems: items(count) } } as never);
-          const saved = await writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: 7, targets: { vendorId: savedId }, expectedRevisions: { vendor: 1 },
-            payload: { vendorId: savedId, name: `Renamed ${savedId}`, phone: '', note: '', status: 'active', menuItems: items(count) } } as never);
-          console.log(`DIAG2 [${label}] n=${count} create=${created.ok} remove=${removed.ok} saveUnchangedItems=${saved.ok}`);
+        const save = (vendorId: string, revision: number, menuItems: unknown[], name = `Anonymous ${vendorId}`) => writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: 7,
+          targets: { vendorId }, expectedRevisions: { vendor: revision }, payload: { vendorId, name, phone: '', note: '', status: 'active', menuItems } } as never);
+        const results: string[] = [];
+        results.push(`create10=${(await save('c-10', 0, items(10))).ok}`);
+        results.push(`remove10=${(await writer.commitCommand({ commandId: id(), kind: 'RemoveVendor', leaseEpoch: 7, targets: { vendorId: 'c-10' }, expectedRevisions: { vendor: 1 }, payload: {} } as never)).ok}`);
+        await save('u-10', 0, items(10));
+        results.push(`saveSame10=${(await save('u-10', 1, items(10), 'Renamed')).ok}`);
+        for (const count of [8, 9, 10]) {
+          await save(`x-${count}`, 0, items(1, 4));
+          results.push(`save1to${count}=${(await save(`x-${count}`, 1, items(count))).ok}`);
         }
+        await save('y-10', 0, items(10, 4));
+        results.push(`save10to10changed=${(await save('y-10', 1, items(10))).ok}`);
+        results.push(`badItem=${(await save('y-10', 2, [{ name: '', price: 1 }])).ok}`);
+        console.log(`DIAG3 [${label}] ${results.join(' ')}`);
       } finally {
         await local.cleanup();
       }
