@@ -571,6 +571,69 @@ describeWithEmulator('P14 cloud backup', () => {
     expect(() => validateBackupManifest(forge(3, record => { (record.after!.vendor as Record<string, unknown>).phone = '09'; }))).toThrow(/seq 3/);
   });
 
+  it('DIAG: vendor remove/update with bento lists (temporary)', async () => {
+    await env.withSecurityRulesDisabled(async context => seed(context.firestore() as unknown as Firestore, 0, []));
+    const db = authedDb();
+    const user = { uid: operator.uid, email: operator.email, emailVerified: true, providerData: [{ providerId: 'google.com' }] } as unknown as User;
+    const writer = createCloudCommandRepository(db, { currentUser: () => user });
+    let next = 1_900;
+    const id = () => uuid(++next);
+    const items = (count: number, length: number) => Array.from({ length: count }, (_item, index) => ({ name: `${index}${'便'.repeat(length - 1)}`, price: 90 + index }));
+    const manual = async (label: string, vendorId: string, kind: 'RemoveVendor' | 'SaveVendor', menuItems?: unknown[]) => {
+      const admin = { head: null as Record<string, unknown> | null, vendor: null as Record<string, unknown> | null };
+      await env.withSecurityRulesDisabled(async context => {
+        const store = context.firestore() as unknown as Firestore;
+        admin.head = (await getDoc(doc(store, 'system/dataHead'))).data()!;
+        admin.vendor = (await getDoc(doc(store, `vendors/${vendorId}`))).data()!;
+      });
+      const commandId = id();
+      const head = admin.head!;
+      const before = admin.vendor!;
+      const headAfter = { ...head, seq: (head.seq as number) + 1, lastCommandId: commandId, updatedAt: serverTimestamp() };
+      const after = kind === 'RemoveVendor'
+        ? { ...before, deleted: true, revision: (before.revision as number) + 1, lastCommandId: commandId, updatedAt: serverTimestamp() }
+        : { ...before, menuItems, revision: (before.revision as number) + 1, lastCommandId: commandId, updatedAt: serverTimestamp() };
+      const payload = kind === 'RemoveVendor' ? {} : { vendorId, name: before.name, phone: before.phone, note: before.note, status: before.status, menuItems };
+      const batch = writeBatch(db);
+      batch.update(doc(db, `vendors/${vendorId}`), after);
+      batch.update(doc(db, 'system/dataHead'), headAfter);
+      batch.set(doc(db, `commands/${commandId}`), {
+        commandId, kind, seq: headAfter.seq, leaseEpoch: 7, actor: { uid: operator.uid, email: operator.email },
+        committedAt: serverTimestamp(), businessDate: null, studentId: null, targets: { vendorId },
+        expectedRevisions: { vendor: before.revision }, before: { head, vendor: before }, after: { head: headAfter, vendor: after },
+        reason: null, cashEffect: { before: 0, after: 0, delta: 0, reasonKind: 'none', refundAmount: 0 }, payload,
+        inputFingerprint: 'c'.repeat(64),
+      });
+      try { await batch.commit(); console.log(`DIAG ${label}: OK`); } catch (error) { console.log(`DIAG ${label}: ${String(error)}`); }
+    };
+    const create = async (vendorId: string, menuItems: unknown[]) => {
+      const result = await writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: 7, targets: { vendorId },
+        expectedRevisions: { vendor: 0 }, payload: { vendorId, name: `Anonymous ${vendorId}`, phone: '', note: '', status: 'active', menuItems } } as never);
+      console.log(`DIAG create ${vendorId} (${menuItems.length}): ${JSON.stringify(result)}`);
+    };
+    const viaWriter = async (label: string, vendorId: string, kind: 'RemoveVendor' | 'SaveVendor', menuItems?: unknown[]) => {
+      const payload = kind === 'RemoveVendor' ? {} : { vendorId, name: `Anonymous ${vendorId}`, phone: '', note: '', status: 'active', menuItems };
+      const result = await writer.commitCommand({ commandId: id(), kind, leaseEpoch: 7, targets: { vendorId }, expectedRevisions: { vendor: 1 }, payload } as never);
+      console.log(`DIAG writer ${label}: ${JSON.stringify(result)}`);
+    };
+    const cases: Array<[string, unknown[], 'RemoveVendor' | 'SaveVendor', unknown[] | undefined]> = [
+      ['remove 0', [], 'RemoveVendor', undefined],
+      ['remove 1x4', items(1, 4), 'RemoveVendor', undefined],
+      ['remove 3x4', items(3, 4), 'RemoveVendor', undefined],
+      ['remove 5x4', items(5, 4), 'RemoveVendor', undefined],
+      ['remove 10x4', items(10, 4), 'RemoveVendor', undefined],
+      ['remove 10x100', items(10, 100), 'RemoveVendor', undefined],
+      ['save 1->2x4', items(1, 4), 'SaveVendor', items(2, 4)],
+      ['save 1->10x4', items(1, 4), 'SaveVendor', items(10, 4)],
+      ['save 10x4->10x100', items(10, 4), 'SaveVendor', items(10, 100)],
+    ];
+    for (const [index, [label, initial, kind, menuItems]] of cases.entries()) {
+      await create(`w-${index}`, initial); await viaWriter(label, `w-${index}`, kind, menuItems);
+      await create(`m-${index}`, initial); await manual(label, `m-${index}`, kind, menuItems);
+    }
+    expect(true).toBe(true);
+  });
+
   it('P2: exports, decrypts and replays legacy SaveVendor receipts (no menuItems) beside new ones with bento lists; receipts verify and forgeries are rejected', async () => {
     await env.withSecurityRulesDisabled(async context => seed(context.firestore() as unknown as Firestore, 0, []));
     const db = authedDb();
