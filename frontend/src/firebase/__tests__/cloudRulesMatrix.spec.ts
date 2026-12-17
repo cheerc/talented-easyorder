@@ -898,7 +898,7 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
 
       const legacy = (vendorId: string) => ({
         vendorId, name: `P2 ${vendorId}`, phone: '', note: '', status: 'active', deleted: false,
-        createdAt: Timestamp.now(), revision: 1, lastCommandId: 'p2-legacy-seed', updatedAt: Timestamp.now(),
+        createdAt: Timestamp.now(), revision: 1, lastCommandId: uuid(900_079), updatedAt: Timestamp.now(),
       });
       await admin(async db => {
         await setDoc(doc(db, `vendors/${legacyUsed}`), legacy(legacyUsed));

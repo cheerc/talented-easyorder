@@ -807,7 +807,7 @@ const p2TenBentos = Array.from({ length: 10 }, (_, index) => p2Bento(index, inde
 
 async function seedP07Vendor(
   vendorId: string,
-  options: { name?: string; status?: 'active' | 'inactive'; deleted?: boolean; menuItems?: unknown } = {},
+  options: { name?: string; status?: 'active' | 'inactive'; deleted?: boolean; menuItems?: unknown; lastCommandId?: string } = {},
 ) {
   // P2 (plan R8): without menuItems this is the older 10-field vendor shape that stays valid.
   await withAdmin(db => setDoc(doc(db, `vendors/${vendorId}`), {
@@ -820,7 +820,7 @@ async function seedP07Vendor(
     deleted: options.deleted ?? false,
     createdAt: serverTimestamp(),
     revision: 1,
-    lastCommandId: 'p07-synthetic-vendor-seed',
+    lastCommandId: options.lastCommandId ?? 'p07-synthetic-vendor-seed',
     updatedAt: serverTimestamp(),
   }));
 }
@@ -2438,8 +2438,9 @@ describeWithEmulator('P05 production command repository and Rules', () => {
     await seedBase();
     const writer = repository(operatorA);
     const vendorRead = async (vendorId: string) => withAdmin(async db => (await getDoc(doc(db, `vendors/${vendorId}`))).data() as RawMap);
-    await seedP07Vendor('p2-legacy-used');
-    await seedP07Vendor('p2-legacy-removed');
+    // Read through the app, so the seed carries a UUID lastCommandId as every vendor written by a command does.
+    await seedP07Vendor('p2-legacy-used', { lastCommandId: 'b2101010-1010-4010-8010-101010101010' });
+    await seedP07Vendor('p2-legacy-removed', { lastCommandId: 'b2101010-1010-4010-8010-101010101011' });
 
     // Acceptance 1 and 5: create with ten 100-character bentos, then edit the list.
     const created = await writer.commitCommand({
