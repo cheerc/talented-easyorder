@@ -189,8 +189,10 @@ describe('CloudDayVendorsPage', () => {
     const vendorSection = screen.getByRole('region', { name: '供應商管理' });
     const activeRow = screen.getByTestId('cloud-vendor-row-active-vendor');
     const inactiveRow = screen.getByTestId('cloud-vendor-row-inactive-vendor');
-    expect(within(activeRow).getByText('使用中')).toHaveClass('badge-ui', 'badge-ok');
+    // P1: there is no status column; only an inactive vendor from older data carries a badge.
+    expect(within(activeRow).queryByText('使用中')).not.toBeInTheDocument();
     expect(within(inactiveRow).getByText('已停用')).toHaveClass('badge-ui', 'badge-neutral');
+    expect(within(vendorSection).queryByRole('columnheader', { name: '狀態' })).not.toBeInTheDocument();
     expect(vendorSection).toContainElement(activeRow);
   });
 
@@ -444,45 +446,114 @@ describe('CloudDayVendorsPage', () => {
       status: 'active',
     }));
 
-    fireEvent.click(screen.getByRole('button', { name: '編輯／停用／恢復' }));
+    fireEvent.click(screen.getByRole('button', { name: '編輯' }));
     const editForm = screen.getByRole('form', { name: '編輯供應商 vendor-edit' });
-    fireEvent.change(within(editForm).getByLabelText('狀態'), { target: { value: 'inactive' } });
+    // P1 (plan R4): the edit form has no status select; saving keeps the current status.
+    expect(within(editForm).queryByLabelText('狀態')).not.toBeInTheDocument();
+    expect(within(editForm).queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.change(within(editForm).getByLabelText('供應商名稱'), { target: { value: '改名店' } });
     fireEvent.click(within(editForm).getByRole('button', { name: '儲存供應商' }));
     await waitFor(() => expect(repository.saveVendor).toHaveBeenLastCalledWith({
       commandId: '00000000-0000-4000-8000-000000000007',
       leaseEpoch: 4,
       vendorId: 'vendor-edit',
       expectedRevision: 4,
-      name: '名稱 vendor-edit',
+      name: '改名店',
       phone: '02-1234',
       note: '備註',
-      status: 'inactive',
+      status: 'active',
     }));
   });
 
-  it('does not remove active vendors and requires a reason before tombstoning an inactive record', async () => {
-    const current = snapshot({ vendors: [vendor('active-vendor'), vendor('inactive-vendor', { status: 'inactive', revision: 3 })] });
-    repository.loadSnapshot.mockResolvedValueOnce(current).mockResolvedValueOnce(current);
+  it('P1: editing an inactive vendor from older data keeps it inactive', async () => {
+    repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [vendor('vendor-off', { status: 'inactive', revision: 6 })] }));
     renderPage();
-    await screen.findByTestId('cloud-vendor-row-inactive-vendor');
+    const row = await screen.findByTestId('cloud-vendor-row-vendor-off');
+    fireEvent.click(within(row).getByRole('button', { name: '編輯' }));
+    const editForm = screen.getByRole('form', { name: '編輯供應商 vendor-off' });
+    fireEvent.change(within(editForm).getByLabelText('備註'), { target: { value: '新備註' } });
+    fireEvent.click(within(editForm).getByRole('button', { name: '儲存供應商' }));
+    await waitFor(() => expect(repository.saveVendor).toHaveBeenCalledWith({
+      commandId: '00000000-0000-4000-8000-000000000007', leaseEpoch: 4, vendorId: 'vendor-off', expectedRevision: 6,
+      name: '名稱 vendor-off', phone: '02-1234', note: '新備註', status: 'inactive',
+    }));
+  });
 
-    const activeRow = screen.getByTestId('cloud-vendor-row-active-vendor');
-    expect(within(activeRow).queryByRole('button', { name: '移除' })).not.toBeInTheDocument();
+  it('P1: every row offers 編輯 and 刪除; only an inactive vendor also offers 恢復使用, and nothing offers 停用', async () => {
+    repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [vendor('active-vendor'), vendor('inactive-vendor', { status: 'inactive' })] }));
+    renderPage();
+    const activeRow = await screen.findByTestId('cloud-vendor-row-active-vendor');
     const inactiveRow = screen.getByTestId('cloud-vendor-row-inactive-vendor');
-    fireEvent.click(within(inactiveRow).getByRole('button', { name: '移除' }));
-    const removeForm = within(inactiveRow).getByRole('form', { name: '移除供應商 inactive-vendor' });
-    fireEvent.click(within(removeForm).getByRole('button', { name: '確認移除' }));
-    expect(repository.removeVendor).not.toHaveBeenCalled();
-    fireEvent.change(within(removeForm).getByLabelText(/移除原因/), { target: { value: '已確認停止合作' } });
-    fireEvent.click(within(removeForm).getByRole('button', { name: '確認移除' }));
+    expect(within(activeRow).getAllByRole('button').map(button => button.textContent)).toEqual(['編輯', '刪除']);
+    expect(within(inactiveRow).getAllByRole('button').map(button => button.textContent)).toEqual(['編輯', '恢復使用', '刪除']);
+    const section = screen.getByRole('region', { name: '供應商管理' });
+    expect(within(section).queryByRole('button', { name: /停用|移除/ })).not.toBeInTheDocument();
+  });
 
+  it('P1: 恢復使用 sends SaveVendor with status active and every other field unchanged', async () => {
+    repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [vendor('inactive-vendor', { status: 'inactive', revision: 5, phone: '', note: '舊備註' })] }));
+    renderPage();
+    const row = await screen.findByTestId('cloud-vendor-row-inactive-vendor');
+    fireEvent.click(within(row).getByRole('button', { name: '恢復使用' }));
+    await waitFor(() => expect(repository.saveVendor).toHaveBeenCalledWith({
+      commandId: '00000000-0000-4000-8000-000000000007', leaseEpoch: 4, vendorId: 'inactive-vendor', expectedRevision: 5,
+      name: '名稱 inactive-vendor', phone: '', note: '舊備註', status: 'active',
+    }));
+    expect(repository.removeVendor).not.toHaveBeenCalled();
+  });
+
+  it('P1: 刪除 asks in a danger dialog with focus on cancel, then deletes a vendor in use without a reason', async () => {
+    repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [vendor('active-vendor', { name: '好吃便當', revision: 3 }), vendor('inactive-vendor', { status: 'inactive', revision: 2 })] }));
+    renderPage();
+    const activeRow = await screen.findByTestId('cloud-vendor-row-active-vendor');
+
+    fireEvent.click(within(activeRow).getByRole('button', { name: '刪除' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('刪除 好吃便當（active-vendor）？刪除後不能復原，編號也不能再用。已設定的菜單與舊訂單照舊顯示當時的店名。');
+    expect(within(dialog).getByRole('button', { name: '取消' })).toHaveFocus();
+    expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(repository.removeVendor).not.toHaveBeenCalled();
+
+    fireEvent.click(within(activeRow).getByRole('button', { name: '刪除' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '刪除供應商' }));
     await waitFor(() => expect(repository.removeVendor).toHaveBeenCalledWith({
       commandId: '00000000-0000-4000-8000-000000000007',
       leaseEpoch: 4,
-      vendorId: 'inactive-vendor',
+      vendorId: 'active-vendor',
       expectedRevision: 3,
-      reason: '已確認停止合作',
     }));
+    expect(repository.removeVendor).toHaveBeenCalledTimes(1);
+  });
+
+  it('P1: an inactive vendor from older data is deleted the same way', async () => {
+    repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [vendor('inactive-vendor', { status: 'inactive', revision: 2 })] }));
+    renderPage();
+    const row = await screen.findByTestId('cloud-vendor-row-inactive-vendor');
+    fireEvent.click(within(row).getByRole('button', { name: '刪除' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '刪除供應商' }));
+    await waitFor(() => expect(repository.removeVendor).toHaveBeenCalledWith({
+      commandId: '00000000-0000-4000-8000-000000000007', leaseEpoch: 4, vendorId: 'inactive-vendor', expectedRevision: 2,
+    }));
+  });
+
+  it('P1: an unknown delete result shows the confirmation state and is not sent again', async () => {
+    repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [vendor('active-vendor', { revision: 3 })] }));
+    repository.removeVendor.mockResolvedValueOnce({ ok: false, error: { code: 'UNKNOWN_RESULT', message: 'unknown' } });
+    renderPage();
+    const row = await screen.findByTestId('cloud-vendor-row-active-vendor');
+    fireEvent.click(within(row).getByRole('button', { name: '刪除' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '刪除供應商' }));
+    expect(await screen.findByText(/操作回應不確定；請唯讀查詢原命令結果/)).toBeInTheDocument();
+    expect(screen.getByRole('alert', { name: '命令結果確認' })).toHaveTextContent('刪除供應商 active-vendor');
+    expect(within(row).getByRole('button', { name: '刪除' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '查詢原命令結果' }));
+    await waitFor(() => expect(repository.confirmPendingIntent).toHaveBeenCalledWith(
+      { kind: 'remove-vendor', input: { commandId: '00000000-0000-4000-8000-000000000007', leaseEpoch: 4, vendorId: 'active-vendor', expectedRevision: 3 } },
+      'demo-p07', 'uid-a',
+    ));
+    expect(repository.removeVendor).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a vendor command single-flight and shows the fixed confirmation prompt exactly at ten seconds', async () => {
@@ -1043,10 +1114,10 @@ describe('CloudDayVendorsPage', () => {
 
       fireEvent.click(screen.getByRole('button', { name: '供應商說明' }));
       const tip = screen.getByRole('tooltip');
-      expect(tip).toHaveTextContent('停用的供應商可以恢復');
-      expect(tip).toHaveTextContent('移除後不能恢復，編號也不會再使用');
-      expect(tip).toHaveTextContent('不會改到已存的菜單與交易');
-      expect(tip.textContent).not.toMatch(/tombstone/i);
+      expect(tip).toHaveTextContent('刪除後不能復原，編號也不能再用');
+      expect(tip).toHaveTextContent('已設定的菜單與舊訂單照舊顯示當時的店名');
+      expect(tip).toHaveTextContent('舊資料中已停用的供應商可以恢復使用或刪除');
+      expect(tip.textContent).not.toMatch(/tombstone|移除|停用或移除|停用的供應商可以恢復；/i);
     });
 
     it('no longer shows the server-lease date, go-live date or the midnight callout beside the date (#690, #691)', async () => {
@@ -1103,16 +1174,15 @@ describe('CloudDayVendorsPage', () => {
       expect(note.closest('.callout-ui.callout-warn')).not.toBeNull();
     });
 
-    it('keeps an always-visible irreversibility warning in the remove form', async () => {
+    it('states the irreversibility in the delete dialog itself', async () => {
       repository.loadSnapshot.mockResolvedValue(snapshot({
         vendors: [vendor('inactive-vendor', { status: 'inactive' })],
       }));
       renderPage();
-      fireEvent.click(await screen.findByRole('button', { name: '移除' }));
-      const form = screen.getByRole('form', { name: '移除供應商 inactive-vendor' });
-      const warning = within(form).getByText(/移除後不能恢復，編號也不會再使用/);
-      expect(warning.closest('.callout-ui.callout-warn')).not.toBeNull();
-      expect(form.textContent).not.toMatch(/tombstone/i);
+      fireEvent.click(await screen.findByRole('button', { name: '刪除' }));
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText(/刪除後不能復原，編號也不能再用/)).toBeInTheDocument();
+      expect(dialog.textContent).not.toMatch(/tombstone/i);
     });
 
     it('places the menu and opening-cash panels side by side in one row', async () => {

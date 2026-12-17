@@ -623,7 +623,7 @@ describeWithEmulator('P05 post-commit receipt read failures', () => {
         leaseEpoch: 1,
         targets: { vendorId: 'p07-diagnosis-vendor' },
         expectedRevisions: { vendor: 1 },
-        payload: { reason: 'Synthetic retirement' },
+        payload: {},
       },
       {
         commandId: 'e8333333-3333-4333-8333-333333333333',

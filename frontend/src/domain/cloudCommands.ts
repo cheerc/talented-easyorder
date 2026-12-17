@@ -234,10 +234,10 @@ export type SaveVendorCommand = BaseCommand<
   { vendorId: string }
 >;
 
-// 6. RemoveVendor
+// 6. RemoveVendor（P1：直接刪除，不需理由；新命令 payload 為 {}。`reason` 只出現在 P1 之前的舊命令）
 export type RemoveVendorCommand = BaseCommand<
   'RemoveVendor',
-  { reason: string },
+  { reason?: string },
   { vendorId: string }
 >;
 

@@ -41,7 +41,7 @@
 ### 3.1 必須交付
 
 - F3 學生／共用帳戶：手動建檔、編號與前導零、姓名、別名；修改姓名／別名、刪除帳號（P2）。P3 起新增學生只填編號（預填最小未使用號碼）與姓名，期初一律 0、期初日為 goLiveDate、無說明；其他起始金額到櫃台以收款／訂餐／退款記錄。畫面不再提供停用與期初更正（`SetStudentStatus`、`CorrectOpening` 命令保留相容既有資料）；舊資料的停用帳戶顯示「已停用」，可恢復使用或刪除，仍可查帳及補繳／更正，禁止新增餐點。
-- F4 供應商逐筆建立、編輯聯絡資料、停用／恢復、移除。停用才可移除；雲端保留稽核用 tombstone 與歷史快照，正常清單不再出現；不是清除歷史交易。
+- F4 供應商逐筆建立、編輯、直接刪除；舊資料的停用供應商可恢復使用或刪除。刪除不需先停用、不需理由；雲端保留稽核用 tombstone 與歷史快照，正常清單不再出現，編號不能再用；不是清除歷史交易，已設定的菜單與舊訂單照舊顯示當時的店名。
 - F3 按日菜單與當日開帳。每天只有晚餐；菜單表單提供「複製上週菜單」（列出上一個自然週一～五各日的菜單供挑選，帶入後仍可修改，以直接設定儲存），F1 提醒未設定菜單但不阻擋；尚無任何菜單時擋今日餐點，仍可繳費與明確輸入的其他餐點。
 - F1 保留 Q/W/E，新增 R 開啟其他餐點、重複訂餐確認、每次一份、其他餐點、繳費、櫃台現金收入／支出、成功後 5 秒撤回；換人與取消不殘留金額。正式版必須等待雲端確認才顯示成功。
 - F2 今日／本週／本月，份數分今日餐點與其他餐點，餐費、實際收現、支出、淨現金、筆數；依帳戶合併／原始明細；全日點現金、差異、關帳與重開。
@@ -131,7 +131,7 @@ readCommand(commandId: string): Promise<CommandReceipt | null>
 | ChangeStudentCode | student＋studentCodes/{newCode}（create）＋studentCodes/{oldCode}（delete） | 理由必填 1–500 字（command.reason == payload.reason）；允許停用帳戶改號；原子刪舊建新索引；兩帳戶互換號碼須經暫時空號分兩次；舊索引刪除與 `DeleteStudent` 的索引刪除同為 §6.3 的 client delete 例外（`studentCodes/{oldCode}`） |
 | DeleteStudent（P1） | student（update）＋studentCodes/{oldCode}（delete） | 理由必填 1–500 字（command.reason == payload.reason）；帳號須為 active／inactive 且 currentBalance == 0；只改 status→`deleted`、revision、lastCommandId、updatedAt（代號、姓名、餘額、期初不變）；舊索引原子刪除、代號可給新帳號重用；`deleted` 為終局：之後任何學生寫入（訂餐、收款、退款、更正、期初更正、改名、改號、停用／恢復、再刪除）都由 Rules 拒絕；不能綁定刷臉；帳務不變（不產生交易、不影響現金） |
 | CorrectOpening | student＋期初日 day | 原日期不改、理由必填、該日須可寫；餘額加期初差額；不增加收現；P3 起畫面不再提供入口，命令與 Rules 保留（相容既有資料與回執恢復） |
-| SaveVendor／RemoveVendor | vendor | revision、防整陣列覆寫、移除須先停用 |
+| SaveVendor／RemoveVendor | vendor | revision、防整陣列覆寫；刪除不需先停用、不需理由（舊命令的理由保留相容） |
 | EnsureDay／SetDayMenu／SetOpeningCash | day | 合法台北日期、未關帳；opening 明確確認且非負，沿用既有 20,000 上限 |
 | CreateOrder／CreatePayment | transaction＋student＋day | 非負整數、payment>0、order 帳戶 active、三方 delta 一致 |
 | CreateCashMovement | transaction＋day | expense、cashier sentinel、收入或支出恰一方向>0、理由 |

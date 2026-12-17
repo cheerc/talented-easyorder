@@ -84,11 +84,11 @@ interface EnsureDayInput {
 interface SaveVendorInput {
   commandId: string; leaseEpoch: number; vendorId: string;
   expectedRevision: number; name: string; phone: string; note: string;
-  status: 'active' | 'inactive';
+  status: 'active' | 'inactive'; // P1: the page sends 'active' on create and the current status on edit; 恢復使用 sends 'active'
 }
-interface RemoveVendorInput {
+interface RemoveVendorInput { // P1: direct delete, no reason
   commandId: string; leaseEpoch: number; vendorId: string;
-  expectedRevision: number; reason: string; // 1..500 literal characters
+  expectedRevision: number;
 }
 interface SetDayMenuInput {
   commandId: string; leaseEpoch: number; dayId: string;
@@ -102,14 +102,14 @@ interface SetOpeningCashInput {
 }
 ```
 
-The stored command envelope `reason` is null for SaveVendor, SetDayMenu, and SetOpeningCash. RemoveVendor stores the nonempty payload reason (1..500) both in payload and the top-level envelope; SetStudentStatus retains its existing nonempty top-level reason.
+The stored command envelope `reason` is null for SaveVendor, RemoveVendor (P1), SetDayMenu, and SetOpeningCash without a reason. A legacy RemoveVendor committed before P1 stored its nonempty payload reason (1..500) both in payload and the top-level envelope; reading, replaying and backing up such a command stays valid (see RemoveVendor below). SetStudentStatus retains its existing nonempty top-level reason.
 
 Canonical command identity fields:
 
 - EnsureDay: targets `{dayId}`, expectedRevisions `{day: 0}`, payload exactly `{businessDate: dayId}`.
 - All vendorId values use validId: 1..64 literal characters with no `/`; do not reserve the student-only `__cashier__` ID.
 - SaveVendor: targets `{vendorId}`, expectedRevisions `{vendor: 0}` for create or exact current revision for edit; payload exactly `{vendorId,name,phone,note,status}`. Create only active and never reuse a tombstone ID. Edit preserves createdAt, requires not deleted, increments revision. Empty phone/note are valid for clearing. Name 1..100 literal characters, phone 0..100, note 0..500.
-- RemoveVendor: targets `{vendorId}`, expectedRevisions `{vendor: exact current revision}`, payload exactly `{reason}` with reason 1..500 literal characters; stored receipt `reason` must equal that payload reason. Only inactive and not deleted may transition to deleted=true tombstone. Preserve identity/createdAt, increment revision, never physically delete or reuse ID.
+- RemoveVendor (P1, direct delete): targets `{vendorId}`, expectedRevisions `{vendor: exact current revision}`, payload exactly `{}`; stored receipt `reason` is null. Any vendor that is not deleted — active (in use, even by a configured menu) or inactive from older data — may transition to the deleted=true tombstone; `status` is unchanged and only `deleted`, `revision`, `lastCommandId`, `updatedAt` change. Preserve identity/createdAt, increment revision, never physically delete or reuse ID (a create on a tombstoned ID is refused with 「這個編號曾被使用（已刪除），請換一個。」). Days whose menu already names the vendor keep taking orders from their snapshot; the deleted vendor can no longer be chosen by SetDayMenu or edited by SaveVendor. Legacy compatibility: a stored RemoveVendor committed before P1 has payload exactly `{reason}` (1..500 literal characters), envelope `reason` equal to it, and an inactive vendor before; receipt decode, same-commandId recovery and backup replay accept both shapes (stored-command normalization only widens what is accepted and never changes a value), while the writer and Rules accept only the new `{}` shape for new commands.
 - SetDayMenu: targets `{dayId}`, expectedRevisions exactly `{day: exact current revision, headSeq: seq from the strict read snapshot}`, payload exactly `{selectionDate,itemName,price,vendorId,vendorNameSnapshot,inheritedFromDate}`. `selectionDate` is canonical YYYY-MM-DD from the active server lease timestamp. It participates in input fingerprint, stored receipt, and semantic replay. The selected vendor must currently be active and not deleted; its current name must equal `vendorNameSnapshot`. Item name 1..100 literal characters; price integer 1..1,000,000. Direct assignment has `inheritedFromDate:null`; **the F3 UI only ever sends direct assignments** (#686: 「複製上週菜單」 fills the editable form, it does not inherit). The inheritance path below stays in the command schema, Rules, receipts and backup replay for old data. Inheritance copies the immediate newest source menu's frozen business fields and source date; source date must be `< target dayId` and `<= selectionDate`. It must not be future relative to selectionDate. Source vendor must still be active, not deleted, and have unchanged name; otherwise block inheritance and require direct confirmation. Future target day menu preplanning is allowed. Target must be open/reopened, not closed. Menu revision null->1 or otherwise +1; updatedAt=request.time. Only menu plus day revision/lastCommandId/updatedAt changes; no totals/opening changes.
 - SetOpeningCash: targets `{dayId}`, expectedRevisions exactly `{day: exact current revision}`, payload exactly `{openingCash}`. P07 only permits current Taipei date, with goLiveDate<=today, and day status not closed. Amount is an explicit safe integer 0..20,000; reject -0. Null means unconfirmed; explicit 0 is confirmed. First confirmation sets openedBy=request.auth.uid and openedAt=request.time. Later amount edits preserve the first actor/time. No clear-to-null operation in P07. No headSeq precondition is used by this command.
 
@@ -124,7 +124,7 @@ For an existing command ID, exact semantic receipt recovery runs before current-
 - Positive raw Rules paths for all four new kinds; 12 disabled kinds still deny. Missing/extra writes, malformed before/after, forged actor/time/seq/revisions/source/vendor, closed day, wrong selection date, direct delete, and tombstone reuse deny atomically.
 - Future EnsureDay empty-day and SetDayMenu preplan succeed; future opening/order/payment/close remain denied.
 - Source lookup crosses null-menu pages, finds immediate newest source, and distinguishes true exhaustion from caps/errors. A nearer source/head/vendor change between query and write produces stale/head conflict, never an older fallback or silently changed payload.
-- Strict vendor scan rejects malformed/missing-deleted rows; list excludes tombstones only after full validation. Cover active menu assignment, status changes, inactive removal, old snapshots, rename-source block, and no ID reuse.
+- Strict vendor scan rejects malformed/missing-deleted rows; list excludes tombstones only after full validation. Cover active menu assignment, restoring an inactive vendor from older data, direct deletion of active and inactive vendors (P1), old snapshots, rename-source block, and no ID reuse.
 - Opening null vs 0, 20,000/20,001, invalid number/-0, first openedBy/openedAt preserved after later changes, and closed/other-date denials.
 - Derive no-cache Rules budget from exact SDK transaction reads and Rules paths, including VerifyMutation for SDK-read/unwritten source/vendor. Count repeated get/exists/getAfter without cache discounts; <=10 per write, <=20 per atomic request. Show the static no-cache closure calculation and verify that exact positive Emulator paths pass; Emulator provides no access counter, so do not claim a measured runtime budget.
 - UI is isolated under AuthGate/lease, server reads only, no legacy AppContent/POS/store or menu fallback. Existing P06 page remains operational; access loss clears and invalidates reads/commands/receipts. UI success requires validated receipt; after confirmed receipt plus refresh failure, retry only the read/list.

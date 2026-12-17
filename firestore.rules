@@ -280,7 +280,7 @@ service cloud.firestore {
         && command.actor.uid == request.auth.uid
         && command.actor.email == request.auth.token.email
         && command.committedAt == request.time
-        && (command.kind in ['SetStudentStatus', 'RemoveVendor', 'ChangeStudentCode', 'DeleteStudent']
+        && (command.kind in ['SetStudentStatus', 'ChangeStudentCode', 'DeleteStudent']
           ? (command.reason is string && command.reason.size() >= 1 && command.reason.size() <= 500)
           : command.reason == null)
         && command.inputFingerprint is string
@@ -313,9 +313,7 @@ service cloud.firestore {
         && command.leaseEpoch is int && command.leaseEpoch >= 0
         && command.actor == {'uid': request.auth.uid, 'email': request.auth.token.email}
         && command.committedAt == request.time
-        && (command.kind == 'RemoveVendor'
-          ? (command.reason is string && command.reason.size() >= 1 && command.reason.size() <= 500)
-          : command.reason == null)
+        && command.reason == null
         && command.inputFingerprint is string
         && command.inputFingerprint.matches('^[0-9a-f]{64}$')
         && head.maintenance == false
@@ -718,24 +716,22 @@ service cloud.firestore {
         && exactMap(command.targets, ['vendorId'])
         && validId(vendorId)
         && exactMap(command.expectedRevisions, ['vendor'])
-        && exactMap(command.payload, ['reason'])
-        && command.payload.reason is string
-        && command.payload.reason.size() >= 1 && command.payload.reason.size() <= 500
+        // P1: deleted directly, with no reason and no deactivation first (the envelope fixes command.reason to null).
+        && exactMap(command.payload, [])
         && command.businessDate == null
         && command.studentId == null
-        && command.reason == command.payload.reason
         && zeroCashEffect(command.cashEffect)
         && exactMap(command.before, ['head', 'vendor'])
         && exactMap(command.after, ['head', 'vendor'])
         && command.before.head == head
         && command.after.head == headAfter
-        && vendorBefore.status == 'inactive'
+        && vendorBefore.status in ['active', 'inactive']
         && vendorBefore.deleted == false
         && command.expectedRevisions.vendor == vendorBefore.revision
         && vendorAfter.name == vendorBefore.name
         && vendorAfter.phone == vendorBefore.phone
         && vendorAfter.note == vendorBefore.note
-        && vendorAfter.status == 'inactive'
+        && vendorAfter.status == vendorBefore.status
         && vendorAfter.deleted == true
         && vendorAfter.createdAt == vendorBefore.createdAt
         && vendorAfter.revision == vendorBefore.revision + 1
@@ -845,7 +841,7 @@ service cloud.firestore {
     }
 
     // The optional payload reason (the opening differs from the last close, contract §11) means this kind
-    // cannot use p07CommandEnvelope, which fixes the command reason to null for everything but RemoveVendor.
+    // cannot use p07CommandEnvelope, which fixes the command reason to null.
     // cashCommandEnvelope is the same envelope without that reason check; the reason is bound below.
     function validSetOpeningCash(commandId, command) {
       let head = get(/databases/$(database)/documents/system/dataHead).data;
@@ -2245,12 +2241,12 @@ service cloud.firestore {
             && after.diff(before).affectedKeys().hasOnly([
               'name', 'phone', 'note', 'status', 'revision', 'lastCommandId', 'updatedAt'
             ])
-          : before.deleted == false && before.status == 'inactive'
-            && after.deleted == true && after.status == 'inactive'
+          : before.deleted == false && before.status in ['active', 'inactive']
+            && after.deleted == true && after.status == before.status
             && after.lastCommandId == commandId
             && command.expectedRevisions.vendor == before.revision
-            && exactMap(command.payload, ['reason'])
-            && command.reason == command.payload.reason
+            && exactMap(command.payload, [])
+            && command.reason == null
             && after.diff(before).affectedKeys().hasOnly(['deleted', 'revision', 'lastCommandId', 'updatedAt']));
     }
 

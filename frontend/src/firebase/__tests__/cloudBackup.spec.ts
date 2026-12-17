@@ -12,6 +12,7 @@ import { createCloudCommandRepository } from '../cloudCommandRepository';
 import { createCloudDayCloseRepository } from '../cloudDayCloseRepository';
 import { createCloudOrderRepository, type CloudTransactionMutationInput } from '../cloudOrderRepository';
 import { UNDO_REASON } from '../../domain/cloudTransactionMutation';
+import { fingerprintCommandInput, type CanonicalEnabledInput } from '../../domain/cloudCommandSchema';
 
 declare const process: { env: Record<string, string | undefined>; cwd: () => string };
 
@@ -486,6 +487,88 @@ describeWithEmulator('P14 cloud backup', () => {
       (record.before!.student as Record<string, unknown>).currentBalance = 5;
       (record.after!.student as Record<string, unknown>).currentBalance = 5;
     }))).toThrow(/seq 4/);
+  });
+
+  it('P1: exports, decrypts and replays a legacy RemoveVendor (with a reason, of an inactive vendor) beside a new one (no reason, of a vendor in use); forgeries are rejected', async () => {
+    await env.withSecurityRulesDisabled(async context => seed(context.firestore() as unknown as Firestore, 0, []));
+    const db = authedDb();
+    const user = { uid: operator.uid, email: operator.email, emailVerified: true, providerData: [{ providerId: 'google.com' }] } as unknown as User;
+    const writer = createCloudCommandRepository(db, { currentUser: () => user });
+    let next = 1_400;
+    const id = () => uuid(++next);
+    const read = async (path: string) => (await getDoc(doc(db, path))).data() as Record<string, number & string>;
+    const okResult = (result: { ok: boolean }) => expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+    const save = async (vendorId: string, status: 'active' | 'inactive', expectedRevision: number) => okResult(await writer.commitCommand({
+      commandId: id(), kind: 'SaveVendor', leaseEpoch: 7, targets: { vendorId }, expectedRevisions: { vendor: expectedRevision },
+      payload: { vendorId, name: `Anonymous ${vendorId}`, phone: '', note: 'synthetic', status } }));
+
+    await save('p1-old', 'active', 0);
+    await save('p1-old', 'inactive', 1);
+    // A RemoveVendor written before this change: payload {reason}, envelope reason, inactive vendor. Today's Rules would refuse it,
+    // so the stored document is put in place as the previous Rules left it.
+    const legacyId = id();
+    const legacyPayload = { reason: '停止合作' };
+    const legacyFingerprint = await fingerprintCommandInput({
+      commandId: legacyId, kind: 'RemoveVendor', leaseEpoch: 7, targets: { vendorId: 'p1-old' },
+      expectedRevisions: { vendor: 2 }, payload: legacyPayload,
+    } as unknown as CanonicalEnabledInput);
+    await env.withSecurityRulesDisabled(async context => {
+      const admin = context.firestore() as unknown as Firestore;
+      const headBefore = (await getDoc(doc(admin, 'system/dataHead'))).data()!;
+      const vendorBefore = (await getDoc(doc(admin, 'vendors/p1-old'))).data()!;
+      const at = Timestamp.now();
+      const headAfter = { ...headBefore, seq: (headBefore.seq as number) + 1, lastCommandId: legacyId, updatedAt: at };
+      const vendorAfter = { ...vendorBefore, deleted: true, revision: 3, lastCommandId: legacyId, updatedAt: at };
+      const batch = writeBatch(admin);
+      batch.set(doc(admin, `commands/${legacyId}`), {
+        commandId: legacyId, kind: 'RemoveVendor', seq: headAfter.seq, leaseEpoch: 7,
+        actor: { uid: operator.uid, email: operator.email }, committedAt: at, businessDate: null, studentId: null,
+        targets: { vendorId: 'p1-old' }, expectedRevisions: { vendor: 2 },
+        before: { head: headBefore, vendor: vendorBefore }, after: { head: headAfter, vendor: vendorAfter },
+        reason: '停止合作', cashEffect: { before: 0, after: 0, delta: 0, reasonKind: 'none', refundAmount: 0 },
+        payload: legacyPayload, inputFingerprint: legacyFingerprint,
+      });
+      batch.set(doc(admin, 'vendors/p1-old'), vendorAfter);
+      batch.set(doc(admin, 'system/dataHead'), headAfter);
+      await batch.commit();
+    });
+    // The same commandId is still recoverable through the verified receipt path.
+    expect(await writer.readCommand(legacyId)).toMatchObject({ commandId: legacyId, kind: 'RemoveVendor' });
+
+    await save('p1-new', 'active', 0);
+    const freshId = id();
+    okResult(await writer.commitCommand({ commandId: freshId, kind: 'RemoveVendor', leaseEpoch: 7, targets: { vendorId: 'p1-new' },
+      expectedRevisions: { vendor: (await read('vendors/p1-new')).revision }, payload: {} }));
+
+    const exported = await createCloudBackupRepository(db, { currentUid: () => operator.uid })
+      .exportRange({ fromSeq: 0, generatedAt: '2026-12-17T03:00:00.000Z' });
+    expect(exported.manifest.records.map(record => record.kind)).toEqual(['SaveVendor', 'SaveVendor', 'RemoveVendor', 'SaveVendor', 'RemoveVendor']);
+    const opened = await decryptBackup(await encryptBackup(exported.manifest, 'p1-vendor-round-trip'), 'p1-vendor-round-trip');
+    expect(opened.records[2]).toMatchObject({ commandId: legacyId, reason: '停止合作', payload: { reason: '停止合作' } });
+    expect(opened.records[4]).toMatchObject({ commandId: freshId, reason: null, payload: {} });
+    const replayed = replayBackupProjections(opened.records, opened.baseState);
+    expect(replayed).toEqual(opened.projectionState);
+    expect(replayed['vendors/p1-old']).toMatchObject({ deleted: true, status: 'inactive', revision: 3 });
+    expect(replayed['vendors/p1-new']).toMatchObject({ deleted: true, status: 'active', revision: 2 });
+
+    const forge = (seq: number, change: (record: BackupCommandRecord) => void) => {
+      const forged = structuredClone(opened);
+      change(forged.records[seq - 1]!);
+      return forged;
+    };
+    // New shape: no reason anywhere, the status stays, nothing but deleted changes.
+    expect(() => validateBackupManifest(forge(5, record => { record.reason = '補上的理由'; }))).toThrow(/seq 5/);
+    expect(() => validateBackupManifest(forge(5, record => { record.payload.reason = '補上的理由'; }))).toThrow(/seq 5/);
+    expect(() => validateBackupManifest(forge(5, record => {
+      record.payload.reason = '補上的理由'; record.reason = '補上的理由';
+    }))).toThrow(/seq 5/);
+    expect(() => validateBackupManifest(forge(5, record => { (record.after!.vendor as Record<string, unknown>).name = 'Forged'; }))).toThrow(/seq 5/);
+    expect(() => validateBackupManifest(forge(5, record => { (record.after!.vendor as Record<string, unknown>).status = 'inactive'; }))).toThrow(/seq 5/);
+    // Legacy shape: the reason must still match, and the vendor was inactive.
+    expect(() => validateBackupManifest(forge(3, record => { record.reason = '別的理由'; }))).toThrow(/seq 3/);
+    expect(() => validateBackupManifest(forge(3, record => { record.reason = null; }))).toThrow(/seq 3/);
+    expect(() => validateBackupManifest(forge(3, record => { delete record.payload.reason; }))).toThrow(/seq 3/);
+    expect(() => validateBackupManifest(forge(3, record => { (record.after!.vendor as Record<string, unknown>).phone = '09'; }))).toThrow(/seq 3/);
   });
 
   it('exports, decrypts and replays real P11 close／reopen／re-close receipts across two increments; forged versions are rejected', async () => {

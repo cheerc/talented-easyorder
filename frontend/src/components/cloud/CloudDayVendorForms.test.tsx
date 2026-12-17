@@ -45,7 +45,6 @@ describe('CloudDayVendorForms', () => {
       name: '',
       phone: '',
       note: '',
-      status: 'inactive',
     };
     const { unmount } = render(<VendorFormHarness mode="create" initial={initial} onSubmit={onSubmit} />);
 
@@ -60,8 +59,8 @@ describe('CloudDayVendorForms', () => {
       name: ' 甲店 ',
       phone: ' 02-1234 ',
       note: ' 只傳草稿 ',
-      status: 'active',
     });
+    expect(screen.queryByLabelText('狀態')).not.toBeInTheDocument();
 
     unmount();
     const editSubmit = vi.fn();
@@ -73,9 +72,11 @@ describe('CloudDayVendorForms', () => {
       />,
     );
     expect(screen.getByLabelText('供應商編號')).toHaveAttribute('readonly');
-    fireEvent.change(screen.getByLabelText('狀態'), { target: { value: 'inactive' } });
+    // P1：停用已拿掉，編輯表單不再有狀態選項，草稿也不帶狀態。
+    expect(screen.queryByLabelText('狀態')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '儲存供應商' }));
-    expect(editSubmit).toHaveBeenCalledWith(expect.objectContaining({ status: 'inactive', vendorId: 'vendor-fixed' }));
+    expect(editSubmit).toHaveBeenCalledWith({ vendorId: 'vendor-fixed', name: '原名稱', phone: '', note: '' });
   });
 
   it('emits the selected vendor and raw menu price text without converting the draft', () => {
@@ -294,7 +295,7 @@ describe('CloudDayVendorForms', () => {
 
   describe('說明與警示分類（#650）', () => {
     it('puts form usage notes into HelpTip instead of inline paragraphs', () => {
-      const { unmount } = render(<VendorFormHarness mode="create" initial={{ vendorId: '', name: '', phone: '', note: '', status: 'active' }} onSubmit={vi.fn()} />);
+      const { unmount } = render(<VendorFormHarness mode="create" initial={{ vendorId: '', name: '', phone: '', note: '' }} onSubmit={vi.fn()} />);
       expect(screen.queryByText('新供應商會以「使用中」狀態建立。')).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '新增供應商說明' }));
       expect(screen.getByRole('tooltip')).toHaveTextContent('新供應商會以「使用中」狀態建立。');

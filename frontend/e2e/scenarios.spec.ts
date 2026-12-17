@@ -1,6 +1,6 @@
 // #669：具名業務情境 fixture 的驗證 spec。
 // 每個 scenario 用 Admin REST 建立「前置狀態」，再從真 App 進入，斷言畫面確實到達該狀態；
-// 被測行為（停用、恢復、移除供應商）一律走 UI 正式命令。只使用 demo-easyorder Emulator 與合成資料。
+// 被測行為（恢復使用、刪除供應商）一律走 UI 正式命令。只使用 demo-easyorder Emulator 與合成資料。
 import { test, expect } from './fixtures';
 import { accountCheck, settings } from './helpers/navigation';
 import { enterSystem } from './helpers/session';
@@ -212,7 +212,7 @@ test.describe('具名業務情境 fixtures', () => {
     }
   });
 
-  test('F4：供應商停用、恢復、移除都走 UI 正式命令', async ({ googleSession }) => {
+  test('F4：舊資料中已停用的供應商可恢復使用；供應商直接刪除都走 UI 正式命令', async ({ googleSession }) => {
     const { page } = googleSession;
     const scenario = await seedVendors();
     try {
@@ -221,30 +221,23 @@ test.describe('具名業務情境 fixtures', () => {
       const active = page.getByTestId(`cloud-vendor-row-${scenario.activeId}`);
       const inactive = page.getByTestId(`cloud-vendor-row-${scenario.inactiveId}`);
       await expect(active).toContainText(scenario.activeName);
-      await expect(active).toContainText('使用中');
+      await expect(active).not.toContainText('已停用');
       await expect(inactive).toContainText('已停用');
+      // P1：停用已拿掉，列上只有編輯、（舊資料才有的）恢復使用、刪除。
+      await expect(active.getByRole('button')).toHaveText(['編輯', '刪除']);
+      await expect(inactive.getByRole('button')).toHaveText(['編輯', '恢復使用', '刪除']);
 
-      // 停用
-      await active.getByRole('button', { name: '編輯／停用／恢復' }).click();
-      const main = page.getByRole('main').first();
-      let form = main.getByRole('form', { name: `編輯供應商 ${scenario.activeId}` });
-      await form.getByLabel('狀態').selectOption('inactive');
-      await form.getByRole('button', { name: '儲存供應商' }).click();
-      await expect(page.getByTestId(`cloud-vendor-row-${scenario.activeId}`)).toContainText('已停用');
+      // 恢復使用（舊資料中已停用的供應商）
+      await inactive.getByRole('button', { name: '恢復使用' }).click();
+      await expect(page.getByTestId(`cloud-vendor-row-${scenario.inactiveId}`)).not.toContainText('已停用');
+      await expect(page.getByTestId(`cloud-vendor-row-${scenario.inactiveId}`).getByRole('button')).toHaveText(['編輯', '刪除']);
 
-      // 恢復（新涵蓋）
-      await page.getByTestId(`cloud-vendor-row-${scenario.inactiveId}`).getByRole('button', { name: '編輯／停用／恢復' }).click();
-      form = main.getByRole('form', { name: `編輯供應商 ${scenario.inactiveId}` });
-      await form.getByLabel('狀態').selectOption('active');
-      await form.getByRole('button', { name: '儲存供應商' }).click();
-      await expect(page.getByTestId(`cloud-vendor-row-${scenario.inactiveId}`)).toContainText('使用中');
-
-      // 移除（只有已停用的可以移除）
-      const removable = page.getByTestId(`cloud-vendor-row-${scenario.activeId}`);
-      await removable.getByRole('button', { name: '移除' }).click();
-      const removeForm = removable.getByRole('form', { name: `移除供應商 ${scenario.activeId}` });
-      await removeForm.getByLabel(/移除原因/).fill('合成情境：結束合作');
-      await removeForm.getByRole('button', { name: '確認移除' }).click();
+      // 刪除：使用中的供應商直接刪除，不需先停用、不需理由
+      await active.getByRole('button', { name: '刪除' }).click();
+      const dialog = page.getByRole('dialog', { name: '刪除供應商' });
+      await expect(dialog).toContainText(`刪除 ${scenario.activeName}（${scenario.activeId}）？`);
+      await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
+      await dialog.getByRole('button', { name: '刪除供應商' }).click();
       await expect(page.getByTestId(`cloud-vendor-row-${scenario.activeId}`)).toHaveCount(0);
       await expect(page.getByTestId(`cloud-vendor-row-${scenario.inactiveId}`)).toBeVisible();
     } finally {

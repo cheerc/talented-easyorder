@@ -89,13 +89,14 @@ export function buildKindSteps(D: KindScenarioDeps): KindStep[] {
     targets: { studentId: alpha }, expectedRevisions: { student: (await D.read(`students/${alpha}`)).revision },
     payload: { status: 'inactive', reason: 'P16b pause' } }));
 
-  // S05–S06: vendors (the second one is inactivated first, because only an inactive vendor can be removed)
+  // S05–S06: vendors (P1: deleted directly, without a reason; the second one is an inactive vendor from older data,
+  // so that the measured command shape stays comparable with the earlier footprints)
   add('SaveVendor', async () => D.writer.commitCommand({ commandId: D.id(), kind: 'SaveVendor', leaseEpoch: D.epoch,
     targets: { vendorId: vendorA }, expectedRevisions: { vendor: 0 },
     payload: { vendorId: vendorA, name: 'P16b Vendor', phone: '', note: '', status: 'active' } }));
   add('RemoveVendor', async () => D.writer.commitCommand({ commandId: D.id(), kind: 'RemoveVendor', leaseEpoch: D.epoch,
     targets: { vendorId: vendorB }, expectedRevisions: { vendor: (await D.read(`vendors/${vendorB}`)).revision },
-    payload: { reason: 'P16b remove' } }), async () => {
+    payload: {} }), async () => {
     D.ok(await D.writer.commitCommand({ commandId: D.id(), kind: 'SetStudentStatus', leaseEpoch: D.epoch,
       targets: { studentId: alpha }, expectedRevisions: { student: (await D.read(`students/${alpha}`)).revision },
       payload: { status: 'active', reason: 'P16b resume' } }), 'student active again');
@@ -104,7 +105,7 @@ export function buildKindSteps(D: KindScenarioDeps): KindStep[] {
       payload: { vendorId: vendorB, name: 'P16b Removed Vendor', phone: '', note: '', status: 'active' } }), 'vendor B');
     D.ok(await D.writer.commitCommand({ commandId: D.id(), kind: 'SaveVendor', leaseEpoch: D.epoch,
       targets: { vendorId: vendorB }, expectedRevisions: { vendor: (await D.read(`vendors/${vendorB}`)).revision },
-      payload: { vendorId: vendorB, name: 'P16b Removed Vendor', phone: '', note: '', status: 'inactive' } }), 'vendor B inactive');
+      payload: { vendorId: vendorB, name: 'P16b Removed Vendor', phone: '', note: '', status: 'inactive' } }), 'vendor B inactive (older data)');
   });
 
   // S07–S11: a back-filled gap day, closed, then a post-close entry

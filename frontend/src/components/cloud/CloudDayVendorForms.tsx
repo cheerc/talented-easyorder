@@ -8,14 +8,12 @@ import { HelpTip } from '../ui/HelpTip';
 import { Modal } from '../ui/Modal';
 import './CloudDayVendorForms.css';
 
-export type CloudDayVendorStatus = 'active' | 'inactive';
-
+/** P1：停用已拿掉，草稿不帶狀態；新增一律使用中，編輯保留原狀態（由頁面帶入）。 */
 export interface CloudDayVendorDraft {
   vendorId: string;
   name: string;
   phone: string;
   note: string;
-  status: CloudDayVendorStatus;
 }
 
 export interface CloudDayMenuDraft {
@@ -40,7 +38,7 @@ interface CloudDayVendorFormProps {
 export function CloudDayVendorForm({ mode, value, onChange, onSubmit, disabled = false }: CloudDayVendorFormProps) {
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    onSubmit(mode === 'create' ? { ...value, status: 'active' } : value);
+    onSubmit(value);
   };
 
   const update = <K extends keyof CloudDayVendorDraft>(field: K, nextValue: CloudDayVendorDraft[K]) => {
@@ -99,20 +97,6 @@ export function CloudDayVendorForm({ mode, value, onChange, onSubmit, disabled =
             disabled={disabled}
           />
         </label>
-        {mode === 'edit' ? (
-          <label>
-            狀態
-            <select
-              className="cloud-day-form__input"
-              value={value.status}
-              onChange={event => update('status', event.target.value as CloudDayVendorStatus)}
-              disabled={disabled}
-            >
-              <option value="active">使用中</option>
-              <option value="inactive">已停用</option>
-            </select>
-          </label>
-        ) : null}
       </div>
       <div className="cloud-day-form__actions">
         <button type="submit" className="cloud-day-form__primary" disabled={disabled}>

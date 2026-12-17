@@ -889,7 +889,7 @@ async function rawP07VendorArtifacts(input: {
     expectedRevisions: { vendor: expectedRevision },
     before: { head: headBefore, vendor: vendorBefore },
     after: { head: headAfter, vendor: vendorAfter },
-    reason: input.kind === 'RemoveVendor' ? input.payload.reason : null,
+    reason: input.kind === 'RemoveVendor' ? (input.payload.reason ?? null) : null,
     cashEffect: { before: 0, after: 0, delta: 0, reasonKind: 'none', refundAmount: 0 },
     payload: input.payload,
     inputFingerprint: 'a'.repeat(64),
@@ -1896,18 +1896,29 @@ describeWithEmulator('P05 production command repository and Rules', () => {
     expect(state.boundaryVendor).toMatchObject({ name: 'n'.repeat(100), phone: 'p'.repeat(100), note: 'x'.repeat(500) });
   });
 
-  it('P07.4: raw RemoveVendor tombstones an inactive vendor and the ID cannot be reused', async () => {
+  it.each([
+    ['an active', 'active', 'f7333333-3333-4333-8333-333333333333'],
+    ['an inactive', 'inactive', 'f7333333-3333-4333-8333-333333333334'],
+  ] as const)('P07.4: raw RemoveVendor tombstones %s vendor without a reason, keeps its status, and the ID cannot be reused', async (_label, status, commandId) => {
     await seedBase();
-    await seedP07Vendor('p07-vendor-remove', { name: 'Inactive Vendor', status: 'inactive' });
+    await seedP07Vendor('p07-vendor-remove', { name: 'Removable Vendor', status });
     const remove = await rawP07VendorArtifacts({
-      commandId: 'f7333333-3333-4333-8333-333333333333',
+      commandId,
       kind: 'RemoveVendor',
       vendorId: 'p07-vendor-remove',
-      payload: { reason: 'r'.repeat(500) },
+      payload: {},
     });
+    expect(remove.command.reason).toBeNull();
     await rawP07Batch(authedDb(operatorA), remove).commit();
-    const tombstone = await withAdmin(db => getDoc(doc(db, 'vendors/p07-vendor-remove')));
-    expect(tombstone.data()).toMatchObject({ deleted: true, status: 'inactive', revision: 2 });
+    const state = await withAdmin(async db => {
+      const [head, vendor] = await Promise.all([getDoc(doc(db, 'system/dataHead')), getDoc(doc(db, 'vendors/p07-vendor-remove'))]);
+      return { head: head.data() as RawMap, vendor: vendor.data() as RawMap };
+    });
+    expect(state.head).toMatchObject({ seq: 1, lastCommandId: commandId });
+    expect(state.vendor).toMatchObject({
+      vendorId: 'p07-vendor-remove', name: 'Removable Vendor', phone: '', note: '',
+      deleted: true, status, revision: 2, lastCommandId: commandId,
+    });
     const reuse = await rawP07VendorArtifacts({
       commandId: 'f7444444-4444-4444-8444-444444444444',
       kind: 'SaveVendor',
@@ -1919,16 +1930,16 @@ describeWithEmulator('P05 production command repository and Rules', () => {
   });
 
   it.each([
-    ['active vendor', 'active', false],
-    ['already removed vendor', 'inactive', true],
-  ] as const)('P07.5: raw RemoveVendor rejects an %s atomically', async (_label, status, deleted) => {
+    ['already removed active vendor', 'active'],
+    ['already removed inactive vendor', 'inactive'],
+  ] as const)('P07.5: raw RemoveVendor rejects an %s atomically', async (_label, status) => {
     await seedBase();
-    await seedP07Vendor('p07-invalid-remove', { status, deleted });
+    await seedP07Vendor('p07-invalid-remove', { status, deleted: true });
     const artifacts = await rawP07VendorArtifacts({
       commandId: 'f7555555-5555-4555-8555-555555555555',
       kind: 'RemoveVendor',
       vendorId: 'p07-invalid-remove',
-      payload: { reason: 'Invalid removal attempt' },
+      payload: {},
     });
     await expectRawP07DeniedUnchanged(artifacts);
   });
@@ -2028,17 +2039,21 @@ describeWithEmulator('P05 production command repository and Rules', () => {
   });
 
   it.each([
-    ['empty reason', ''],
-    ['overlong reason', 'r'.repeat(501)],
-  ])('P07.7: raw RemoveVendor rejects a %s atomically', async (_label, reason) => {
+    ['legacy payload reason with the same envelope reason', { reason: 'Vendor retired' }, 'Vendor retired'],
+    ['legacy payload reason with a null envelope reason', { reason: 'Vendor retired' }, null],
+    ['empty payload with an envelope reason', {}, 'Vendor retired'],
+    ['empty payload with an empty envelope reason', {}, ''],
+    ['an unexpected payload key', { note: 'x' }, null],
+  ] as const)('P07.7: raw RemoveVendor rejects %s atomically (plan R3: no reason)', async (_label, payload, reason) => {
     await seedBase();
     await seedP07Vendor('p07-invalid-reason', { status: 'inactive' });
     const artifacts = await rawP07VendorArtifacts({
       commandId: 'f7777777-7777-4777-8777-777777777777',
       kind: 'RemoveVendor',
       vendorId: 'p07-invalid-reason',
-      payload: { reason },
+      payload: { ...payload },
     });
+    artifacts.command.reason = reason;
     await expectRawP07DeniedUnchanged(artifacts);
   });
 
@@ -2498,7 +2513,7 @@ describeWithEmulator('P05 production command repository and Rules', () => {
     const remove = await repository(operatorA).commitCommand({
       commandId: removeCommandId,
       kind: 'RemoveVendor', leaseEpoch: 1, targets: { vendorId },
-      expectedRevisions: { vendor: 3 }, payload: { reason: 'Vendor retired' },
+      expectedRevisions: { vendor: 3 }, payload: {},
     });
     expect(remove.ok, JSON.stringify(remove)).toBe(true);
 
@@ -2535,17 +2550,119 @@ describeWithEmulator('P05 production command repository and Rules', () => {
     expect(finalState.vendor).toMatchObject({ name: 'Renamed Vendor', status: 'inactive', deleted: true, revision: 4 });
   });
 
-  it('P07.18: raw RemoveVendor requires matching top-level and payload reasons', async () => {
+  it.each([
+    ['renames the vendor', { name: 'Forged Name' }],
+    ['changes the phone', { phone: '09' }],
+    ['changes the status', { status: 'inactive' }],
+    ['keeps the vendor undeleted', { deleted: false }],
+    ['skips a revision', { revision: 3 }],
+  ] as const)('P07.18: raw RemoveVendor rejects an after that %s atomically', async (_label, patch) => {
     await seedBase();
-    await seedP07Vendor('p07-reason-vendor', { status: 'inactive' });
+    await seedP07Vendor('p07-forged-remove', { status: 'active' });
     const artifacts = await rawP07VendorArtifacts({
       commandId: 'f7fffff7-ffff-4fff-8fff-fffffffffff7',
       kind: 'RemoveVendor',
-      vendorId: 'p07-reason-vendor',
-      payload: { reason: 'Correct reason' },
+      vendorId: 'p07-forged-remove',
+      payload: {},
     });
-    artifacts.command.reason = 'Different reason';
+    Object.assign(artifacts.targetAfter, patch);
+    (artifacts.command.after as RawMap).vendor = artifacts.targetAfter;
     await expectRawP07DeniedUnchanged(artifacts);
+  });
+
+  it('P07.22: commitCommand deletes an active vendor directly; the old reason shape never reaches Firestore; a deleted vendor cannot be used but its menu day keeps taking orders', async () => {
+    await seedBase({ withBusinessDocs: true });
+    const vendorId = 'p05-vendor';
+    const created = await repository(operatorA).commitCommand({
+      commandId: 'f7d11111-1111-4111-8111-111111111111',
+      kind: 'SaveVendor', leaseEpoch: 1, targets: { vendorId },
+      expectedRevisions: { vendor: 0 },
+      payload: { vendorId, name: 'Synthetic Vendor', phone: '02-0000', note: 'synthetic', status: 'active' },
+    });
+    expect(created.ok, JSON.stringify(created)).toBe(true);
+    const before = await withAdmin(async db => (await getDoc(doc(db, `vendors/${vendorId}`))).data() as RawMap);
+
+    // Acceptance 5: the old `{reason}` shape is refused before any transaction.
+    const legacyCommandId = 'f7d22222-2222-4222-8222-222222222222';
+    const paths = ['system/dataHead', `vendors/${vendorId}`, `commands/${legacyCommandId}`];
+    const unchanged = await capturePaths(paths);
+    const legacy = await repository(operatorA).commitCommand({
+      commandId: legacyCommandId,
+      kind: 'RemoveVendor', leaseEpoch: 1, targets: { vendorId },
+      expectedRevisions: { vendor: 1 }, payload: { reason: 'Vendor retired' },
+    } as never);
+    expect(legacy).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+    expect(await capturePaths(paths)).toEqual(unchanged);
+
+    // Acceptance 1: an active vendor is deleted directly, with no reason.
+    const removeCommandId = 'f7d33333-3333-4333-8333-333333333333';
+    const removed = await repository(operatorA).commitCommand({
+      commandId: removeCommandId,
+      kind: 'RemoveVendor', leaseEpoch: 1, targets: { vendorId },
+      expectedRevisions: { vendor: 1 }, payload: {},
+    });
+    expect(removed.ok, JSON.stringify(removed)).toBe(true);
+    const state = await withAdmin(async db => {
+      const [head, vendor, command] = await Promise.all([
+        getDoc(doc(db, 'system/dataHead')),
+        getDoc(doc(db, `vendors/${vendorId}`)),
+        getDoc(doc(db, `commands/${removeCommandId}`)),
+      ]);
+      return { head: head.data() as RawMap, vendor: vendor.data() as RawMap, command: command.data() as RawMap };
+    });
+    expect(state.head).toMatchObject({ seq: 2, lastCommandId: removeCommandId });
+    const rest = (data: RawMap) => {
+      const copy: RawMap = { ...data };
+      for (const key of ['deleted', 'revision', 'lastCommandId', 'updatedAt']) delete copy[key];
+      return copy;
+    };
+    expect(state.vendor).toMatchObject({ deleted: true, status: 'active', revision: 2, lastCommandId: removeCommandId });
+    expect(rest(state.vendor)).toEqual(rest(before));
+    expect(state.command).toMatchObject({ kind: 'RemoveVendor', reason: null, payload: {} });
+    expect(await repository(operatorA).readCommand(removeCommandId)).toMatchObject({ commandId: removeCommandId, kind: 'RemoveVendor' });
+
+    // A second delete, a later edit and a new menu on the deleted vendor are refused.
+    const again = await repository(operatorA).commitCommand({
+      commandId: 'f7d44444-4444-4444-8444-444444444444',
+      kind: 'RemoveVendor', leaseEpoch: 1, targets: { vendorId },
+      expectedRevisions: { vendor: 2 }, payload: {},
+    });
+    expect(again).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+    const edit = await repository(operatorA).commitCommand({
+      commandId: 'f7d55555-5555-4555-8555-555555555555',
+      kind: 'SaveVendor', leaseEpoch: 1, targets: { vendorId },
+      expectedRevisions: { vendor: 2 },
+      payload: { vendorId, name: 'Back Again', phone: '', note: '', status: 'active' },
+    });
+    expect(edit).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+    const menuOnDeleted = await repository(operatorA).commitCommand({
+      commandId: 'f7d66666-6666-4666-8666-666666666666',
+      kind: 'SetDayMenu', leaseEpoch: 1, targets: { dayId },
+      expectedRevisions: { day: 1, headSeq: 2 },
+      payload: {
+        selectionDate: today, itemName: 'Late Bento', price: 90,
+        vendorId, vendorNameSnapshot: 'Synthetic Vendor', inheritedFromDate: null,
+      },
+    });
+    expect(menuOnDeleted.ok).toBe(false);
+
+    // R2: a deleted vendor's ID is never reused, and the writer says why in plain words.
+    const reuse = await repository(operatorA).commitCommand({
+      commandId: 'f7d88888-8888-4888-8888-888888888888',
+      kind: 'SaveVendor', leaseEpoch: 1, targets: { vendorId },
+      expectedRevisions: { vendor: 0 },
+      payload: { vendorId, name: 'Reused Id', phone: '', note: '', status: 'active' },
+    });
+    expect(reuse).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+    expect(reuse.ok ? '' : reuse.error.message).toContain('這個編號曾被使用（已刪除），請換一個');
+
+    // Acceptance 3: the day whose menu already names the deleted vendor still takes orders from its snapshot.
+    const order = await repository(operatorA).commitCommand(
+      orderInput('f7d77777-7777-4777-8777-777777777777', 'p07-after-delete-order'),
+    );
+    expect(order.ok, JSON.stringify(order)).toBe(true);
+    const transaction = await withAdmin(async db => (await getDoc(doc(db, 'transactions/p07-after-delete-order'))).data() as RawMap);
+    expect(transaction).toMatchObject({ vendorIdSnapshot: vendorId, vendorNameSnapshot: 'Synthetic Vendor', menuPriceSnapshot: 100 });
   });
 
   it('P06.3: creates UUID studentId with studentCode index, baseline/current opening dates, signed boundaries, and no financial side effects', async () => {

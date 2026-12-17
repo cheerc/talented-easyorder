@@ -226,6 +226,25 @@ describeWithEmulator('P07 server-only day/vendor repository reads and production
     expect(result.vendors.map(item => item.vendorId)).toEqual(['visible-vendor']);
   });
 
+  it('P1: removeVendor deletes a vendor in use without a reason, the snapshot stops listing it, and the same commandId is confirmed read-only', async () => {
+    const subject = repository(operatorA);
+    const created = await subject.saveVendor({
+      commandId: '0f000000-0000-4000-8000-000000000001', leaseEpoch: 1, vendorId: 'p1-direct-delete',
+      expectedRevision: 0, name: 'Synthetic Direct Delete', phone: '', note: '', status: 'active',
+    });
+    expect(created.ok, JSON.stringify(created)).toBe(true);
+    expect((await subject.loadSnapshot()).vendors.map(item => item.vendorId)).toEqual(['p1-direct-delete']);
+    const input = { commandId: '0f000000-0000-4000-8000-000000000002', leaseEpoch: 1, vendorId: 'p1-direct-delete', expectedRevision: 1 };
+    const removed = await subject.removeVendor(input);
+    expect(removed.ok, JSON.stringify(removed)).toBe(true);
+    const snapshot = await subject.loadSnapshot();
+    expect(snapshot.vendors).toEqual([]);
+    const tomb = await withAdmin(async db => (await getDoc(doc(db, 'vendors/p1-direct-delete'))).data());
+    expect(tomb).toMatchObject({ deleted: true, status: 'active', revision: 2, name: 'Synthetic Direct Delete' });
+    const check = await subject.confirmPendingIntent({ kind: 'remove-vendor', input }, snapshot.datasetId, operatorA.uid);
+    expect(check).toMatchObject({ status: 'matched', receipt: { commandId: input.commandId, kind: 'RemoveVendor' } });
+  });
+
   it('fails closed when a physical tombstone is missing its deleted field', async () => {
     await withAdmin(async db => {
       const malformed = vendorDocument('malformed-vendor', 1, { deleted: true }) as Record<string, unknown>;
