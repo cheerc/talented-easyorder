@@ -45,6 +45,7 @@ describe('CloudDayVendorForms', () => {
       name: '',
       phone: '',
       note: '',
+      menuItems: [],
     };
     const { unmount } = render(<VendorFormHarness mode="create" initial={initial} onSubmit={onSubmit} />);
 
@@ -59,6 +60,7 @@ describe('CloudDayVendorForms', () => {
       name: ' 甲店 ',
       phone: ' 02-1234 ',
       note: ' 只傳草稿 ',
+      menuItems: [],
     });
     expect(screen.queryByLabelText('狀態')).not.toBeInTheDocument();
 
@@ -76,7 +78,71 @@ describe('CloudDayVendorForms', () => {
     expect(screen.queryByLabelText('狀態')).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '儲存供應商' }));
-    expect(editSubmit).toHaveBeenCalledWith({ vendorId: 'vendor-fixed', name: '原名稱', phone: '', note: '' });
+    expect(editSubmit).toHaveBeenCalledWith({ vendorId: 'vendor-fixed', name: '原名稱', phone: '', note: '', menuItems: [] });
+  });
+
+  describe('P2 便當清單', () => {
+    const blank: CloudDayVendorDraft = { vendorId: 'vendor-a', name: '甲店', phone: '', note: '', menuItems: [] };
+
+    it('adds, edits and deletes bento rows, and emits the raw row text without converting prices', () => {
+      const onSubmit = vi.fn();
+      render(<VendorFormHarness mode="create" initial={blank} onSubmit={onSubmit} />);
+      const section = screen.getByRole('group', { name: '便當' });
+      expect(within(section).getByText('還沒有便當，可以不填；開帳時仍可自己輸入菜單。')).toBeInTheDocument();
+
+      fireEvent.click(within(section).getByRole('button', { name: '新增便當' }));
+      fireEvent.click(within(section).getByRole('button', { name: '新增便當' }));
+      fireEvent.click(within(section).getByRole('button', { name: '新增便當' }));
+      fireEvent.change(within(section).getByLabelText('第 1 道便當名稱'), { target: { value: ' 雞腿便當 ' } });
+      fireEvent.change(within(section).getByLabelText('第 1 道便當價格'), { target: { value: '90' } });
+      fireEvent.change(within(section).getByLabelText('第 2 道便當名稱'), { target: { value: '要刪掉的' } });
+      fireEvent.change(within(section).getByLabelText('第 3 道便當名稱'), { target: { value: '排骨便當' } });
+      fireEvent.change(within(section).getByLabelText('第 3 道便當價格'), { target: { value: '8.5' } });
+      fireEvent.click(within(section).getByRole('button', { name: '刪除第 2 道便當' }));
+
+      expect(within(section).getByLabelText('第 2 道便當名稱')).toHaveValue('排骨便當');
+      expect(within(section).queryByLabelText('第 3 道便當名稱')).not.toBeInTheDocument();
+      expect(within(section).getByLabelText('第 1 道便當價格')).toHaveAttribute('inputmode', 'numeric');
+      fireEvent.click(screen.getByRole('button', { name: '建立供應商' }));
+      expect(onSubmit).toHaveBeenCalledWith({
+        ...blank,
+        menuItems: [{ name: ' 雞腿便當 ', priceText: '90' }, { name: '排骨便當', priceText: '8.5' }],
+      });
+    });
+
+    it('shows the current list when editing and disables adding at the limit of 10 with a hint', () => {
+      const ten = Array.from({ length: 10 }, (_, index) => ({ name: `便當 ${index + 1}`, priceText: String(80 + index) }));
+      render(<VendorFormHarness mode="edit" initial={{ ...blank, menuItems: ten.slice(0, 9) }} onSubmit={vi.fn()} />);
+      const section = screen.getByRole('group', { name: '便當' });
+      expect(within(section).getByLabelText('第 9 道便當名稱')).toHaveValue('便當 9');
+      expect(within(section).getByLabelText('第 9 道便當價格')).toHaveValue('88');
+      expect(within(section).queryByText('最多 10 道便當，已達上限。')).not.toBeInTheDocument();
+
+      fireEvent.click(within(section).getByRole('button', { name: '新增便當' }));
+      expect(within(section).getByLabelText('第 10 道便當名稱')).toHaveValue('');
+      expect(within(section).getByRole('button', { name: '新增便當' })).toBeDisabled();
+      expect(within(section).getByText('最多 10 道便當，已達上限。')).toBeInTheDocument();
+
+      fireEvent.click(within(section).getByRole('button', { name: '刪除第 10 道便當' }));
+      expect(within(section).getByRole('button', { name: '新增便當' })).toBeEnabled();
+    });
+
+    it('follows the form disabled state for every bento control', () => {
+      render(
+        <CloudDayVendorForm
+          mode="edit"
+          value={{ ...blank, menuItems: [{ name: '雞腿便當', priceText: '90' }] }}
+          onChange={vi.fn()}
+          onSubmit={vi.fn()}
+          disabled
+        />,
+      );
+      const section = screen.getByRole('group', { name: '便當' });
+      expect(within(section).getByLabelText('第 1 道便當名稱')).toBeDisabled();
+      expect(within(section).getByLabelText('第 1 道便當價格')).toBeDisabled();
+      expect(within(section).getByRole('button', { name: '刪除第 1 道便當' })).toBeDisabled();
+      expect(within(section).getByRole('button', { name: '新增便當' })).toBeDisabled();
+    });
   });
 
   it('emits the selected vendor and raw menu price text without converting the draft', () => {
@@ -295,7 +361,7 @@ describe('CloudDayVendorForms', () => {
 
   describe('說明與警示分類（#650）', () => {
     it('puts form usage notes into HelpTip instead of inline paragraphs', () => {
-      const { unmount } = render(<VendorFormHarness mode="create" initial={{ vendorId: '', name: '', phone: '', note: '' }} onSubmit={vi.fn()} />);
+      const { unmount } = render(<VendorFormHarness mode="create" initial={{ vendorId: '', name: '', phone: '', note: '', menuItems: [] }} onSubmit={vi.fn()} />);
       expect(screen.queryByText('新供應商會以「使用中」狀態建立。')).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '新增供應商說明' }));
       expect(screen.getByRole('tooltip')).toHaveTextContent('新供應商會以「使用中」狀態建立。');

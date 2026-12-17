@@ -46,7 +46,8 @@ beforeAll(async () => {
   scratch = mkdtempSync(path.join(tmpdir(), 'p15-restore-'));
   // The other-dataset package reseeds the source, so it goes first: the R02 source must stay in the Emulator for the restore comparisons.
   otherPackage = await generateOtherDatasetPackage({ env, dir: path.join(scratch, 'source'), password: PASSWORD, datasetId: 'anonymous-p15-other' });
-  fixture = await generateR02Fixture({ env, dir: path.join(scratch, 'source'), password: PASSWORD });
+  // P2: the chain also holds a SaveVendor receipt of the shape before the bento list, so every restore and verify below covers both shapes.
+  fixture = await generateR02Fixture({ env, dir: path.join(scratch, 'source'), password: PASSWORD, legacyVendorReceipt: true });
 }, 180_000);
 afterAll(async () => { await env.cleanup(); await targetEnv.cleanup(); });
 
@@ -128,6 +129,22 @@ describeWithEmulator('P15a offline validate of a real P14 chain', () => {
       expect(result.collections.transactions).toBe(Object.keys(expected).filter(key => key.startsWith('transactions/')).length);
       expect(result.packageBoundary.matchesPackageProjection, `H=${toSeq}`).toBe(boundaries.includes(toSeq) && toSeq > 0 ? true : null);
     }
+  }, 60_000);
+
+  it('A2b (P2): the chain holds a SaveVendor without menuItems beside ones with bento lists, and replays them as stored', async () => {
+    const records = await sourceRecords();
+    const saves = records.filter(record => record.kind === 'SaveVendor');
+    const legacy = saves.filter(record => !('menuItems' in record.payload));
+    expect(legacy).toHaveLength(1);
+    expect(Object.keys(legacy[0]!.after!.vendor as Record<string, unknown>)).toHaveLength(10);
+    expect(saves.filter(record => 'menuItems' in record.payload).length).toBeGreaterThanOrEqual(2);
+    const replayed = replayBackupProjections(records, {});
+    const vendorId = (legacy[0]!.targets as { vendorId: string }).vendorId;
+    expect(replayed[`vendors/${vendorId}`]).toMatchObject({ revision: 2, menuItems: [{ name: 'R02 排骨便當', price: 85 }] });
+    const out = reportPath('a2b.json');
+    const run = runCli(['validate', '--manifest', fixture.chainPath, '--report', out]);
+    expect(run.status, run.stderr).toBe(0);
+    expect(report(out).collections.vendors).toBe(Object.entries(replayed).filter(([key, value]) => key.startsWith('vendors/') && value !== null).length);
   }, 60_000);
 
   it('A3: a wrong password exits 2 with the fixed message and writes no report', () => {

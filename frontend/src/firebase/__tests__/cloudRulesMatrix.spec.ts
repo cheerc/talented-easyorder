@@ -16,7 +16,7 @@ import { createCloudOrderRepository, type CloudTransactionMutationInput } from '
 import { createCloudReportActionRepository } from '../cloudReportActionRepository';
 import { captureBatch, replayBatch, type BatchSdk, type CapturedWrite } from './helpers/batchCapture';
 import {
-  aliasSet, alpha, buildKindSteps, decoyStudent, gap, today, vendorA, type KindScenarioDeps,
+  aliasSet, alpha, bentoSet, buildKindSteps, decoyStudent, gap, today, vendorA, type KindScenarioDeps,
 } from './helpers/kindScenario';
 import { R02_LEASE_EPOCH, R02_OPERATOR, operatorUser, seedEmptySource, uuid } from './helpers/r02Scenario';
 import { COLLECTION_MATRIX, KIND_MATRIX, MUTATIONS, type CollectionMatrixEntry, type MutationId, type Readers } from './rulesMatrix';
@@ -346,14 +346,15 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
 
     await commit('SaveVendor', commandId => writer.commitCommand({ commandId, kind: 'SaveVendor', leaseEpoch: EPOCH,
       targets: { vendorId: bigVendor }, expectedRevisions: { vendor: 0 },
-      payload: { vendorId: bigVendor, name: text('商', 100), phone: text('9', 100), note: text('註', 500), status: 'active' } }));
+      payload: { vendorId: bigVendor, name: text('商', 100), phone: text('9', 100), note: text('註', 500), status: 'active', menuItems: bentoSet('便') } }));
     await commit('SaveVendor', commandId => writer.commitCommand({ commandId, kind: 'SaveVendor', leaseEpoch: EPOCH,
       targets: { vendorId: bigVendorGone }, expectedRevisions: { vendor: 0 },
-      payload: { vendorId: bigVendorGone, name: text('廠', 100), phone: '', note: '', status: 'active' } }));
+      payload: { vendorId: bigVendorGone, name: text('廠', 100), phone: '', note: '', status: 'active', menuItems: [] } }));
     await commit('SaveVendor', async commandId => writer.commitCommand({ commandId, kind: 'SaveVendor', leaseEpoch: EPOCH,
       targets: { vendorId: bigVendorGone }, expectedRevisions: { vendor: (await read(`vendors/${bigVendorGone}`)).revision },
-      payload: { vendorId: bigVendorGone, name: text('廠', 100), phone: text('8', 100), note: text('停', 500), status: 'active' } }));
-    // P1: RemoveVendor carries no free text any more; the largest one deletes the vendor with the longest name, phone and note.
+      payload: { vendorId: bigVendorGone, name: text('廠', 100), phone: text('8', 100), note: text('停', 500), status: 'active', menuItems: bentoSet('飯') } }));
+    // P1: RemoveVendor carries no free text any more; the largest one deletes the vendor with the longest name, phone, note
+    // and (P2) the longest bento list, which its before and after both carry.
     await commit('RemoveVendor', async commandId => writer.commitCommand({ commandId, kind: 'RemoveVendor', leaseEpoch: EPOCH,
       targets: { vendorId: bigVendorGone }, expectedRevisions: { vendor: (await read(`vendors/${bigVendorGone}`)).revision },
       payload: {} }));
@@ -695,10 +696,10 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
     const makeVendor = async (vendorId: string, status: 'active' | 'inactive') => {
       await restoreBase();
       ok(await writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: EPOCH, targets: { vendorId },
-        expectedRevisions: { vendor: 0 }, payload: { vendorId, name: `P1 ${vendorId}`, phone: '02-0000', note: 'synthetic', status: 'active' } }), `vendor ${vendorId}`);
+        expectedRevisions: { vendor: 0 }, payload: { vendorId, name: `P1 ${vendorId}`, phone: '02-0000', note: 'synthetic', status: 'active', menuItems: [{ name: 'P1 bento', price: 90 }] } }), `vendor ${vendorId}`);
       if (status === 'inactive') {
         ok(await writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: EPOCH, targets: { vendorId },
-          expectedRevisions: { vendor: 1 }, payload: { vendorId, name: `P1 ${vendorId}`, phone: '02-0000', note: 'synthetic', status: 'inactive' } }), `inactive ${vendorId}`);
+          expectedRevisions: { vendor: 1 }, payload: { vendorId, name: `P1 ${vendorId}`, phone: '02-0000', note: 'synthetic', status: 'inactive', menuItems: [{ name: 'P1 bento', price: 90 }] } }), `inactive ${vendorId}`);
       }
     };
     const removeInput = async (vendorId: string) => ({
@@ -771,6 +772,9 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
       await deniedWith('after changes the note', target, variant(writes, { forged: { note: 'P1 forged' } }));
       await deniedWith('after makes the vendor inactive', target, variant(writes, { forged: { status: 'inactive' } }));
       await deniedWith('after keeps the vendor undeleted', target, variant(writes, { forged: { deleted: false } }));
+      // P2: RemoveVendor never changes the bento list (an older 10-field vendor removed by commitCommand is in the P2 describe).
+      await deniedWith('after changes the bento list', target, variant(writes, { forged: { menuItems: [{ name: 'P2 forged', price: 90 }] } }));
+      await deniedWith('after empties the bento list', target, variant(writes, { forged: { menuItems: [] } }));
       await admin(db => updateDoc(doc(db, 'system/dataHead'), { maintenance: true }));
       try {
         await assertDenied(replayBatch(sdk, dbFor(OP), writes), 'RemoveVendor during maintenance');
@@ -806,7 +810,7 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
         .toMatchObject({ ok: false });
       expect(await writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: EPOCH, targets: { vendorId: gone },
         expectedRevisions: { vendor: (await read(`vendors/${gone}`)).revision },
-        payload: { vendorId: gone, name: 'P1 back', phone: '', note: '', status: 'active' } }))
+        payload: { vendorId: gone, name: 'P1 back', phone: '', note: '', status: 'active', menuItems: [] } }))
         .toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
 
       // And so do the Rules. Each batch is built by the production writer while the vendor is made live again for the capture only;
@@ -818,7 +822,7 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
           payload: { selectionDate: today, itemName: 'P1 bento 2', price: 90, vendorId: gone, vendorNameSnapshot: `P1 ${gone}`, inheritedFromDate: null } }) },
         { label: 'SaveVendor', run: async () => writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: EPOCH,
           targets: { vendorId: gone }, expectedRevisions: { vendor: (await read(`vendors/${gone}`)).revision },
-          payload: { vendorId: gone, name: `P1 ${gone}`, phone: '', note: '', status: 'active' } }) },
+          payload: { vendorId: gone, name: `P1 ${gone}`, phone: '', note: '', status: 'active', menuItems: [] } }) },
       ];
       for (const item of cases) {
         await restoreBase();
@@ -844,6 +848,107 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
         expectedStudentRevision: rev.student, expectedDayRevision: rev.day, mealKind: 'bento', mealPrice: 90, paidAmount: 90,
         menuRevision: (day.menu as unknown as { revision: number }).revision, otherItemName: null, note: '' }), 'order after delete');
       expect(await adminData(`transactions/${transactionId}`)).toMatchObject({ vendorIdSnapshot: gone, vendorNameSnapshot: `P1 ${gone}` });
+    }, 180_000);
+  });
+
+  // P2 SaveVendor bento list (vendor plan §5.2, acceptance 1–3): the list on the vendor document is the payload's, each bento is
+  // checked by the vendor rule, and older 10-field vendors stay usable. Each refusal changes one thing in a batch the production
+  // writer produced; the unchanged batch is accepted last.
+  describe('P2 SaveVendor bento list', () => {
+    const DROP = Symbol('drop');
+    type Patch = unknown | typeof DROP;
+    /** Sets (or drops) menuItems on the vendor write, the command's after.vendor, and the payload, each on its own. */
+    const variant = (writes: CapturedWrite[], change: { stored?: Patch; after?: Patch; payload?: Patch }) => {
+      const apply = (target: DocumentData, value: Patch | undefined): DocumentData => {
+        if (value === undefined) return target;
+        const copy: DocumentData = { ...target };
+        if (value === DROP) delete copy.menuItems; else copy.menuItems = value;
+        return copy;
+      };
+      return writes.map(write => {
+        if (write.path.startsWith('vendors/')) return { ...write, data: apply(write.data!, change.stored) };
+        if (write.path.startsWith('commands/')) {
+          const data = write.data as { after: { vendor: DocumentData }; payload: DocumentData };
+          return { ...write, data: { ...data, after: { ...data.after, vendor: apply(data.after.vendor, change.after) }, payload: apply(data.payload, change.payload) } };
+        }
+        return write;
+      });
+    };
+    const saveInput = async (vendorId: string, menuItems: Array<{ name: string; price: number }>) => ({
+      commandId: id(), kind: 'SaveVendor' as const, leaseEpoch: EPOCH, targets: { vendorId },
+      expectedRevisions: { vendor: (await adminData(`vendors/${vendorId}`))?.revision ?? 0 },
+      payload: { vendorId, name: `P2 ${vendorId}`, phone: '', note: '', status: 'active' as const, menuItems },
+    });
+    const both = (value: Patch) => ({ stored: value, after: value, payload: value });
+    const eleven = [...bentoSet('超'), { name: 'P2 eleventh', price: 90 }];
+    const lastIs = (item: unknown) => [...bentoSet('末').slice(0, 9), item];
+
+    it('P2.1: creates and updates ten 100-character bentos, and an older 10-field vendor is used by a menu, removed, and upgraded', async () => {
+      const full = uuid(900_070); const legacyUsed = uuid(900_071); const legacyGone = uuid(900_072);
+      await restoreBase();
+      await ensureToday();
+      await restoreBase();
+      ok(await writer.commitCommand(await saveInput(full, bentoSet('甲'))), 'create ten');
+      expect((await adminData(`vendors/${full}`))!.menuItems).toEqual(bentoSet('甲'));
+      const changed = [...bentoSet('乙').slice(1), { name: 'P2 new', price: 1 }];
+      ok(await writer.commitCommand(await saveInput(full, changed)), 'update ten');
+      expect((await adminData(`vendors/${full}`))!).toMatchObject({ revision: 2, menuItems: changed });
+      ok(await writer.commitCommand(await saveInput(full, [])), 'empty the list');
+      expect((await adminData(`vendors/${full}`))!).toMatchObject({ revision: 3, menuItems: [] });
+
+      const legacy = (vendorId: string) => ({
+        vendorId, name: `P2 ${vendorId}`, phone: '', note: '', status: 'active', deleted: false,
+        createdAt: Timestamp.now(), revision: 1, lastCommandId: 'p2-legacy-seed', updatedAt: Timestamp.now(),
+      });
+      await admin(async db => {
+        await setDoc(doc(db, `vendors/${legacyUsed}`), legacy(legacyUsed));
+        await setDoc(doc(db, `vendors/${legacyGone}`), legacy(legacyGone));
+      });
+      ok(await writer.commitCommand({ commandId: id(), kind: 'SetDayMenu', leaseEpoch: EPOCH, targets: { dayId: today },
+        expectedRevisions: { day: (await read(`days/${today}`)).revision, headSeq: await headSeq() },
+        payload: { selectionDate: today, itemName: 'P2 bento', price: 90, vendorId: legacyUsed, vendorNameSnapshot: `P2 ${legacyUsed}`, inheritedFromDate: null } }), 'menu on an older vendor');
+      ok(await writer.commitCommand({ commandId: id(), kind: 'RemoveVendor', leaseEpoch: EPOCH, targets: { vendorId: legacyGone },
+        expectedRevisions: { vendor: 1 }, payload: {} }), 'remove an older vendor');
+      const gone = (await adminData(`vendors/${legacyGone}`))!;
+      expect(gone).toMatchObject({ deleted: true, revision: 2 });
+      expect(Object.keys(gone)).toHaveLength(10);
+      ok(await writer.commitCommand(await saveInput(legacyUsed, [{ name: 'P2 first', price: 80 }])), 'upgrade an older vendor');
+      const upgraded = (await adminData(`vendors/${legacyUsed}`))!;
+      expect(upgraded).toMatchObject({ revision: 2, menuItems: [{ name: 'P2 first', price: 80 }] });
+      expect(Object.keys(upgraded)).toHaveLength(11);
+    }, 180_000);
+
+    it('P2.2: refuses an after that is not the payload, a payload without the list, and every illegal bento; the unchanged batch is accepted', async () => {
+      const target = uuid(900_073);
+      await restoreBase();
+      const writes = await captureBatch(async () => writer.commitCommand(await saveInput(target, bentoSet('丙'))));
+      localStorage.clear();
+      const commandId = writes.find(write => write.path.startsWith('commands/'))!.path.slice('commands/'.length);
+      const headBefore = (await adminData('system/dataHead'))!;
+      const denied = async (label: string, change: Parameters<typeof variant>[1]) => {
+        await assertDenied(replayBatch(sdk, dbFor(OP), variant(writes, change)), `SaveVendor ${label}`);
+      };
+
+      await denied('stored list differs from the payload', { stored: [{ name: 'P2 forged', price: 90 }], after: [{ name: 'P2 forged', price: 90 }] });
+      await denied('stored list without the list in the payload', { payload: DROP });
+      await denied('no list anywhere', both(DROP));
+      await denied('a list that is not a list', both({ 0: { name: 'P2 map', price: 90 } }));
+      await denied('11 bentos', both(eleven));
+      await denied('an empty name', both(lastIs({ name: '', price: 90 })));
+      await denied('a 101-character name', both(lastIs({ name: '名'.repeat(101), price: 90 })));
+      await denied('price 0', both(lastIs({ name: 'P2 zero', price: 0 })));
+      await denied('price 1,000,001', both(lastIs({ name: 'P2 high', price: 1_000_001 })));
+      await denied('a decimal price', both(lastIs({ name: 'P2 decimal', price: 89.5 })));
+      await denied('a string price', both(lastIs({ name: 'P2 string', price: '90' })));
+      await denied('a bento with an extra field', both(lastIs({ name: 'P2 extra', price: 90, note: '' })));
+      await denied('a bento without a price', both(lastIs({ name: 'P2 no price' })));
+      expect(await adminExists(`commands/${commandId}`)).toBe(false);
+      expect(await adminExists(`vendors/${target}`)).toBe(false);
+      expect(await adminData('system/dataHead')).toEqual(headBefore);
+
+      // Positive control: the unchanged batch.
+      await replayBatch(sdk, dbFor(OP), writes);
+      expect((await adminData(`vendors/${target}`))!.menuItems).toEqual(bentoSet('丙'));
     }, 180_000);
   });
 

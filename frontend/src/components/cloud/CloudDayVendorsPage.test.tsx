@@ -73,6 +73,7 @@ function vendor(vendorId: string, overrides: Partial<CloudVendorRecord> = {}): C
     phone: '02-1234',
     note: '備註',
     status: 'active',
+    menuItems: [],
     deleted: false,
     createdAt: '2026-10-01T00:00:00.000Z',
     revision: 1,
@@ -444,6 +445,7 @@ describe('CloudDayVendorsPage', () => {
       phone: '',
       note: '',
       status: 'active',
+      menuItems: [],
     }));
 
     fireEvent.click(screen.getByRole('button', { name: '編輯' }));
@@ -462,6 +464,7 @@ describe('CloudDayVendorsPage', () => {
       phone: '02-1234',
       note: '備註',
       status: 'active',
+      menuItems: [],
     }));
   });
 
@@ -475,7 +478,7 @@ describe('CloudDayVendorsPage', () => {
     fireEvent.click(within(editForm).getByRole('button', { name: '儲存供應商' }));
     await waitFor(() => expect(repository.saveVendor).toHaveBeenCalledWith({
       commandId: '00000000-0000-4000-8000-000000000007', leaseEpoch: 4, vendorId: 'vendor-off', expectedRevision: 6,
-      name: '名稱 vendor-off', phone: '02-1234', note: '新備註', status: 'inactive',
+      name: '名稱 vendor-off', phone: '02-1234', note: '新備註', status: 'inactive', menuItems: [],
     }));
   });
 
@@ -497,9 +500,143 @@ describe('CloudDayVendorsPage', () => {
     fireEvent.click(within(row).getByRole('button', { name: '恢復使用' }));
     await waitFor(() => expect(repository.saveVendor).toHaveBeenCalledWith({
       commandId: '00000000-0000-4000-8000-000000000007', leaseEpoch: 4, vendorId: 'inactive-vendor', expectedRevision: 5,
-      name: '名稱 inactive-vendor', phone: '', note: '舊備註', status: 'active',
+      name: '名稱 inactive-vendor', phone: '', note: '舊備註', status: 'active', menuItems: [],
     }));
     expect(repository.removeVendor).not.toHaveBeenCalled();
+  });
+
+  describe('P2 便當清單', () => {
+    const bentos = [{ name: '雞腿便當', price: 90 }, { name: '排骨便當', price: 85 }];
+
+    it('shows each vendor\'s bento list in the table, or — when there is none', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [vendor('with-bento', { menuItems: bentos }), vendor('no-bento')] }));
+      renderPage();
+      const withRow = await screen.findByTestId('cloud-vendor-row-with-bento');
+      const section = screen.getByRole('region', { name: '供應商管理' });
+      expect(within(section).getAllByRole('columnheader').map(header => header.textContent)).toEqual(['編號', '名稱', '便當', '電話', '備註', '操作']);
+      expect(within(withRow).getAllByRole('cell')[2]).toHaveTextContent('雞腿便當 $90、排骨便當 $85');
+      expect(within(screen.getByTestId('cloud-vendor-row-no-bento')).getAllByRole('cell')[2]).toHaveTextContent('—');
+    });
+
+    it('creates a vendor with two bentos, sending trimmed names and integer prices', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot());
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: '新增供應商' }));
+      const form = screen.getByRole('form', { name: '新增供應商' });
+      fireEvent.change(within(form).getByLabelText('供應商編號'), { target: { value: 'vendor-new' } });
+      fireEvent.change(within(form).getByLabelText('供應商名稱'), { target: { value: '新店' } });
+      fireEvent.click(within(form).getByRole('button', { name: '新增便當' }));
+      fireEvent.click(within(form).getByRole('button', { name: '新增便當' }));
+      fireEvent.change(within(form).getByLabelText('第 1 道便當名稱'), { target: { value: ' 雞腿便當 ' } });
+      fireEvent.change(within(form).getByLabelText('第 1 道便當價格'), { target: { value: ' 90 ' } });
+      fireEvent.change(within(form).getByLabelText('第 2 道便當名稱'), { target: { value: '排骨便當' } });
+      fireEvent.change(within(form).getByLabelText('第 2 道便當價格'), { target: { value: '85' } });
+      fireEvent.click(within(form).getByRole('button', { name: '建立供應商' }));
+      await waitFor(() => expect(repository.saveVendor).toHaveBeenCalledWith({
+        commandId: '00000000-0000-4000-8000-000000000007', leaseEpoch: 4, vendorId: 'vendor-new', expectedRevision: 0,
+        name: '新店', phone: '', note: '', status: 'active', menuItems: bentos,
+      }));
+    });
+
+    it('edits the current list: changes a price, deletes a row and adds one', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [vendor('vendor-edit', { revision: 4, menuItems: bentos })] }));
+      renderPage();
+      const row = await screen.findByTestId('cloud-vendor-row-vendor-edit');
+      fireEvent.click(within(row).getByRole('button', { name: '編輯' }));
+      const form = screen.getByRole('form', { name: '編輯供應商 vendor-edit' });
+      expect(within(form).getByLabelText('第 1 道便當名稱')).toHaveValue('雞腿便當');
+      expect(within(form).getByLabelText('第 2 道便當價格')).toHaveValue('85');
+      fireEvent.change(within(form).getByLabelText('第 2 道便當價格'), { target: { value: '95' } });
+      fireEvent.click(within(form).getByRole('button', { name: '刪除第 1 道便當' }));
+      fireEvent.click(within(form).getByRole('button', { name: '新增便當' }));
+      fireEvent.change(within(form).getByLabelText('第 2 道便當名稱'), { target: { value: '素食便當' } });
+      fireEvent.change(within(form).getByLabelText('第 2 道便當價格'), { target: { value: '1000000' } });
+      fireEvent.click(within(form).getByRole('button', { name: '儲存供應商' }));
+      await waitFor(() => expect(repository.saveVendor).toHaveBeenCalledWith({
+        commandId: '00000000-0000-4000-8000-000000000007', leaseEpoch: 4, vendorId: 'vendor-edit', expectedRevision: 4,
+        name: '名稱 vendor-edit', phone: '02-1234', note: '備註', status: 'active',
+        menuItems: [{ name: '排骨便當', price: 95 }, { name: '素食便當', price: 1_000_000 }],
+      }));
+    });
+
+    it('can save a vendor with every bento removed', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [vendor('vendor-edit', { revision: 2, menuItems: [bentos[0]] })] }));
+      renderPage();
+      fireEvent.click(within(await screen.findByTestId('cloud-vendor-row-vendor-edit')).getByRole('button', { name: '編輯' }));
+      const form = screen.getByRole('form', { name: '編輯供應商 vendor-edit' });
+      fireEvent.click(within(form).getByRole('button', { name: '刪除第 1 道便當' }));
+      fireEvent.click(within(form).getByRole('button', { name: '儲存供應商' }));
+      await waitFor(() => expect(repository.saveVendor).toHaveBeenCalledWith(expect.objectContaining({ vendorId: 'vendor-edit', menuItems: [] })));
+    });
+
+    it('恢復使用 sends the vendor\'s current bento list unchanged', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [vendor('inactive-vendor', { status: 'inactive', revision: 5, menuItems: bentos })] }));
+      renderPage();
+      fireEvent.click(within(await screen.findByTestId('cloud-vendor-row-inactive-vendor')).getByRole('button', { name: '恢復使用' }));
+      await waitFor(() => expect(repository.saveVendor).toHaveBeenCalledWith(expect.objectContaining({
+        vendorId: 'inactive-vendor', expectedRevision: 5, status: 'active', menuItems: bentos,
+      })));
+    });
+
+    it.each([
+      ['an empty name', '  ', '90', '第 1 道便當名稱必須為 1 至 100 個字元。'],
+      ['a 101-character name', 'x'.repeat(101), '90', '第 1 道便當名稱必須為 1 至 100 個字元。'],
+      ['price 0', '雞腿便當', '0', '第 1 道便當價格必須是 1 至 1,000,000 的整數。'],
+      ['price 1,000,001', '雞腿便當', '1000001', '第 1 道便當價格必須是 1 至 1,000,000 的整數。'],
+      ['a decimal price', '雞腿便當', '89.5', '第 1 道便當價格必須是 1 至 1,000,000 的整數。'],
+      ['a non-numeric price', '雞腿便當', '九十', '第 1 道便當價格必須是 1 至 1,000,000 的整數。'],
+      ['an empty price', '雞腿便當', '', '第 1 道便當價格必須是 1 至 1,000,000 的整數。'],
+    ])('does not send a bento with %s and says why', async (_label, name, priceText, message) => {
+      repository.loadSnapshot.mockResolvedValue(snapshot());
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: '新增供應商' }));
+      const form = screen.getByRole('form', { name: '新增供應商' });
+      fireEvent.change(within(form).getByLabelText('供應商編號'), { target: { value: 'vendor-new' } });
+      fireEvent.change(within(form).getByLabelText('供應商名稱'), { target: { value: '新店' } });
+      fireEvent.click(within(form).getByRole('button', { name: '新增便當' }));
+      fireEvent.change(within(form).getByLabelText('第 1 道便當名稱'), { target: { value: name } });
+      fireEvent.change(within(form).getByLabelText('第 1 道便當價格'), { target: { value: priceText } });
+      fireEvent.click(within(form).getByRole('button', { name: '建立供應商' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(message);
+      expect(repository.saveVendor).not.toHaveBeenCalled();
+    });
+
+    it('does not send two bentos with the same name after trimming', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [vendor('vendor-edit', { menuItems: bentos })] }));
+      renderPage();
+      fireEvent.click(within(await screen.findByTestId('cloud-vendor-row-vendor-edit')).getByRole('button', { name: '編輯' }));
+      const form = screen.getByRole('form', { name: '編輯供應商 vendor-edit' });
+      fireEvent.change(within(form).getByLabelText('第 2 道便當名稱'), { target: { value: ' 雞腿便當  ' } });
+      fireEvent.click(within(form).getByRole('button', { name: '儲存供應商' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('便當名稱「雞腿便當」重複，同一家供應商的便當名稱不能相同。');
+      expect(repository.saveVendor).not.toHaveBeenCalled();
+    });
+
+    it('stops adding at 10 bentos and still saves a full list of 10', async () => {
+      const ten = Array.from({ length: 10 }, (_, index) => ({ name: `便當 ${index + 1}`, price: 80 + index }));
+      repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [vendor('vendor-full', { revision: 3, menuItems: ten })] }));
+      renderPage();
+      fireEvent.click(within(await screen.findByTestId('cloud-vendor-row-vendor-full')).getByRole('button', { name: '編輯' }));
+      const form = screen.getByRole('form', { name: '編輯供應商 vendor-full' });
+      expect(within(form).getByRole('button', { name: '新增便當' })).toBeDisabled();
+      expect(within(form).getByText('最多 10 道便當，已達上限。')).toBeInTheDocument();
+      fireEvent.click(within(form).getByRole('button', { name: '儲存供應商' }));
+      await waitFor(() => expect(repository.saveVendor).toHaveBeenCalledWith(expect.objectContaining({ vendorId: 'vendor-full', menuItems: ten })));
+    });
+
+    it('counts an unsent bento row as a draft when changing the date', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot());
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: '新增供應商' }));
+      const form = screen.getByRole('form', { name: '新增供應商' });
+      fireEvent.click(within(form).getByRole('button', { name: '新增便當' }));
+      fireEvent.change(within(form).getByLabelText('第 1 道便當名稱'), { target: { value: '雞腿便當' } });
+      repository.loadSnapshot.mockClear();
+      fireEvent.change(screen.getByLabelText('營業日'), { target: { value: future } });
+      const dialog = await screen.findByRole('dialog');
+      expect(dialog).toHaveTextContent('捨棄草稿');
+      expect(repository.loadSnapshot).not.toHaveBeenCalled();
+    });
   });
 
   it('P1: 刪除 asks in a danger dialog with focus on cancel, then deletes a vendor in use without a reason', async () => {
