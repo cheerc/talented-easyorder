@@ -8,12 +8,22 @@ import { HelpTip } from '../ui/HelpTip';
 import { Modal } from '../ui/Modal';
 import './CloudDayVendorForms.css';
 
+/** P2：便當清單的一列草稿；價格保留原始文字，由頁面送出前驗證並轉成整數。 */
+export interface CloudDayVendorMenuItemDraft {
+  name: string;
+  priceText: string;
+}
+
+/** 一家供應商最多 10 道便當（與 Rules、命令 schema 相同）。 */
+export const VENDOR_MENU_ITEM_DRAFT_LIMIT = 10;
+
 /** P1：停用已拿掉，草稿不帶狀態；新增一律使用中，編輯保留原狀態（由頁面帶入）。 */
 export interface CloudDayVendorDraft {
   vendorId: string;
   name: string;
   phone: string;
   note: string;
+  menuItems: CloudDayVendorMenuItemDraft[];
 }
 
 export interface CloudDayMenuDraft {
@@ -43,6 +53,18 @@ export function CloudDayVendorForm({ mode, value, onChange, onSubmit, disabled =
 
   const update = <K extends keyof CloudDayVendorDraft>(field: K, nextValue: CloudDayVendorDraft[K]) => {
     onChange({ ...value, [field]: nextValue });
+  };
+
+  const atLimit = value.menuItems.length >= VENDOR_MENU_ITEM_DRAFT_LIMIT;
+  const updateItem = (index: number, patch: Partial<CloudDayVendorMenuItemDraft>) => {
+    update('menuItems', value.menuItems.map((item, at) => (at === index ? { ...item, ...patch } : item)));
+  };
+  const addItem = () => {
+    if (atLimit) return;
+    update('menuItems', [...value.menuItems, { name: '', priceText: '' }]);
+  };
+  const removeItem = (index: number) => {
+    update('menuItems', value.menuItems.filter((_item, at) => at !== index));
   };
 
   return (
@@ -98,6 +120,57 @@ export function CloudDayVendorForm({ mode, value, onChange, onSubmit, disabled =
           />
         </label>
       </div>
+      <fieldset className="cloud-day-form__bentos">
+        <legend>便當</legend>
+        {value.menuItems.length === 0 ? (
+          <p className="cloud-day-form__hint">還沒有便當，可以不填；開帳時仍可自己輸入菜單。</p>
+        ) : (
+          <ol className="cloud-day-form__bento-list">
+            {value.menuItems.map((item, index) => (
+              // 列沒有穩定編號；受控欄位以位置對應，刪除後後面的列往前遞補。
+              <li key={index} className="cloud-day-form__bento-row">
+                <label>
+                  第 {index + 1} 道便當名稱
+                  <input
+                    className="cloud-day-form__input"
+                    value={item.name}
+                    onChange={event => updateItem(index, { name: event.target.value })}
+                    disabled={disabled}
+                    autoComplete="off"
+                  />
+                </label>
+                <label>
+                  第 {index + 1} 道便當價格
+                  <input
+                    className="cloud-day-form__input cloud-day-form__mono"
+                    type="text"
+                    inputMode="numeric"
+                    value={item.priceText}
+                    onChange={event => updateItem(index, { priceText: event.target.value })}
+                    disabled={disabled}
+                    autoComplete="off"
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="cloud-day-form__secondary cloud-day-form__bento-remove"
+                  onClick={() => removeItem(index)}
+                  disabled={disabled}
+                  aria-label={`刪除第 ${index + 1} 道便當`}
+                >
+                  刪除
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+        <div className="cloud-day-form__bento-add">
+          <button type="button" className="cloud-day-form__secondary" onClick={addItem} disabled={disabled || atLimit}>
+            新增便當
+          </button>
+          {atLimit && <p className="cloud-day-form__hint">最多 10 道便當，已達上限。</p>}
+        </div>
+      </fieldset>
       <div className="cloud-day-form__actions">
         <button type="submit" className="cloud-day-form__primary" disabled={disabled}>
           {mode === 'create' ? '建立供應商' : '儲存供應商'}

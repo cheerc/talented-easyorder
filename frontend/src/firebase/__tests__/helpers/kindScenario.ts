@@ -26,6 +26,13 @@ export const vendorA = uuid(900_003);
 export const vendorB = uuid(900_004);
 /** Ten aliases of 100 characters: the most a student may carry, so that every student-touching step runs at the Rules' worst case. */
 export const aliasSet = (char: string) => Array.from({ length: 10 }, (_item, index) => `${index}${char.repeat(99)}`);
+/**
+ * P2: ten bentos with 100-character names, the most a vendor may carry, so that every vendor step and the menu step that reads
+ * vendor A run at the Rules' worst case.
+ */
+export const bentoSet = (char: string) => Array.from({ length: 10 }, (_item, index) => ({
+  name: `${index}${char.repeat(99)}`, price: index === 9 ? 1_000_000 : 90 + index,
+}));
 
 export interface KindScenarioDeps {
   writer: ReturnType<typeof createCloudCommandRepository>;
@@ -38,6 +45,8 @@ export interface KindScenarioDeps {
   backupPassword: string;
   /** The aliases of the student the steps create (default: the Rules' worst case; storage sizing passes a realistic set). */
   aliases?: (char: string) => string[];
+  /** P2: the bento list of the vendors the steps create (default: the Rules' worst case; storage sizing passes a realistic set). */
+  bentos?: (char: string) => Array<{ name: string; price: number }>;
   /** A document's data as the administrator sees it (security rules off). */
   read(path: string): Promise<Record<string, number & string>>;
   /** A fresh command or transaction id. */
@@ -90,10 +99,10 @@ export function buildKindSteps(D: KindScenarioDeps): KindStep[] {
     payload: { status: 'inactive', reason: 'P16b pause' } }));
 
   // S05–S06: vendors (P1: deleted directly, without a reason; the second one is an inactive vendor from older data,
-  // so that the measured command shape stays comparable with the earlier footprints)
+  // so that the measured command shape stays comparable with the earlier footprints). P2: both carry a bento list.
   add('SaveVendor', async () => D.writer.commitCommand({ commandId: D.id(), kind: 'SaveVendor', leaseEpoch: D.epoch,
     targets: { vendorId: vendorA }, expectedRevisions: { vendor: 0 },
-    payload: { vendorId: vendorA, name: 'P16b Vendor', phone: '', note: '', status: 'active' } }));
+    payload: { vendorId: vendorA, name: 'P16b Vendor', phone: '', note: '', status: 'active', menuItems: (D.bentos ?? bentoSet)('雞') } }));
   add('RemoveVendor', async () => D.writer.commitCommand({ commandId: D.id(), kind: 'RemoveVendor', leaseEpoch: D.epoch,
     targets: { vendorId: vendorB }, expectedRevisions: { vendor: (await D.read(`vendors/${vendorB}`)).revision },
     payload: {} }), async () => {
@@ -102,10 +111,10 @@ export function buildKindSteps(D: KindScenarioDeps): KindStep[] {
       payload: { status: 'active', reason: 'P16b resume' } }), 'student active again');
     D.ok(await D.writer.commitCommand({ commandId: D.id(), kind: 'SaveVendor', leaseEpoch: D.epoch,
       targets: { vendorId: vendorB }, expectedRevisions: { vendor: 0 },
-      payload: { vendorId: vendorB, name: 'P16b Removed Vendor', phone: '', note: '', status: 'active' } }), 'vendor B');
+      payload: { vendorId: vendorB, name: 'P16b Removed Vendor', phone: '', note: '', status: 'active', menuItems: (D.bentos ?? bentoSet)('豬') } }), 'vendor B');
     D.ok(await D.writer.commitCommand({ commandId: D.id(), kind: 'SaveVendor', leaseEpoch: D.epoch,
       targets: { vendorId: vendorB }, expectedRevisions: { vendor: (await D.read(`vendors/${vendorB}`)).revision },
-      payload: { vendorId: vendorB, name: 'P16b Removed Vendor', phone: '', note: '', status: 'inactive' } }), 'vendor B inactive (older data)');
+      payload: { vendorId: vendorB, name: 'P16b Removed Vendor', phone: '', note: '', status: 'inactive', menuItems: (D.bentos ?? bentoSet)('豬') } }), 'vendor B inactive (older data)');
   });
 
   // S07–S11: a back-filled gap day, closed, then a post-close entry

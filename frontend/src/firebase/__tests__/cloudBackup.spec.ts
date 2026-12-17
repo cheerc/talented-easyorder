@@ -500,7 +500,7 @@ describeWithEmulator('P14 cloud backup', () => {
     const okResult = (result: { ok: boolean }) => expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
     const save = async (vendorId: string, status: 'active' | 'inactive', expectedRevision: number) => okResult(await writer.commitCommand({
       commandId: id(), kind: 'SaveVendor', leaseEpoch: 7, targets: { vendorId }, expectedRevisions: { vendor: expectedRevision },
-      payload: { vendorId, name: `Anonymous ${vendorId}`, phone: '', note: 'synthetic', status } }));
+      payload: { vendorId, name: `Anonymous ${vendorId}`, phone: '', note: 'synthetic', status, menuItems: [] } }));
 
     await save('p1-old', 'active', 0);
     await save('p1-old', 'inactive', 1);
@@ -569,6 +569,106 @@ describeWithEmulator('P14 cloud backup', () => {
     expect(() => validateBackupManifest(forge(3, record => { record.reason = null; }))).toThrow(/seq 3/);
     expect(() => validateBackupManifest(forge(3, record => { delete record.payload.reason; }))).toThrow(/seq 3/);
     expect(() => validateBackupManifest(forge(3, record => { (record.after!.vendor as Record<string, unknown>).phone = '09'; }))).toThrow(/seq 3/);
+  });
+
+  it('P2: exports, decrypts and replays legacy SaveVendor receipts (no menuItems) beside new ones with bento lists; receipts verify and forgeries are rejected', async () => {
+    await env.withSecurityRulesDisabled(async context => seed(context.firestore() as unknown as Firestore, 0, []));
+    const db = authedDb();
+    const user = { uid: operator.uid, email: operator.email, emailVerified: true, providerData: [{ providerId: 'google.com' }] } as unknown as User;
+    const writer = createCloudCommandRepository(db, { currentUser: () => user });
+    let next = 1_500;
+    const id = () => uuid(++next);
+    const okResult = (result: { ok: boolean }) => expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+    const ten = Array.from({ length: 10 }, (_item, index) => ({ name: `${index}${'便'.repeat(99)}`, price: index === 9 ? 1_000_000 : 90 + index }));
+
+    // Two SaveVendor receipts written before this change: payload without menuItems, a 10-field vendor. Today's Rules would refuse
+    // them, so the stored documents are put in place as the previous Rules left them (create, then an edit).
+    const legacyIds = [id(), id()];
+    const legacyPayloads = [
+      { vendorId: 'p2-old', name: 'Anonymous old vendor', phone: '', note: 'synthetic', status: 'active' },
+      { vendorId: 'p2-old', name: 'Anonymous old vendor', phone: '02-0000', note: 'synthetic', status: 'active' },
+    ];
+    for (const [index, commandId] of legacyIds.entries()) {
+      const payload = legacyPayloads[index]!;
+      const expectedRevisions = { vendor: index };
+      const inputFingerprint = await fingerprintCommandInput({
+        commandId, kind: 'SaveVendor', leaseEpoch: 7, targets: { vendorId: 'p2-old' }, expectedRevisions, payload,
+      } as unknown as CanonicalEnabledInput);
+      await env.withSecurityRulesDisabled(async context => {
+        const admin = context.firestore() as unknown as Firestore;
+        const headBefore = (await getDoc(doc(admin, 'system/dataHead'))).data()!;
+        const vendorSnapshot = await getDoc(doc(admin, 'vendors/p2-old'));
+        const vendorBefore = vendorSnapshot.exists() ? vendorSnapshot.data() : null;
+        const at = Timestamp.now();
+        const headAfter = { ...headBefore, seq: (headBefore.seq as number) + 1, lastCommandId: commandId, updatedAt: at };
+        const vendorAfter = {
+          vendorId: 'p2-old', name: payload.name, phone: payload.phone, note: payload.note, status: payload.status, deleted: false,
+          createdAt: vendorBefore?.createdAt ?? at, revision: index + 1, lastCommandId: commandId, updatedAt: at,
+        };
+        const batch = writeBatch(admin);
+        batch.set(doc(admin, `commands/${commandId}`), {
+          commandId, kind: 'SaveVendor', seq: headAfter.seq, leaseEpoch: 7,
+          actor: { uid: operator.uid, email: operator.email }, committedAt: at, businessDate: null, studentId: null,
+          targets: { vendorId: 'p2-old' }, expectedRevisions,
+          before: { head: headBefore, vendor: vendorBefore }, after: { head: headAfter, vendor: vendorAfter },
+          reason: null, cashEffect: { before: 0, after: 0, delta: 0, reasonKind: 'none', refundAmount: 0 },
+          payload, inputFingerprint,
+        });
+        batch.set(doc(admin, 'vendors/p2-old'), vendorAfter);
+        batch.set(doc(admin, 'system/dataHead'), headAfter);
+        await batch.commit();
+      });
+      // The stored legacy receipt is still recoverable through the verified receipt path, payload unchanged.
+      expect(await writer.readCommand(commandId)).toMatchObject({ commandId, kind: 'SaveVendor' });
+    }
+
+    // New receipts: the older vendor gains a list (10 → 11 fields), a new vendor with ten bentos, which is then removed.
+    const upgradeId = id();
+    okResult(await writer.commitCommand({ commandId: upgradeId, kind: 'SaveVendor', leaseEpoch: 7, targets: { vendorId: 'p2-old' },
+      expectedRevisions: { vendor: 2 }, payload: { ...legacyPayloads[1]!, status: 'active', menuItems: [{ name: '雞腿便當', price: 90 }] } }));
+    const createId = id();
+    okResult(await writer.commitCommand({ commandId: createId, kind: 'SaveVendor', leaseEpoch: 7, targets: { vendorId: 'p2-new' },
+      expectedRevisions: { vendor: 0 }, payload: { vendorId: 'p2-new', name: 'Anonymous new vendor', phone: '', note: '', status: 'active', menuItems: ten } }));
+    const removeId = id();
+    okResult(await writer.commitCommand({ commandId: removeId, kind: 'RemoveVendor', leaseEpoch: 7, targets: { vendorId: 'p2-new' },
+      expectedRevisions: { vendor: 1 }, payload: {} }));
+
+    const exported = await createCloudBackupRepository(db, { currentUid: () => operator.uid })
+      .exportRange({ fromSeq: 0, generatedAt: '2026-12-17T04:00:00.000Z' });
+    expect(exported.manifest.records.map(record => record.kind)).toEqual(['SaveVendor', 'SaveVendor', 'SaveVendor', 'SaveVendor', 'RemoveVendor']);
+    const opened = await decryptBackup(await encryptBackup(exported.manifest, 'p2-vendor-round-trip'), 'p2-vendor-round-trip');
+    expect(opened.records[0]!.payload).toEqual(legacyPayloads[0]);
+    expect(opened.records[1]!.payload).not.toHaveProperty('menuItems');
+    expect(opened.records[2]).toMatchObject({ commandId: upgradeId, payload: { menuItems: [{ name: '雞腿便當', price: 90 }] } });
+    const replayed = replayBackupProjections(opened.records, opened.baseState);
+    expect(replayed).toEqual(opened.projectionState);
+    expect(replayed['vendors/p2-old']).toMatchObject({ revision: 3, menuItems: [{ name: '雞腿便當', price: 90 }] });
+    expect(replayed['vendors/p2-new']).toMatchObject({ deleted: true, revision: 2, menuItems: ten });
+
+    const forge = (seq: number, change: (record: BackupCommandRecord) => void) => {
+      const forged = structuredClone(opened);
+      change(forged.records[seq - 1]!);
+      return forged;
+    };
+    const vendorOf = (record: BackupCommandRecord, side: 'before' | 'after') => record[side]!.vendor as Record<string, unknown>;
+    // A legacy receipt may not gain a list on one side only.
+    expect(() => validateBackupManifest(forge(2, record => { vendorOf(record, 'after').menuItems = []; }))).toThrow(/seq 2/);
+    expect(() => validateBackupManifest(forge(2, record => { record.payload.menuItems = []; }))).toThrow(/seq 2/);
+    // A new receipt: the after list is the payload's, and every bento is legal.
+    expect(() => validateBackupManifest(forge(3, record => { vendorOf(record, 'after').menuItems = [{ name: '排骨便當', price: 90 }]; }))).toThrow(/seq 3/);
+    expect(() => validateBackupManifest(forge(3, record => { delete vendorOf(record, 'after').menuItems; }))).toThrow(/seq 3/);
+    expect(() => validateBackupManifest(forge(3, record => { delete record.payload.menuItems; }))).toThrow(/seq 3/);
+    expect(() => validateBackupManifest(forge(4, record => {
+      const eleven = [...ten, { name: '第十一道', price: 90 }];
+      record.payload.menuItems = eleven; vendorOf(record, 'after').menuItems = eleven;
+    }))).toThrow(/seq 4/);
+    expect(() => validateBackupManifest(forge(4, record => {
+      const zero = [{ name: '零元便當', price: 0 }];
+      record.payload.menuItems = zero; vendorOf(record, 'after').menuItems = zero;
+    }))).toThrow(/seq 4/);
+    // RemoveVendor keeps the list as it was.
+    expect(() => validateBackupManifest(forge(5, record => { vendorOf(record, 'after').menuItems = []; }))).toThrow(/seq 5/);
+    expect(() => validateBackupManifest(forge(5, record => { delete vendorOf(record, 'after').menuItems; }))).toThrow(/seq 5/);
   });
 
   it('exports, decrypts and replays real P11 close／reopen／re-close receipts across two increments; forged versions are rejected', async () => {

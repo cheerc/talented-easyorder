@@ -4,7 +4,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import type { User } from 'firebase/auth';
-import { Timestamp, doc, getDoc, setDoc, type Firestore } from 'firebase/firestore';
+import { Timestamp, doc, getDoc, setDoc, writeBatch, type Firestore } from 'firebase/firestore';
+import { fingerprintCommandInput, type CanonicalEnabledInput } from '../../../domain/cloudCommandSchema';
 import { encryptBackup, sha256Hex, type BackupManifest } from '../../cloudBackup';
 import { createCloudBackupRepository } from '../../cloudBackupRepository';
 import { createCloudBackupCommandRepository } from '../../cloudBackupCommandRepository';
@@ -16,6 +17,8 @@ import { UNDO_REASON } from '../../../domain/cloudTransactionMutation';
 /**
  * The R02 disaster-recovery source: a synthetic dataset written through the production writers (never hand-built
  * records) and exported as three encrypted increments plus one deliberately mis-chained copy of the last package.
+ * The one exception is opt-in (`legacyVendorReceipt`): a SaveVendor receipt of the shape written before the vendor bento list
+ * (P2: no `menuItems`, a 10-field vendor), put in place as the previous Rules left it, because today's Rules refuse that shape.
  * Nothing here is real data; the strings in `known` are what the anonymity checks look for in CLI output.
  */
 export interface R02Package { file: string; sha256: string; fromSeq: number; toSeq: number }
@@ -92,7 +95,39 @@ async function writePackage(dir: string, file: string, manifest: BackupManifest,
   return { sha256: await sha256Hex(bytes) };
 }
 
-export async function generateR02Fixture(options: { env: RulesTestEnvironment; dir: string; password: string; datasetId?: string }): Promise<R02Fixture> {
+/** P2: a SaveVendor receipt as the Rules before the bento list wrote it (payload without menuItems, a 10-field vendor). */
+async function plantLegacySaveVendor(env: RulesTestEnvironment, vendorId: string, commandId: string): Promise<void> {
+  const payload = { vendorId, name: 'R02 Old Vendor', phone: '', note: '', status: 'active' };
+  const expectedRevisions = { vendor: 0 };
+  const inputFingerprint = await fingerprintCommandInput({
+    commandId, kind: 'SaveVendor', leaseEpoch: LEASE_EPOCH, targets: { vendorId }, expectedRevisions, payload,
+  } as unknown as CanonicalEnabledInput);
+  await env.withSecurityRulesDisabled(async context => {
+    const admin = context.firestore() as unknown as Firestore;
+    const headBefore = (await getDoc(doc(admin, 'system/dataHead'))).data()!;
+    const at = Timestamp.now();
+    const headAfter = { ...headBefore, seq: (headBefore.seq as number) + 1, lastCommandId: commandId, updatedAt: at };
+    const vendorAfter = { ...payload, deleted: false, createdAt: at, revision: 1, lastCommandId: commandId, updatedAt: at };
+    const batch = writeBatch(admin);
+    batch.set(doc(admin, `commands/${commandId}`), {
+      commandId, kind: 'SaveVendor', seq: headAfter.seq, leaseEpoch: LEASE_EPOCH,
+      actor: { uid: R02_OPERATOR.uid, email: R02_OPERATOR.email }, committedAt: at, businessDate: null, studentId: null,
+      targets: { vendorId }, expectedRevisions,
+      before: { head: headBefore, vendor: null }, after: { head: headAfter, vendor: vendorAfter },
+      reason: null, cashEffect: { before: 0, after: 0, delta: 0, reasonKind: 'none', refundAmount: 0 },
+      payload, inputFingerprint,
+    });
+    batch.set(doc(admin, `vendors/${vendorId}`), vendorAfter);
+    batch.set(doc(admin, 'system/dataHead'), headAfter);
+    await batch.commit();
+  });
+}
+
+export async function generateR02Fixture(options: {
+  env: RulesTestEnvironment; dir: string; password: string; datasetId?: string;
+  /** P2: also put a pre-bento-list SaveVendor receipt in the chain (see the note at the top). */
+  legacyVendorReceipt?: boolean;
+}): Promise<R02Fixture> {
   const { env, dir, password } = options;
   const datasetId = options.datasetId ?? 'anonymous-p15-r02';
   mkdirSync(dir, { recursive: true });
@@ -112,8 +147,10 @@ export async function generateR02Fixture(options: { env: RulesTestEnvironment; d
   const alpha = uuid(900_001);
   const beta = uuid(900_002);
   const vendorId = uuid(900_003);
+  const legacyVendorId = uuid(900_007);
   const known = [
-    'R02 Synthetic Alpha', 'R02 Synthetic Beta', 'alpha-r02', '731901', '731902', '731903', 'R02 Vendor', R02_OPERATOR.uid,
+    'R02 Synthetic Alpha', 'R02 Synthetic Beta', 'alpha-r02', '731901', '731902', '731903', 'R02 Vendor', 'R02 Old Vendor',
+    'R02 雞腿便當', 'R02 排骨便當', R02_OPERATOR.uid,
     R02_OPERATOR.email, '紙本R02-0001', '紙本R02-0002', '紙本R02-0003', '零錢補充', '補充零用金', '溢繳退還',
     '整天沒有用系統', '前天停電', '關帳後發現漏記', '餐費記錯',
   ];
@@ -137,7 +174,16 @@ export async function generateR02Fixture(options: { env: RulesTestEnvironment; d
     payload: { studentCode: '731903', reason: 'R02 code change' } }), 'ChangeStudentCode');
   ok(await writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: LEASE_EPOCH,
     targets: { vendorId }, expectedRevisions: { vendor: 0 },
-    payload: { vendorId, name: 'R02 Vendor', phone: '', note: '', status: 'active' } }), 'SaveVendor');
+    payload: { vendorId, name: 'R02 Vendor', phone: '', note: '', status: 'active',
+      menuItems: [{ name: 'R02 雞腿便當', price: 90 }, { name: 'R02 排骨便當', price: 85 }] } }), 'SaveVendor');
+  if (options.legacyVendorReceipt) {
+    // P2: an older receipt and 10-field vendor, then a new SaveVendor that gives that vendor a list (10 → 11 fields).
+    await plantLegacySaveVendor(env, legacyVendorId, id());
+    ok(await writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: LEASE_EPOCH,
+      targets: { vendorId: legacyVendorId }, expectedRevisions: { vendor: 1 },
+      payload: { vendorId: legacyVendorId, name: 'R02 Old Vendor', phone: '', note: '', status: 'active',
+        menuItems: [{ name: 'R02 排骨便當', price: 85 }] } }), 'SaveVendor legacy upgrade');
+  }
 
   // --- a back-filled gap day with paper-numbered entries, closed
   ok(await writer.commitCommand({ commandId: id(), kind: 'EnsureDay', leaseEpoch: LEASE_EPOCH,

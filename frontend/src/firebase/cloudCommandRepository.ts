@@ -26,6 +26,7 @@ import {
   decodeSettlementDoc,
   settlementExpectedCash,
   fingerprintCommandInput,
+  isVendorMenuItems,
   normalizeEnabledCommandInput,
   normalizeStoredCommandInput,
   sameCommandSemantics,
@@ -310,8 +311,11 @@ function decodeDay(value: unknown): Data {
 }
 
 function decodeVendor(value: unknown): Data {
+  // P2 (plan R8): an older vendor has these 10 fields; one saved since the bento list also has a legal `menuItems`.
   const keys = ['vendorId', 'name', 'phone', 'note', 'status', 'deleted', 'createdAt', 'revision', 'lastCommandId', 'updatedAt'];
-  if (!hasExactKeys(value, keys)
+  const withList = plainRecord(value) && Object.hasOwn(value, 'menuItems');
+  if (!hasExactKeys(value, withList ? [...keys, 'menuItems'] : keys)
+    || (withList && !isVendorMenuItems(value.menuItems))
     || typeof value.vendorId !== 'string' || value.vendorId.length < 1 || value.vendorId.length > 64 || value.vendorId.includes('/')
     || typeof value.name !== 'string' || value.name.length < 1 || value.name.length > 100
     || typeof value.phone !== 'string' || value.phone.length > 100
@@ -1542,10 +1546,13 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
 
           if (input.kind === 'SaveVendor') {
             const payload = input.payload;
+            // P2 (plan R9): every new SaveVendor writes its bento list (the normalizer already requires it).
+            if (payload.menuItems === undefined) throw new RejectCommand('INVALID_INPUT', '便當清單不合法');
+            const menuItems = payload.menuItems.map(item => ({ name: item.name, price: item.price }));
             if (expectedRevision === 0) {
               const vendorAfter: Data = {
                 vendorId, name: payload.name, phone: payload.phone, note: payload.note,
-                status: 'active', deleted: false, createdAt: now, revision: 1,
+                status: 'active', menuItems, deleted: false, createdAt: now, revision: 1,
                 lastCommandId: input.commandId, updatedAt: now,
               };
               const stored: StoredEnabledCommandDoc = {
@@ -1564,7 +1571,7 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
             if (!vendorBefore || vendorBefore.deleted) throw new RejectCommand('INVALID_INPUT', '供應商不存在或已刪除');
             const vendorAfter: Data = {
               ...vendorBefore, name: payload.name, phone: payload.phone, note: payload.note,
-              status: payload.status, deleted: false, revision: expectedRevision + 1,
+              status: payload.status, menuItems, deleted: false, revision: expectedRevision + 1,
               lastCommandId: input.commandId, updatedAt: now,
             };
             const stored: StoredEnabledCommandDoc = {

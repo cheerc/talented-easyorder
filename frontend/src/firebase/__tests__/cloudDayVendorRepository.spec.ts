@@ -230,7 +230,7 @@ describeWithEmulator('P07 server-only day/vendor repository reads and production
     const subject = repository(operatorA);
     const created = await subject.saveVendor({
       commandId: '0f000000-0000-4000-8000-000000000001', leaseEpoch: 1, vendorId: 'p1-direct-delete',
-      expectedRevision: 0, name: 'Synthetic Direct Delete', phone: '', note: '', status: 'active',
+      expectedRevision: 0, name: 'Synthetic Direct Delete', phone: '', note: '', status: 'active', menuItems: [],
     });
     expect(created.ok, JSON.stringify(created)).toBe(true);
     expect((await subject.loadSnapshot()).vendors.map(item => item.vendorId)).toEqual(['p1-direct-delete']);
@@ -243,6 +243,27 @@ describeWithEmulator('P07 server-only day/vendor repository reads and production
     expect(tomb).toMatchObject({ deleted: true, status: 'active', revision: 2, name: 'Synthetic Direct Delete' });
     const check = await subject.confirmPendingIntent({ kind: 'remove-vendor', input }, snapshot.datasetId, operatorA.uid);
     expect(check).toMatchObject({ status: 'matched', receipt: { commandId: input.commandId, kind: 'RemoveVendor' } });
+  });
+
+  it('P2: saveVendor stores a bento list, the snapshot reads it back, and an older 10-field vendor reads as []', async () => {
+    await withAdmin(async db => {
+      await setDoc(doc(db, 'vendors/p2-legacy-vendor'), vendorDocument('p2-legacy-vendor', 7));
+    });
+    const subject = repository(operatorA);
+    const menuItems = [{ name: 'Synthetic Chicken Bento', price: 90 }, { name: 'Synthetic Pork Bento', price: 85 }];
+    const created = await subject.saveVendor({
+      commandId: '0f000000-0000-4000-8000-000000000021', leaseEpoch: 1, vendorId: 'p2-bento-vendor',
+      expectedRevision: 0, name: 'Synthetic Bento Vendor', phone: '', note: '', status: 'active', menuItems,
+    });
+    expect(created.ok, JSON.stringify(created)).toBe(true);
+    const snapshot = await subject.loadSnapshot();
+    expect(snapshot.vendors.map(item => [item.vendorId, item.menuItems])).toEqual([
+      ['p2-bento-vendor', menuItems],
+      ['p2-legacy-vendor', []],
+    ]);
+    const stored = await withAdmin(async db => (await getDoc(doc(db, 'vendors/p2-bento-vendor'))).data());
+    expect(stored?.menuItems).toEqual(menuItems);
+    expect(Object.keys(stored ?? {})).toHaveLength(11);
   });
 
   it('fails closed when a physical tombstone is missing its deleted field', async () => {

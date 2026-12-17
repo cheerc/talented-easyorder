@@ -186,11 +186,17 @@ function saveVendor(overrides: Record<string, unknown> = {}) {
     targets: { vendorId },
     expectedRevisions: { vendor: 0 },
     payload: {
-      vendorId, name: 'Fresh Produce', phone: '', note: '', status: 'active',
+      vendorId, name: 'Fresh Produce', phone: '', note: '', status: 'active', menuItems: [],
       ...overrides,
     },
   };
 }
+
+/** P2 (plan R6): one bento of a vendor's list; the name is exactly 100 characters. */
+function bento(index: number, price = 90) {
+  return { name: `${index}${'便'.repeat(99)}`, price };
+}
+const tenBentos = Array.from({ length: 10 }, (_item, index) => bento(index, index === 0 ? 1 : 1_000_000));
 
 function removeVendor(overrides: {
   vendorId?: string;
@@ -269,7 +275,7 @@ describe('day and vendor command input contract', () => {
       kind: 'SaveVendor',
       targets: { vendorId: 'vendor-001' },
       expectedRevisions: { vendor: 0 },
-      payload: { vendorId: 'vendor-001', name: ' ', phone: '  ', note: '\t', status: 'active' },
+      payload: { vendorId: 'vendor-001', name: ' ', phone: '  ', note: '\t', status: 'active', menuItems: [] },
     });
     expect(normalizeEnabledCommandInput(removeVendor())).toMatchObject({
       kind: 'RemoveVendor',
@@ -527,6 +533,158 @@ describe('day and vendor command input contract', () => {
       after: { ...legacy.after, vendor: { ...legacyAfter, status: 'active' } } })).toThrow();
     // New shape with a payload reason but a null envelope reason.
     expect(() => decodeEnabledCommandDoc({ ...vendorReceipt('RemoveVendor'), payload: { reason: '停止供貨' } })).toThrow();
+  });
+});
+
+type Bento = { name: string; price: number };
+
+/**
+ * P2 便當清單（plan R6、R8、R9、R12）：新的 SaveVendor 一定帶 `menuItems`（0–10 道 `{name, price}`），寫進供應商文件；
+ * 舊命令與舊文件沒有這個鍵，讀回時照原樣接受、不補值。RemoveVendor 不能改動清單。
+ */
+describe('P2 vendor bento list (menuItems)', () => {
+  const createdAt = timestamp('2024-06-01T03:00:00.000Z');
+  const withItems = (record: Record<string, unknown>, items: Bento[] | null) => (items === null ? record : { ...record, menuItems: items });
+  const legacyPayload = () => {
+    const payload: Record<string, unknown> = { ...saveVendor().payload };
+    delete payload.menuItems;
+    return payload;
+  };
+
+  /** `beforeItems` undefined = a create receipt; null = an update of a vendor document without a list (older data). */
+  function saveReceipt(options: { payloadItems: Bento[] | null; afterItems: Bento[] | null; beforeItems?: Bento[] | null }) {
+    const update = options.beforeItems !== undefined;
+    const beforeVendor = update ? withItems({
+      vendorId: 'vendor-001', name: 'Old Name', phone: '02-1234', note: '', status: 'active', deleted: false,
+      createdAt, revision: 4, lastCommandId: priorCommandId, updatedAt: historicalPreviousUpdate,
+    }, options.beforeItems ?? null) : null;
+    return commonReceipt({
+      kind: 'SaveVendor',
+      committedAt: historicalCommit,
+      businessDate: null,
+      targets: { vendorId: 'vendor-001' },
+      expectedRevisions: { vendor: update ? 4 : 0 },
+      payload: withItems({ vendorId: 'vendor-001', name: 'Fresh Produce', phone: '', note: '', status: 'active' }, options.payloadItems),
+      before: { head: receiptHead(50, priorCommandId, historicalPreviousUpdate), vendor: beforeVendor },
+      after: {
+        head: receiptHead(51, commandId, historicalCommit),
+        vendor: withItems({
+          vendorId: 'vendor-001', name: 'Fresh Produce', phone: '', note: '', status: 'active', deleted: false,
+          createdAt: update ? createdAt : historicalCommit, revision: update ? 5 : 1, lastCommandId: commandId, updatedAt: historicalCommit,
+        }, options.afterItems),
+      },
+    });
+  }
+
+  function removeReceipt(beforeItems: Bento[] | null, afterItems: Bento[] | null) {
+    const receipt = vendorReceipt('RemoveVendor');
+    return {
+      ...receipt,
+      before: { ...receipt.before, vendor: withItems(receipt.before.vendor as Record<string, unknown>, beforeItems) },
+      after: { ...receipt.after, vendor: withItems(receipt.after.vendor as Record<string, unknown>, afterItems) },
+    };
+  }
+
+  it('P2: a new SaveVendor carries 0 to 10 bentos and keeps them literally, on create and on edit', () => {
+    expect(normalizeEnabledCommandInput(saveVendor()).payload).toEqual({
+      vendorId: 'vendor-001', name: 'Fresh Produce', phone: '', note: '', status: 'active', menuItems: [],
+    });
+    for (const menuItems of [[], [bento(0)], [{ name: ' 雞腿便當 ', price: 90 }], tenBentos]) {
+      expect(normalizeEnabledCommandInput(saveVendor({ menuItems })).payload, JSON.stringify(menuItems)).toMatchObject({ menuItems });
+      expect(normalizeEnabledCommandInput({ ...saveVendor({ menuItems, status: 'inactive' }), expectedRevisions: { vendor: 3 } }).payload)
+        .toMatchObject({ menuItems, status: 'inactive' });
+    }
+  });
+
+  it('P2: a new SaveVendor without the list, with an eleventh bento or with a malformed bento is refused before any transaction', () => {
+    expect(() => normalizeEnabledCommandInput({ ...saveVendor(), payload: legacyPayload() })).toThrow();
+    expect(() => normalizeEnabledCommandInput({ ...saveVendor(), payload: legacyPayload(), expectedRevisions: { vendor: 2 } })).toThrow();
+    const bad: unknown[] = [
+      [...tenBentos, bento(0)],
+      'x', null, {}, [null], [['雞腿', 90]],
+      [{ name: '', price: 90 }],
+      [{ name: 'n'.repeat(101), price: 90 }],
+      [{ name: 5, price: 90 }],
+      [{ name: '雞腿', price: 0 }],
+      [{ name: '雞腿', price: 1_000_001 }],
+      [{ name: '雞腿', price: 1.5 }],
+      [{ name: '雞腿', price: '90' }],
+      [{ name: '雞腿', price: Number.NaN }],
+      [{ name: '雞腿' }],
+      [{ price: 90 }],
+      [{ name: '雞腿', price: 90, note: '' }],
+    ];
+    for (const menuItems of bad) {
+      expect(() => normalizeEnabledCommandInput(saveVendor({ menuItems })), JSON.stringify(menuItems)).toThrow();
+      expect(() => normalizeStoredCommandInput(saveVendor({ menuItems })), `stored ${JSON.stringify(menuItems)}`).toThrow();
+    }
+  });
+
+  it('P2: stored normalization reads a legacy SaveVendor without a list exactly as written (no list is added)', () => {
+    const stored = normalizeStoredCommandInput({ ...saveVendor(), payload: legacyPayload() });
+    expect(stored.payload).toEqual(legacyPayload());
+    expect('menuItems' in stored.payload).toBe(false);
+    expect(normalizeStoredCommandInput(saveVendor({ menuItems: tenBentos }))).toEqual(normalizeEnabledCommandInput(saveVendor({ menuItems: tenBentos })));
+  });
+
+  it('P2: the list, its order and its absence are part of the command identity', async () => {
+    const two = normalizeEnabledCommandInput(saveVendor({ menuItems: [bento(0), bento(1)] }));
+    expect(sameCommandSemantics(two, saveVendor({ menuItems: [bento(0), bento(1)] }))).toBe(true);
+    expect(sameCommandSemantics(two, saveVendor({ menuItems: [bento(1), bento(0)] }))).toBe(false);
+    expect(sameCommandSemantics(two, saveVendor({ menuItems: [bento(0), bento(1, 91)] }))).toBe(false);
+    const empty = normalizeEnabledCommandInput(saveVendor());
+    expect(sameCommandSemantics(empty, { ...saveVendor(), payload: legacyPayload() })).toBe(false);
+    const legacy = normalizeStoredCommandInput({ ...saveVendor(), payload: legacyPayload() });
+    expect(await fingerprintCommandInput(empty)).not.toBe(await fingerprintCommandInput(legacy));
+    expect(await fingerprintCommandInput(two)).not.toBe(await fingerprintCommandInput(empty));
+  });
+
+  it('P2: decodes SaveVendor receipts whose vendor carries the same list as the payload, and legacy ones without any list', () => {
+    for (const receipt of [
+      saveReceipt({ payloadItems: [], afterItems: [] }),
+      saveReceipt({ payloadItems: tenBentos, afterItems: tenBentos }),
+      saveReceipt({ payloadItems: null, afterItems: null }),
+      // an older 10-field vendor document becomes 11 fields on its first save
+      saveReceipt({ payloadItems: [bento(0)], afterItems: [bento(0)], beforeItems: null }),
+      saveReceipt({ payloadItems: [], afterItems: [], beforeItems: tenBentos }),
+      saveReceipt({ payloadItems: null, afterItems: null, beforeItems: null }),
+    ]) {
+      expect(decodeEnabledCommandDoc(receipt).kind).toBe('SaveVendor');
+    }
+  });
+
+  it.each([
+    ['an after list different from the payload', { payloadItems: [bento(0)], afterItems: [bento(1)] }],
+    ['an after list in another order', { payloadItems: [bento(0), bento(1)], afterItems: [bento(1), bento(0)] }],
+    ['a payload list but no list on the vendor', { payloadItems: [], afterItems: null }],
+    ['a legacy payload but a list on the vendor', { payloadItems: null, afterItems: [] }],
+    ['a malformed bento on the vendor', { payloadItems: [bento(0)], afterItems: [{ ...bento(0), note: '' }] }],
+    ['an update that drops the list', { payloadItems: [], afterItems: null, beforeItems: [bento(0)] }],
+    ['a legacy update over a vendor that has a list', { payloadItems: null, afterItems: null, beforeItems: [bento(0)] }],
+  ] as const)('P2: rejects a SaveVendor receipt with %s', (_label, options) => {
+    expect(() => decodeEnabledCommandDoc(saveReceipt(options as unknown as Parameters<typeof saveReceipt>[0]))).toThrow();
+  });
+
+  it('P2: a vendor snapshot with any other eleventh field is not a vendor', () => {
+    const receipt = saveReceipt({ payloadItems: [], afterItems: [] });
+    const after = receipt.after.vendor as Record<string, unknown>;
+    expect(() => decodeEnabledCommandDoc({ ...receipt, after: { ...receipt.after, vendor: { ...after, extra: true } } })).toThrow();
+    const withoutList: Record<string, unknown> = { ...after };
+    delete withoutList.menuItems;
+    expect(() => decodeEnabledCommandDoc({ ...receipt, after: { ...receipt.after, vendor: { ...withoutList, menuItems2: [] } } })).toThrow();
+  });
+
+  it('P2: RemoveVendor keeps the list exactly as it was (or keeps a vendor without one)', () => {
+    expect(decodeEnabledCommandDoc(removeReceipt(tenBentos, tenBentos)).kind).toBe('RemoveVendor');
+    expect(decodeEnabledCommandDoc(removeReceipt(null, null)).kind).toBe('RemoveVendor');
+    for (const [label, before, after] of [
+      ['changed', [bento(0)], [bento(1)]],
+      ['dropped', [bento(0)], null],
+      ['added', null, [bento(0)]],
+      ['emptied', [bento(0)], []],
+    ] as const) {
+      expect(() => decodeEnabledCommandDoc(removeReceipt(before as Bento[] | null, after as Bento[] | null)), label).toThrow();
+    }
   });
 });
 
