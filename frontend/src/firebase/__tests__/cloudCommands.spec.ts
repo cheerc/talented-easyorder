@@ -2134,6 +2134,8 @@ describeWithEmulator('P05 production command repository and Rules', () => {
     ['a tenth bento with an extra field', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento', price: 90, note: '' }]],
     ['a tenth bento without a price', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento' }]],
     ['a tenth entry that is not a map', [...p2TenBentos.slice(0, 9), 'Synthetic Bento']],
+    ['a tenth entry that is a two-element list', [...p2TenBentos.slice(0, 9), ['Synthetic Bento', 90]]],
+    ['a tenth entry that is a two-character string', [...p2TenBentos.slice(0, 9), 'SB']],
     ['a map instead of a list', { 0: { name: 'Synthetic Bento', price: 90 } }],
     ['a missing menuItems', undefined],
   ])('P2.3: raw SaveVendor create rejects %s atomically', async (_label, menuItems) => {
@@ -2142,6 +2144,25 @@ describeWithEmulator('P05 production command repository and Rules', () => {
     const payload: RawMap = { vendorId, name: 'Synthetic Vendor', phone: '', note: '', status: 'active' };
     if (menuItems !== undefined) payload.menuItems = menuItems;
     const artifacts = await rawP07VendorArtifacts({ commandId: 'a2077777-7777-4777-8777-777777777777', kind: 'SaveVendor', vendorId, payload });
+    await expectRawP07DeniedUnchanged(artifacts);
+  });
+
+  it.each([
+    ['an empty first bento name', [{ name: '', price: 90 }, ...p2TenBentos.slice(1)]],
+    ['a 101-character tenth bento name', [...p2TenBentos.slice(0, 9), { name: 'M'.repeat(101), price: 90 }]],
+    ['a decimal tenth bento price', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento', price: 89.5 }]],
+    ['tenth bento price 1,000,001', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento', price: 1_000_001 }]],
+    ['a tenth bento with an extra field', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento', price: 90, note: '' }]],
+    ['a tenth entry that is a two-element list', [...p2TenBentos.slice(0, 9), ['Synthetic Bento', 90]]],
+    ['a tenth entry that is a two-character string', [...p2TenBentos.slice(0, 9), 'SB']],
+  ])('P2.11: raw SaveVendor update of a full vendor rejects a changed list with %s atomically', async (_label, menuItems) => {
+    await seedBase();
+    const vendorId = 'p2-raw-update-invalid';
+    await seedP07Vendor(vendorId, { menuItems: p2TenBentos });
+    const artifacts = await rawP07VendorArtifacts({
+      commandId: 'a209aaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', kind: 'SaveVendor', vendorId,
+      payload: { vendorId, name: 'Synthetic Vendor', phone: '', note: '', status: 'active', menuItems },
+    });
     await expectRawP07DeniedUnchanged(artifacts);
   });
 
