@@ -627,6 +627,7 @@ describeWithEmulator('P14 cloud backup', () => {
     const noDiff = (text: string) => swap(text, `            && after.diff(before).affectedKeys().hasOnly([
               'name', 'phone', 'note', 'status', 'menuItems', 'revision', 'lastCommandId', 'updatedAt'
             ])`, `            && true`);
+    void lets;
     const variants: Array<[string, string]> = [['G', fix2], ['P G-beforeEq', noBeforeEq(fix2)], ['P2 G-afterEq', noAfterEq(fix2)], ['Q G-shortcut', noShortcut(fix2)], ['R G-beforeCore', noBeforeCore(fix2)], ['S G-saveDiff', noDiff(fix2)]];
     const items = (count: number, length = 100) => Array.from({ length: count }, (_item, index) => ({ name: `${index}${'便'.repeat(length - 1)}`, price: index === 9 ? 1_000_000 : 90 + index }));
     const user = { uid: operator.uid, email: operator.email, emailVerified: true, providerData: [{ providerId: 'google.com' }] } as unknown as User;
