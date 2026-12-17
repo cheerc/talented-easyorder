@@ -9,6 +9,7 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
+  Bytes,
   collection,
   deleteDoc,
   disableNetwork,
@@ -2134,7 +2135,7 @@ describeWithEmulator('P05 production command repository and Rules', () => {
     ['a tenth bento with an extra field', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento', price: 90, note: '' }]],
     ['a tenth bento without a price', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento' }]],
     ['a tenth entry that is not a map', [...p2TenBentos.slice(0, 9), 'Synthetic Bento']],
-    ['a tenth entry that is a two-element list', [...p2TenBentos.slice(0, 9), ['Synthetic Bento', 90]]],
+    ['a tenth entry that is two bytes', [...p2TenBentos.slice(0, 9), Bytes.fromUint8Array(new Uint8Array([1, 2]))]],
     ['a tenth entry that is a two-character string', [...p2TenBentos.slice(0, 9), 'SB']],
     ['a map instead of a list', { 0: { name: 'Synthetic Bento', price: 90 } }],
     ['a missing menuItems', undefined],
@@ -2153,7 +2154,7 @@ describeWithEmulator('P05 production command repository and Rules', () => {
     ['a decimal tenth bento price', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento', price: 89.5 }]],
     ['tenth bento price 1,000,001', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento', price: 1_000_001 }]],
     ['a tenth bento with an extra field', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento', price: 90, note: '' }]],
-    ['a tenth entry that is a two-element list', [...p2TenBentos.slice(0, 9), ['Synthetic Bento', 90]]],
+    ['a tenth entry that is two bytes', [...p2TenBentos.slice(0, 9), Bytes.fromUint8Array(new Uint8Array([1, 2]))]],
     ['a tenth entry that is a two-character string', [...p2TenBentos.slice(0, 9), 'SB']],
   ])('P2.11: raw SaveVendor update of a full vendor rejects a changed list with %s atomically', async (_label, menuItems) => {
     await seedBase();

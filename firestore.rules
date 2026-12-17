@@ -226,7 +226,8 @@ service cloud.firestore {
     }
 
     // P2: one bento, exactly {name, price} (size 2 plus both accesses fix the keys, as in validVendorCore). There is no
-    // `item is map`: a list, string or other value of size 2 has no `name` field, and the access then denies the request.
+    // `item is map`: a string, bytes or other value of size 2 has no `name` field, and the access then denies the request
+    // (Firestore stores no list inside a list).
     // This saves an expression per bento in the `vendors` update, which runs close to the 1,000-expression ceiling.
     function validVendorMenuItem(item) {
       return item.size() == 2
