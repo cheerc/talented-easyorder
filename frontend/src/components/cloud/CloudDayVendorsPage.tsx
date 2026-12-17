@@ -1803,7 +1803,8 @@ export function CloudDayVendorsPage({
       />
 
       <ConfirmDialog
-        open={vendorToDelete !== null}
+        // 存取權消失或進入復原時不顯示，避免畫面留著已失效的確認。
+        open={vendorToDelete !== null && snapshot !== null && !page.recovery}
         title="刪除供應商"
         message={vendorToDelete
           ? `刪除 ${vendorToDelete.name}（${vendorToDelete.vendorId}）？刪除後不能復原，編號也不能再用。已設定的菜單與舊訂單照舊顯示當時的店名。`
