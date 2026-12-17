@@ -27,6 +27,7 @@ import {
   settlementExpectedCash,
   fingerprintCommandInput,
   normalizeEnabledCommandInput,
+  normalizeStoredCommandInput,
   sameCommandSemantics,
   type CommandDiagnosticIdentity,
   type CanonicalEnabledInput,
@@ -423,7 +424,7 @@ async function assertStoredReceiptMatches(stored: StoredEnabledCommandDoc, input
   if (!sameCommandSemantics(input, storedInput(stored))) {
     throw new RejectCommand('INVALID_INPUT', '這個命令編號已被不同內容的操作使用；請勿重送，並聯絡維護者');
   }
-  const storedNormalized = normalizeEnabledCommandInput(storedInput(stored));
+  const storedNormalized = normalizeStoredCommandInput(storedInput(stored));
   const actualFingerprint = await fingerprintCommandInput(storedNormalized);
   if (stored.inputFingerprint !== actualFingerprint || stored.inputFingerprint !== fingerprint) {
     throw new RejectCommand('UNSUPPORTED_SCHEMA', '伺服器的命令結果與原操作內容對不上；請勿重送，保留命令編號並聯絡維護者');
@@ -801,7 +802,8 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
       throw new RejectCommand('UNSUPPORTED_SCHEMA', '伺服器的命令結果與命令編號對不上；請勿重送，保留命令編號並聯絡維護者');
     }
     try {
-      const normalized = normalizeEnabledCommandInput(storedInput(stored));
+      // A stored command may predate the current contract (P1: legacy RemoveVendor `{reason}`).
+      const normalized = normalizeStoredCommandInput(storedInput(stored));
       const actualFingerprint = await fingerprintCommandInput(normalized);
       recoveryReader?.assertCurrent();
       if (stored.inputFingerprint !== actualFingerprint) {
@@ -1529,12 +1531,18 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
           if (vendorBefore && vendorBefore.vendorId !== vendorId) {
             throw new RejectCommand('UNSUPPORTED_SCHEMA', '供應商資料格式異常，請停止操作並聯絡維護者');
           }
+          // R2: a vendor ID is never reused, not even after the vendor was deleted. Say so before the revision
+          // check, which would otherwise report it as a stale page.
+          if (input.kind === 'SaveVendor' && expectedRevision === 0 && vendorBefore) {
+            throw new RejectCommand('INVALID_INPUT', vendorBefore.deleted
+              ? '這個編號曾被使用（已刪除），請換一個。'
+              : '這個供應商編號已經有人使用，請換一個。');
+          }
           checkRevision(vendorBefore?.revision ?? 0, expectedRevision, '供應商版本');
 
           if (input.kind === 'SaveVendor') {
             const payload = input.payload;
             if (expectedRevision === 0) {
-              if (vendorBefore) throw new RejectCommand('INVALID_INPUT', '供應商 ID 已存在或曾使用；不得重用');
               const vendorAfter: Data = {
                 vendorId, name: payload.name, phone: payload.phone, note: payload.note,
                 status: 'active', deleted: false, createdAt: now, revision: 1,
@@ -1573,8 +1581,9 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
             return { existing: null } as const;
           }
 
-          if (!vendorBefore || vendorBefore.deleted || vendorBefore.status !== 'inactive') {
-            throw new RejectCommand('INVALID_INPUT', '只有未刪除的停用供應商可以封存');
+          // P1: a vendor in use or inactive is deleted directly, with no reason, and keeps its status.
+          if (!vendorBefore || vendorBefore.deleted) {
+            throw new RejectCommand('INVALID_INPUT', '供應商不存在或已刪除');
           }
           const vendorAfter: Data = {
             ...vendorBefore, deleted: true, revision: expectedRevision + 1,
@@ -1586,7 +1595,7 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
             businessDate: null, studentId: null, targets: input.targets,
             expectedRevisions: input.expectedRevisions,
             before: { head: headBefore, vendor: vendorBefore }, after: { head: headAfter, vendor: vendorAfter },
-            reason: input.payload.reason, cashEffect: zeroCash, payload: input.payload, inputFingerprint: fingerprint,
+            reason: null, cashEffect: zeroCash, payload: input.payload, inputFingerprint: fingerprint,
           };
           tx.update(targetVendorRef, vendorAfter);
           tx.update(headRef, headAfter);

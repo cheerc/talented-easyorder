@@ -1,6 +1,6 @@
 /** Versioned, client-side encrypted command archive. No credentials or keys are persisted. */
 import { Timestamp } from 'firebase/firestore';
-import { CASHIER_STUDENT_ID, SETTLEMENT_KEYS, decodeEnabledCommandDoc, normalizeEnabledCommandInput } from '../domain/cloudCommandSchema';
+import { CASHIER_STUDENT_ID, SETTLEMENT_KEYS, decodeEnabledCommandDoc, normalizeStoredCommandInput } from '../domain/cloudCommandSchema';
 import { TRANSACTION_MUTATION_KINDS } from '../domain/cloudTransactionMutation';
 
 export const BACKUP_FORMAT = 'easyorder-command-backup' as const;
@@ -158,7 +158,8 @@ function reviveTimestamps(value: unknown): unknown {
 }
 
 function validateEnabledReceiptSemantics(record: BackupCommandRecord): void {
-  const input = normalizeEnabledCommandInput({
+  // A backed-up command may predate the current contract (P1: legacy RemoveVendor `{reason}`).
+  const input = normalizeStoredCommandInput({
     commandId: record.commandId, kind: record.kind, leaseEpoch: record.leaseEpoch,
     targets: record.targets, expectedRevisions: record.expectedRevisions, payload: record.payload,
   });
@@ -512,7 +513,7 @@ function validateManifest(value: unknown): asserts value is BackupManifest {
     EnsureDay: { required: ['businessDate'] }, CreateStudent: { required: ['studentCode', 'displayName', 'aliases', 'openingBalance'] },
     ChangeStudentCode: { required: ['studentCode', 'reason'] }, DeleteStudent: { required: ['reason'] }, EditStudent: { required: [], optional: ['displayName', 'aliases'] },
     SetStudentStatus: { required: ['status', 'reason'] }, CorrectOpening: { required: ['amount', 'note', 'reason'] },
-    SaveVendor: { required: ['vendorId', 'name', 'phone', 'note', 'status'] }, RemoveVendor: { required: ['reason'] },
+    SaveVendor: { required: ['vendorId', 'name', 'phone', 'note', 'status'] }, RemoveVendor: { required: [], optional: ['reason'] },
     SetDayMenu: { required: ['selectionDate', 'itemName', 'price', 'vendorId', 'vendorNameSnapshot', 'inheritedFromDate'] },
     SetOpeningCash: { required: ['openingCash'], optional: ['reason'] },
     CreateOrder: { required: ['mealPrice', 'paidAmount', 'mealKind'], optional: ['menuRevision', 'otherItemName', 'note'] },

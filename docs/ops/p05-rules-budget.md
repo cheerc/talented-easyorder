@@ -624,7 +624,7 @@ P11c1 changes one Rules function, `validSetOpeningCash`: the payload may carry a
 ### Rule layout
 
 - `validSetOpeningCash` accepts exactly two shapes: payload `{openingCash}` with command `reason == null`, or payload `{openingCash, reason}` with `validMutationReason(reason)` and `command.reason == payload.reason`.
-- It now calls `cashCommandEnvelope` instead of `p07CommandEnvelope`. `p07CommandEnvelope` fixes the command `reason` to null for every kind except `RemoveVendor`, so a reason could never pass it. `cashCommandEnvelope` is the same envelope without that reason clause (already used by the cash, refund, backfill kinds); the reason is bound by `validSetOpeningCash` itself. `p07CommandEnvelope` is unchanged, so `SaveVendor`, `RemoveVendor` and `SetDayMenu` are untouched.
+- It now calls `cashCommandEnvelope` instead of `p07CommandEnvelope`. `p07CommandEnvelope` fixes the command `reason` to null for every kind except `RemoveVendor` (since P1, 2026-12-17, `RemoveVendor` too), so a reason could never pass it. `cashCommandEnvelope` is the same envelope without that reason clause (already used by the cash, refund, backfill kinds); the reason is bound by `validSetOpeningCash` itself. `p07CommandEnvelope` is unchanged, so `SaveVendor`, `RemoveVendor` and `SetDayMenu` are untouched.
 - No new top-level `||` in `validCommandCreate`; `dayWriteCommand`, `validDayOpeningCashProjection` and the day fields are unchanged (the day stores no reason).
 - "A difference needs a reason" is enforced by the screen and the writer, not by Rules (Rules cannot know the last closed day).
 

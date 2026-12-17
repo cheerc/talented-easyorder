@@ -60,7 +60,7 @@
       "RemoveVendor": [
         {
           "collection": "commands",
-          "documentBytes": 1776,
+          "documentBytes": 1746,
           "indexBytes": 1571
         }
       ],
@@ -345,7 +345,7 @@
       "RemoveVendor": [
         {
           "collection": "commands",
-          "documentBytes": 1772,
+          "documentBytes": 1742,
           "indexBytes": 1571
         }
       ],

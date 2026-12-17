@@ -1117,7 +1117,7 @@ describe('CloudDayVendorsPage', () => {
       expect(tip).toHaveTextContent('刪除後不能復原，編號也不能再用');
       expect(tip).toHaveTextContent('已設定的菜單與舊訂單照舊顯示當時的店名');
       expect(tip).toHaveTextContent('舊資料中已停用的供應商可以恢復使用或刪除');
-      expect(tip.textContent).not.toMatch(/tombstone|移除|停用的供應商可以恢復/i);
+      expect(tip.textContent).not.toMatch(/tombstone|移除|停用或移除|停用的供應商可以恢復；/i);
     });
 
     it('no longer shows the server-lease date, go-live date or the midnight callout beside the date (#690, #691)', async () => {

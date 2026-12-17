@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import { getAuth } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import type { CommandReceipt, CommandResult } from '../../domain/cloudCommands';
@@ -146,8 +146,6 @@ interface PageState {
   createVendorOpen: boolean;
   vendorDraft: CloudDayVendorDraft;
   editingVendorId: string | null;
-  removingVendorId: string | null;
-  removeReason: string;
   menuDraft: CloudDayMenuDraft;
   openingCashText: string;
   openingReasonText: string;
@@ -164,13 +162,12 @@ const freshVendorDraft = (): CloudDayVendorDraft => ({
   name: '',
   phone: '',
   note: '',
-  status: 'active',
 });
 
 const freshMenuDraft = (): CloudDayMenuDraft => ({ itemName: '', priceText: '', vendorId: '' });
 
 type FormDrafts = Pick<PageState,
-  'createVendorOpen' | 'vendorDraft' | 'editingVendorId' | 'removingVendorId' | 'removeReason' | 'menuDraft' | 'openingCashText'
+  'createVendorOpen' | 'vendorDraft' | 'editingVendorId' | 'menuDraft' | 'openingCashText'
   | 'openingReasonText' | 'openingPostCloseChecked' | 'openingPostCloseStale'>;
 
 function formDraftsFor(snapshot: CloudDayVendorSnapshot): FormDrafts {
@@ -178,8 +175,6 @@ function formDraftsFor(snapshot: CloudDayVendorSnapshot): FormDrafts {
     createVendorOpen: false,
     vendorDraft: freshVendorDraft(),
     editingVendorId: null,
-    removingVendorId: null,
-    removeReason: '',
     menuDraft: snapshot.day?.menu
       ? {
         itemName: snapshot.day.menu.itemName,
@@ -211,8 +206,6 @@ function initialPageState(scopeKey: string): PageState {
     createVendorOpen: false,
     vendorDraft: freshVendorDraft(),
     editingVendorId: null,
-    removingVendorId: null,
-    removeReason: '',
     menuDraft: freshMenuDraft(),
     openingCashText: '',
     openingReasonText: '',
@@ -228,8 +221,6 @@ function clearFormDrafts(): FormDrafts {
     createVendorOpen: false,
     vendorDraft: freshVendorDraft(),
     editingVendorId: null,
-    removingVendorId: null,
-    removeReason: '',
     menuDraft: freshMenuDraft(),
     openingCashText: '',
     openingReasonText: '',
@@ -300,7 +291,7 @@ function formatServerTime(value: string | null): string {
 function commandLabel(command: PreparedCommand): string {
   if (command.kind === 'ensure-day') return `建立營業日 ${command.dayId}`;
   if (command.kind === 'save-vendor') return `${command.expectedRevision === 0 ? '新增' : '修改'}供應商 ${command.vendorId}`;
-  if (command.kind === 'remove-vendor') return `移除供應商 ${command.vendorId}`;
+  if (command.kind === 'remove-vendor') return `刪除供應商 ${command.vendorId}`;
   if (command.kind === 'set-day-menu') return `設定 ${command.dayId} 菜單`;
   if (command.kind === 'record-post-close-entry') {
     return `補記 ${command.dayId} ${command.direction === 'income' ? '收入' : '支出'} ${formatMoney(command.amount)}`;
@@ -347,7 +338,7 @@ function intentFor(command: PreparedCommand, leaseEpoch: number): CloudDayVendor
   if (command.kind === 'remove-vendor') return {
     kind: 'remove-vendor', input: {
       commandId: command.commandId, leaseEpoch, vendorId: command.vendorId,
-      expectedRevision: command.expectedRevision, reason: command.reason,
+      expectedRevision: command.expectedRevision,
     },
   };
   if (command.kind === 'set-day-menu') return {
@@ -1051,8 +1042,6 @@ export function CloudDayVendorsPage({
     const sameJson = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
     return (page.createVendorOpen && !sameJson(page.vendorDraft, freshVendorDraft()))
       || page.editingVendorId !== null
-      || page.removingVendorId !== null
-      || page.removeReason !== ''
       || page.openingReasonText !== ''
       || page.openingCashText !== baseline.openingCashText
       || !sameJson(page.menuDraft, baseline.menuDraft);
@@ -1100,7 +1089,6 @@ export function CloudDayVendorsPage({
     ...previous,
     createVendorOpen: !previous.createVendorOpen,
     editingVendorId: null,
-    removingVendorId: null,
     vendorDraft: freshVendorDraft(),
     actionError: '',
   }));
@@ -1109,13 +1097,11 @@ export function CloudDayVendorsPage({
     ...previous,
     createVendorOpen: false,
     editingVendorId: vendor.vendorId,
-    removingVendorId: null,
     vendorDraft: {
       vendorId: vendor.vendorId,
       name: vendor.name,
       phone: vendor.phone,
       note: vendor.note,
-      status: vendor.status,
     },
     actionError: '',
   }));
@@ -1156,27 +1142,41 @@ export function CloudDayVendorsPage({
       name: draft.name,
       phone: draft.phone,
       note: draft.note,
-      status: isCreate ? 'active' : draft.status,
+      // P1：沒有停用；新增一律使用中，編輯保留原狀態（舊資料中已停用的仍是已停用，要用「恢復使用」）。
+      status: current?.status ?? 'active',
     });
   };
 
-  const beginVendorRemoval = (vendor: CloudVendorRecord) => {
-    if (vendor.status !== 'inactive' || vendor.deleted) return;
-    updatePage(previous => ({
-      ...previous,
-      createVendorOpen: false,
-      editingVendorId: null,
-      removingVendorId: vendor.vendorId,
-      removeReason: '',
-      actionError: '',
-    }));
+  /** P1：舊資料中已停用的供應商一鍵恢復使用；其他欄位照舊，以目前版本送出。 */
+  const restoreVendor = (vendor: CloudVendorRecord) => {
+    const snapshot = page.snapshot;
+    if (!snapshot || page.recovery || vendor.status !== 'inactive' || vendor.deleted) return;
+    const commandId = makePreparedCommandId();
+    if (!commandId) return;
+    void runPreparedCommand({
+      kind: 'save-vendor',
+      commandId,
+      viewDayId: snapshot.dayId,
+      vendorId: vendor.vendorId,
+      expectedRevision: vendor.revision,
+      name: vendor.name,
+      phone: vendor.phone,
+      note: vendor.note,
+      status: 'active',
+    });
   };
 
-  const submitVendorRemoval = (event: FormEvent<HTMLFormElement>, vendor: CloudVendorRecord) => {
-    event.preventDefault();
-    if (page.recovery || !page.snapshot || vendor.status !== 'inactive' || vendor.deleted) return;
-    if (page.removeReason.length < 1 || page.removeReason.length > 500) {
-      updatePage(previous => ({ ...previous, actionError: '移除原因必須為 1 至 500 個字元。' }));
+  // P1：刪除不需理由，也不需先停用；確認對話框是唯一的關卡。
+  const [vendorToDelete, setVendorToDelete] = useState<CloudVendorRecord | null>(null);
+  const cancelVendorDelete = useCallback(() => setVendorToDelete(null), []);
+  const confirmVendorDelete = () => {
+    const target = vendorToDelete;
+    setVendorToDelete(null);
+    const snapshot = page.snapshot;
+    if (!target || !snapshot || page.recovery) return;
+    const vendor = snapshot.vendors.find(item => item.vendorId === target.vendorId);
+    if (!vendor || vendor.deleted) {
+      updatePage(previous => ({ ...previous, actionError: '這家供應商已不在最新伺服器名單，請重新載入。' }));
       return;
     }
     const commandId = makePreparedCommandId();
@@ -1184,9 +1184,8 @@ export function CloudDayVendorsPage({
     const input: Omit<RemoveVendorInput, 'commandId' | 'leaseEpoch'> = {
       vendorId: vendor.vendorId,
       expectedRevision: vendor.revision,
-      reason: page.removeReason,
     };
-    void runPreparedCommand({ kind: 'remove-vendor', commandId, viewDayId: page.snapshot!.dayId, ...input });
+    void runPreparedCommand({ kind: 'remove-vendor', commandId, viewDayId: snapshot.dayId, ...input });
   };
 
   const updateMenuDraft = (draft: CloudDayMenuDraft) => updatePage(previous => ({
@@ -1725,7 +1724,7 @@ export function CloudDayVendorsPage({
                 <div className="cloud-day-vendors__title-row">
                   <h2>供應商</h2>
                   <HelpTip label="供應商說明">
-                    停用的供應商可以恢復；移除後不能恢復，編號也不會再使用。{'\n'}停用或移除都不會改到已存的菜單與交易。{'\n'}建立、編輯、停用、恢復與移除，每次都是一筆一筆送到伺服器確認。
+                    刪除後不能復原，編號也不能再用。{'\n'}已設定的菜單與舊訂單照舊顯示當時的店名。{'\n'}舊資料中已停用的供應商可以恢復使用或刪除。{'\n'}建立、編輯、恢復使用與刪除，每次都是一筆一筆送到伺服器確認。
                   </HelpTip>
                 </div>
                 <p>{snapshot.vendors.length} 家供應商</p>
@@ -1759,36 +1758,26 @@ export function CloudDayVendorsPage({
             ) : (
               <div className="cloud-day-vendors__table-wrap">
                 <table className="dt">
-                  <thead><tr><th>編號</th><th>名稱</th><th>電話</th><th>備註</th><th>狀態</th><th>操作</th></tr></thead>
+                  <thead><tr><th>編號</th><th>名稱</th><th>電話</th><th>備註</th><th>操作</th></tr></thead>
                   <tbody>
                     {snapshot.vendors.map(vendor => (
                       <tr key={vendor.vendorId} data-testid={`cloud-vendor-row-${vendor.vendorId}`}>
                         <td className="cloud-day-vendors__mono">{vendor.vendorId}</td>
-                        <td>{vendor.name}</td>
+                        <td>
+                          {vendor.name}
+                          {vendor.status === 'inactive' && (
+                            <> <StatusBadge variant="neutral" className="cloud-day-vendors__status">已停用</StatusBadge></>
+                          )}
+                        </td>
                         <td className="cloud-day-vendors__phone">{vendor.phone || '—'}</td>
                         <td>{vendor.note || '—'}</td>
-                        <td><StatusBadge variant={vendor.status === 'active' ? 'ok' : 'neutral'} className={`cloud-day-vendors__status cloud-day-vendors__status--${vendor.status}`}>{vendor.status === 'active' ? '使用中' : '已停用'}</StatusBadge></td>
                         <td>
                           <div className="cloud-day-vendors__row-actions">
-                            {page.removingVendorId === vendor.vendorId ? (
-                              <form className="cloud-day-vendors__remove-form" aria-label={`移除供應商 ${vendor.vendorId}`} onSubmit={event => submitVendorRemoval(event, vendor)}>
-                                <Callout variant="warn">移除後不能恢復，編號也不會再使用。</Callout>
-                                <label>移除原因（必填，最多 500 字）
-                                  <textarea className="cloud-day-vendors__input" rows={2} maxLength={500} value={page.removeReason} onChange={event => updatePage(previous => ({ ...previous, removeReason: event.target.value }))} disabled={busy} required />
-                                </label>
-                                <div className="cloud-day-vendors__actions">
-                                  <button type="submit" className="cloud-day-vendors__danger" disabled={busy}>確認移除</button>
-                                  <button type="button" className="cloud-day-vendors__secondary" onClick={() => updatePage(previous => ({ ...previous, removingVendorId: null, removeReason: '', actionError: '' }))} disabled={busy}>取消</button>
-                                </div>
-                              </form>
-                            ) : (
-                              <>
-                                <button type="button" className="cloud-day-vendors__secondary" onClick={() => beginVendorEdit(vendor)} disabled={busy}>編輯／停用／恢復</button>
-                                {vendor.status === 'inactive' && (
-                                  <button type="button" className="cloud-day-vendors__danger" onClick={() => beginVendorRemoval(vendor)} disabled={busy}>移除</button>
-                                )}
-                              </>
+                            <button type="button" className="cloud-day-vendors__secondary" onClick={() => beginVendorEdit(vendor)} disabled={busy}>編輯</button>
+                            {vendor.status === 'inactive' && (
+                              <button type="button" className="cloud-day-vendors__secondary" onClick={() => restoreVendor(vendor)} disabled={busy}>恢復使用</button>
                             )}
+                            <button type="button" className="cloud-day-vendors__danger" onClick={() => setVendorToDelete(vendor)} disabled={busy}>刪除</button>
                           </div>
                         </td>
                       </tr>
@@ -1811,6 +1800,20 @@ export function CloudDayVendorsPage({
         defaultAction="cancel"
         onConfirm={confirmPendingDate}
         onCancel={cancelPendingDate}
+      />
+
+      <ConfirmDialog
+        open={vendorToDelete !== null}
+        title="刪除供應商"
+        message={vendorToDelete
+          ? `刪除 ${vendorToDelete.name}（${vendorToDelete.vendorId}）？刪除後不能復原，編號也不能再用。已設定的菜單與舊訂單照舊顯示當時的店名。`
+          : ''}
+        confirmLabel="刪除供應商"
+        cancelLabel="取消"
+        variant="danger"
+        defaultAction="cancel"
+        onConfirm={confirmVendorDelete}
+        onCancel={cancelVendorDelete}
       />
 
       {!snapshot && !page.loading && !page.recovery && (

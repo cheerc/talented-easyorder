@@ -234,10 +234,6 @@
   margin-top: var(--s3);
 }
 
-.cloud-day-vendors__remove-form .callout-ui {
-  margin-bottom: var(--s2);
-}
-
 .cloud-day-vendors__card h3 {
   margin: 0 0 8px;
   font-size: var(--t-lg);
@@ -343,26 +339,6 @@
 .cloud-day-vendors__status,
 .cloud-day-vendors__day-status {
   white-space: nowrap;
-}
-
-.cloud-day-vendors__remove-form {
-  display: grid;
-  min-width: 250px;
-  gap: 8px;
-}
-
-.cloud-day-vendors__remove-form p {
-  margin: 0;
-  color: var(--ink-hint);
-  font-size: var(--t-xs);
-  line-height: 1.5;
-}
-
-.cloud-day-vendors__remove-form label {
-  display: grid;
-  gap: 6px;
-  font-size: var(--t-xs);
-  font-weight: 650;
 }
 
 @media (max-width: 760px) {

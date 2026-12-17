@@ -147,12 +147,12 @@ export interface SaveVendorInput {
   status: 'active' | 'inactive';
 }
 
+/** P1：直接刪除，不需理由；使用中或已停用的供應商都可以刪。 */
 export interface RemoveVendorInput {
   commandId: string;
   leaseEpoch: number;
   vendorId: string;
   expectedRevision: number;
-  reason: string;
 }
 
 export interface SetDayMenuInput {
@@ -289,7 +289,7 @@ function buildDayVendorCommand(intent: CloudDayVendorCommandIntent): CanonicalEn
     return normalizeEnabledCommandInput({
     commandId: input.commandId, kind: 'RemoveVendor', leaseEpoch: input.leaseEpoch,
     targets: { vendorId: input.vendorId }, expectedRevisions: { vendor: input.expectedRevision },
-    payload: { reason: input.reason },
+    payload: {},
     });
   }
   if (intent.kind === 'set-day-menu') {

@@ -6,7 +6,9 @@
 
 Menu And Vendor Management 定義每日餐點設定、供應商主檔、菜單 catalog、價格與圖片 metadata，以及歷史交易需要保存的菜單/供應商快照。
 
-已實作完整的領域層（`domain/menu.ts`）：`TodayMenu`（每日餐點）、`Vendor`（供應商）、`MenuCatalogItem`（菜單目錄）、`MenuSnapshot`（交易快照）。驗證邏輯（`validateTodayMenu`）檢查 itemName 非空、price 正整數、vendorId 指向 active vendor。支援從 catalog 推廣到今日菜單（`promoteCatalogItemToTodayMenu`）。供應商篩選（`filterActiveVendors`）預設只顯示 active 供應商。
+> **2026-12-17（P1）：** prototype 的領域層 `domain/menu.ts`（`validateTodayMenu`、`filterActiveVendors`、停用後才能刪的 `deleteInactiveVendor`、catalog 等）只剩測試在用，且與直接刪除的規則衝突，已刪除。雲端的供應商與菜單規則以 [cloud day vendors contract](2026-10-15-cloud-day-vendors-contract.md) 與 `firestore.rules` 為準；下文提到這些函式與型別的段落只是歷史設計紀錄。
+
+原本的領域層（`domain/menu.ts`，已刪除）：`TodayMenu`（每日餐點）、`Vendor`（供應商）、`MenuCatalogItem`（菜單目錄）、`MenuSnapshot`（交易快照）。驗證邏輯（`validateTodayMenu`）檢查 itemName 非空、price 正整數、vendorId 指向 active vendor。支援從 catalog 推廣到今日菜單（`promoteCatalogItemToTodayMenu`）。供應商篩選（`filterActiveVendors`）預設只顯示 active 供應商。
 
 ## 使用者故事
 
@@ -47,13 +49,15 @@ Given an admin creates a vendor with name and phone
 When the vendor is saved
 Then it appears in the active vendor list (via `filterActiveVendors`) and can be selected for today's menu.
 
-Given a vendor is referenced by historical menu or transaction data
-When an admin attempts to delete it
-Then hard delete is blocked and the UI offers deactivate instead (`status = 'inactive'`).
+Given any vendor that is not deleted, including one in use by a configured menu (P1, 2026-12-17)
+When an admin presses 「刪除」 and confirms the danger dialog 「刪除 {名稱}（{編號}）？刪除後不能復原，編號也不能再用。已設定的菜單與舊訂單照舊顯示當時的店名。」
+Then the vendor becomes a tombstone (`deleted = true`, `status` unchanged) with no reason asked, leaves the vendor list and the menu vendor dropdown, and its ID can never be reused; days whose menu already names it keep taking orders from their snapshot.
 
-Given a vendor is inactive
-When an admin opens today's menu vendor dropdown
-Then `filterActiveVendors` excludes the inactive vendor by default.
+There is no deactivate action any more: the edit form has no status select and saving keeps the current status.
+
+Given a vendor is inactive (only older data has one)
+When an admin views the vendor list
+Then it shows an 「已停用」 badge and offers 「恢復使用」 (back to active, every other field unchanged) besides 「編輯」 and 「刪除」, and the menu vendor dropdown still excludes it.
 
 Given an admin edits a vendor phone number
 When viewing old transaction or settlement records
@@ -78,7 +82,7 @@ Then today's menu is prefilled from the catalog item (businessDate, itemName, pr
 - Vendor ids and catalog item ids must be stable; UI list keys must not use array index.
 - Test chain: `npx tsc --noEmit`, `npm run lint`, `npx vitest run`, `npm run build`.
 
-## 實際型別（對齊 `domain/menu.ts`）
+## 原型型別（原 `domain/menu.ts`，P1 已刪除；僅供歷史參考）
 
 ```ts
 export type RecordStatus = 'active' | 'inactive';

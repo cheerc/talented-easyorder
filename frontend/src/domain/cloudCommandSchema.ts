@@ -56,7 +56,8 @@ export interface CommandPayloadByKind {
   SetStudentStatus: { status: 'active' | 'inactive'; reason: string };
   CorrectOpening: { amount: number; note: string; reason: string };
   SaveVendor: { vendorId: string; name: string; phone: string; note: string; status: 'active' | 'inactive' };
-  RemoveVendor: { reason: string };
+  /** P1: new commands send `{}`; `reason` exists only on legacy stored commands (before direct delete). */
+  RemoveVendor: { reason?: string };
   EnsureDay: { businessDate: string };
   SetDayMenu: { selectionDate: string; itemName: string; price: number; vendorId: string; vendorNameSnapshot: string; inheritedFromDate: string | null };
   SetOpeningCash: { openingCash: number; reason?: string };
@@ -311,7 +312,14 @@ function reportScopeValue(value: unknown): { studentId: string | null } {
   return { studentId: value.studentId as string | null };
 }
 
-function normalizePayload(kind: EnabledCommandKind, value: unknown): CommandPayloadByKind[EnabledCommandKind] {
+/**
+ * `new` is what a writer may send now; `stored` also reads command documents that were committed under an
+ * older contract (P1: a RemoveVendor with a `{reason}` payload). It only widens what is accepted and never
+ * changes a value, so a stored command is compared and replayed exactly as it was written.
+ */
+type NormalizeMode = 'new' | 'stored';
+
+function normalizePayload(kind: EnabledCommandKind, value: unknown, mode: NormalizeMode = 'new'): CommandPayloadByKind[EnabledCommandKind] {
   if (!isPlainRecord(value)) throw new InvalidCloudCommandInput('payload 必須是固定物件');
   if (kind === 'RecordExport') {
     exactKeys(value, ['exportType', 'dateRange', 'scope', 'sourceSeq']);
@@ -357,11 +365,16 @@ function normalizePayload(kind: EnabledCommandKind, value: unknown): CommandPayl
     } as CommandPayloadByKind['SaveVendor'];
   }
   if (kind === 'RemoveVendor') {
-    exactKeys(value, ['reason']);
-    if (typeof value.reason !== 'string' || value.reason.length < 1 || value.reason.length > 500) {
-      throw new InvalidCloudCommandInput('reason 必須為 1 至 500 字');
+    // P1: deleted directly, with no reason. Only a stored legacy command still carries `{reason}`.
+    if (mode === 'stored' && Object.keys(value).length > 0) {
+      exactKeys(value, ['reason']);
+      if (typeof value.reason !== 'string' || value.reason.length < 1 || value.reason.length > 500) {
+        throw new InvalidCloudCommandInput('reason 必須為 1 至 500 字');
+      }
+      return { reason: value.reason } as CommandPayloadByKind['RemoveVendor'];
     }
-    return { reason: value.reason } as CommandPayloadByKind['RemoveVendor'];
+    exactKeys(value, []);
+    return {} as CommandPayloadByKind['RemoveVendor'];
   }
   if (kind === 'SetDayMenu') {
     exactKeys(value, ['selectionDate', 'itemName', 'price', 'vendorId', 'vendorNameSnapshot', 'inheritedFromDate']);
@@ -655,6 +668,26 @@ export function normalizeEnabledCommandInput(
   input: unknown,
   onDiagnosticIdentity?: (identity: CommandDiagnosticIdentity) => void,
 ): CanonicalEnabledInput {
+  return normalizeCommandInput(input, onDiagnosticIdentity, 'new');
+}
+
+/**
+ * Normalizes a command read back from a stored command document or a backup. It accepts everything
+ * `normalizeEnabledCommandInput` accepts plus the shapes of older contracts (P1: the legacy RemoveVendor
+ * `{reason}`), without changing any value. Never use it for a command that is about to be written.
+ */
+export function normalizeStoredCommandInput(
+  input: unknown,
+  onDiagnosticIdentity?: (identity: CommandDiagnosticIdentity) => void,
+): CanonicalEnabledInput {
+  return normalizeCommandInput(input, onDiagnosticIdentity, 'stored');
+}
+
+function normalizeCommandInput(
+  input: unknown,
+  onDiagnosticIdentity: ((identity: CommandDiagnosticIdentity) => void) | undefined,
+  mode: NormalizeMode,
+): CanonicalEnabledInput {
   if (!isPlainRecord(input)) throw new InvalidCloudCommandInput('命令必須是固定物件');
   exactKeys(input, ['commandId', 'kind', 'leaseEpoch', 'targets', 'expectedRevisions', 'payload']);
   if (typeof input.kind !== 'string' || ![
@@ -707,7 +740,7 @@ export function normalizeEnabledCommandInput(
     if (kind === 'RemoveVendor' && expectedRevisions.vendor < 1) {
       throw new InvalidCloudCommandInput('RemoveVendor 須指定既有供應商版本');
     }
-    const payload = normalizePayload(kind, input.payload);
+    const payload = normalizePayload(kind, input.payload, mode);
     if (kind === 'SaveVendor') {
       const vendorPayload = payload as CommandPayloadByKind['SaveVendor'];
       if (vendorPayload.vendorId !== input.targets.vendorId) throw new InvalidCloudCommandInput('vendorId 必須與 target 相同');
@@ -1908,8 +1941,9 @@ function validateReceiptSnapshots(
   if (vendorKind) {
     const vendorId = normalized.targets.vendorId;
     const payload = normalized.payload as CommandPayloadByKind['SaveVendor' | 'RemoveVendor'];
+    // P1: a new RemoveVendor has no reason (null); a legacy stored one mirrors its payload reason.
     const expectedReason = normalized.kind === 'RemoveVendor'
-      ? (payload as CommandPayloadByKind['RemoveVendor']).reason : null;
+      ? ((payload as CommandPayloadByKind['RemoveVendor']).reason ?? null) : null;
     if (receipt.businessDate !== null || receipt.studentId !== null || receipt.reason !== expectedReason
       || cash.before !== 0 || cash.after !== 0 || cash.delta !== 0
       || cash.reasonKind !== 'none' || cash.refundAmount !== 0) {
@@ -1941,12 +1975,15 @@ function validateReceiptSnapshots(
     } else {
       const remove = payload as CommandPayloadByKind['RemoveVendor'];
       const vendorBefore = validateReceiptVendor(before.vendor, vendorId, 'receipt.before.vendor');
+      // P1: a vendor in use or inactive is deleted directly and keeps its status. A legacy command
+      // (payload `{reason}`) could only delete an inactive vendor, so its receipt must still show one.
+      const legacy = remove.reason !== undefined;
       if (vendorBefore.revision !== normalized.expectedRevisions.vendor || vendorBefore.deleted
-        || vendorBefore.status !== 'inactive' || vendorAfter.revision !== vendorBefore.revision + 1
-        || vendorAfter.deleted !== true || vendorAfter.status !== 'inactive'
-        || vendorAfter.name !== vendorBefore.name || vendorAfter.phone !== vendorBefore.phone
-        || vendorAfter.note !== vendorBefore.note || !timestampMatches(vendorAfter.createdAt, vendorBefore.createdAt as Timestamp)
-        || remove.reason.length < 1) {
+        || (legacy && vendorBefore.status !== 'inactive')
+        || vendorAfter.revision !== vendorBefore.revision + 1
+        || vendorAfter.deleted !== true || vendorAfter.status !== vendorBefore.status
+        || !timestampMatches(vendorAfter.createdAt, vendorBefore.createdAt as Timestamp)
+        || !equalExcept(vendorBefore, vendorAfter, ['deleted', 'revision', 'lastCommandId', 'updatedAt'])) {
         throw new InvalidCloudCommandInput('RemoveVendor receipt snapshot 不一致');
       }
     }
@@ -2136,7 +2173,7 @@ export async function fingerprintCommandInput(input: CanonicalEnabledInput): Pro
 
 export function sameCommandSemantics(left: CanonicalEnabledInput, right: unknown): boolean {
   try {
-    const normalized = normalizeEnabledCommandInput(right);
+    const normalized = normalizeStoredCommandInput(right);
     return canonicalJson(commandSemanticInput(left)) === canonicalJson(commandSemanticInput(normalized));
   } catch {
     return false;
@@ -2171,15 +2208,16 @@ export function decodeEnabledCommandDoc(raw: unknown): StoredEnabledCommandDoc {
   if (!(raw.committedAt instanceof Timestamp)) throw new InvalidCloudCommandInput('receipt.committedAt 必須是 Firestore Timestamp');
   if (raw.businessDate !== null) dateValue(raw.businessDate, 'receipt.businessDate');
   if (raw.studentId !== null && typeof raw.studentId !== 'string') throw new InvalidCloudCommandInput('receipt.studentId 不合法');
-  if (raw.kind === 'SetStudentStatus' || raw.kind === 'RemoveVendor' || raw.kind === 'ChangeStudentCode'
+  if (raw.kind === 'SetStudentStatus' || raw.kind === 'ChangeStudentCode'
     || raw.kind === 'DeleteStudent' || raw.kind === 'CreateCashMovement' || raw.kind === 'CreateRefund' || raw.kind === 'CorrectOpening'
     || raw.kind === 'ReopenDay' || raw.kind === 'BackfillOpeningCash' || raw.kind === 'StartBackfill' || raw.kind === 'RecordPostCloseEntry'
     || isTransactionMutationKind(raw.kind)) {
     if (typeof raw.reason !== 'string' || raw.reason.length < 1 || raw.reason.length > 500) {
       throw new InvalidCloudCommandInput('command receipt.reason 不合法');
     }
-  } else if (raw.kind === 'SetOpeningCash') {
-    // Optional reason (contract §11); the equality with payload.reason is checked after normalization below.
+  } else if (raw.kind === 'SetOpeningCash' || raw.kind === 'RemoveVendor') {
+    // Optional reason (SetOpeningCash: contract §11; RemoveVendor: only a legacy command from before P1 has one).
+    // The equality with payload.reason is checked after normalization below.
     if (raw.reason !== null && (typeof raw.reason !== 'string' || raw.reason.length < 1 || raw.reason.length > 500)) {
       throw new InvalidCloudCommandInput('command receipt.reason 不合法');
     }
@@ -2206,7 +2244,8 @@ export function decodeEnabledCommandDoc(raw: unknown): StoredEnabledCommandDoc {
     throw new InvalidCloudCommandInput('receipt.cashEffect.reasonKind 不合法');
   }
 
-  const normalized = normalizeEnabledCommandInput({
+  // A stored command may predate the current contract (P1: legacy RemoveVendor `{reason}`).
+  const normalized = normalizeStoredCommandInput({
     commandId: raw.commandId,
     kind: raw.kind,
     leaseEpoch: raw.leaseEpoch,
@@ -2214,7 +2253,7 @@ export function decodeEnabledCommandDoc(raw: unknown): StoredEnabledCommandDoc {
     expectedRevisions: raw.expectedRevisions,
     payload: raw.payload,
   });
-  if ((normalized.kind === 'RemoveVendor' || normalized.kind === 'ChangeStudentCode' || normalized.kind === 'DeleteStudent'
+  if ((normalized.kind === 'ChangeStudentCode' || normalized.kind === 'DeleteStudent'
     || normalized.kind === 'CreateCashMovement'
     || normalized.kind === 'CreateRefund' || normalized.kind === 'CorrectOpening' || normalized.kind === 'ReopenDay'
     || normalized.kind === 'BackfillOpeningCash' || normalized.kind === 'StartBackfill' || normalized.kind === 'RecordPostCloseEntry'
@@ -2224,6 +2263,9 @@ export function decodeEnabledCommandDoc(raw: unknown): StoredEnabledCommandDoc {
   }
   if (normalized.kind === 'SetOpeningCash' && raw.reason !== (normalized.payload.reason ?? null)) {
     throw new InvalidCloudCommandInput('SetOpeningCash receipt reason 必須與 payload.reason 相同');
+  }
+  if (normalized.kind === 'RemoveVendor' && raw.reason !== (normalized.payload.reason ?? null)) {
+    throw new InvalidCloudCommandInput('RemoveVendor receipt reason 必須與 payload.reason 相同（新命令為 null）');
   }
   if (normalized.kind === 'EnsureDay') {
     if (raw.businessDate !== normalized.payload.businessDate || raw.studentId !== null) {
