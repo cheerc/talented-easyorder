@@ -662,7 +662,7 @@ describe('P2 vendor bento list (menuItems)', () => {
     ['an update that drops the list', { payloadItems: [], afterItems: null, beforeItems: [bento(0)] }],
     ['a legacy update over a vendor that has a list', { payloadItems: null, afterItems: null, beforeItems: [bento(0)] }],
   ] as const)('P2: rejects a SaveVendor receipt with %s', (_label, options) => {
-    expect(() => decodeEnabledCommandDoc(saveReceipt(options as Parameters<typeof saveReceipt>[0]))).toThrow();
+    expect(() => decodeEnabledCommandDoc(saveReceipt(options as unknown as Parameters<typeof saveReceipt>[0]))).toThrow();
   });
 
   it('P2: a vendor snapshot with any other eleventh field is not a vendor', () => {

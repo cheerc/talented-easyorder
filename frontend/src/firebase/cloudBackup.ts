@@ -1,6 +1,8 @@
 /** Versioned, client-side encrypted command archive. No credentials or keys are persisted. */
 import { Timestamp } from 'firebase/firestore';
-import { CASHIER_STUDENT_ID, SETTLEMENT_KEYS, decodeEnabledCommandDoc, normalizeStoredCommandInput } from '../domain/cloudCommandSchema';
+import {
+  CASHIER_STUDENT_ID, SETTLEMENT_KEYS, decodeEnabledCommandDoc, isVendorMenuItems, normalizeStoredCommandInput,
+} from '../domain/cloudCommandSchema';
 import { TRANSACTION_MUTATION_KINDS } from '../domain/cloudTransactionMutation';
 
 export const BACKUP_FORMAT = 'easyorder-command-backup' as const;
@@ -219,6 +221,8 @@ function validateProjectionSnapshot(
   } else if (projection === 'vendor') {
     if (value.vendorId !== target.vendorId || typeof value.deleted !== 'boolean'
       || !['active', 'inactive'].includes(String(value.status))
+      // P2：舊供應商沒有 menuItems；有的話必須是合法的便當清單。
+      || (Object.hasOwn(value, 'menuItems') && !isVendorMenuItems(value.menuItems))
       || !isSerializedTimestamp(value.createdAt) || !isSerializedTimestamp(value.updatedAt)) {
       throw new BackupValidationError(`command seq ${record.seq} vendor identity/schema 無效`);
     }
@@ -513,7 +517,7 @@ function validateManifest(value: unknown): asserts value is BackupManifest {
     EnsureDay: { required: ['businessDate'] }, CreateStudent: { required: ['studentCode', 'displayName', 'aliases', 'openingBalance'] },
     ChangeStudentCode: { required: ['studentCode', 'reason'] }, DeleteStudent: { required: ['reason'] }, EditStudent: { required: [], optional: ['displayName', 'aliases'] },
     SetStudentStatus: { required: ['status', 'reason'] }, CorrectOpening: { required: ['amount', 'note', 'reason'] },
-    SaveVendor: { required: ['vendorId', 'name', 'phone', 'note', 'status'] }, RemoveVendor: { required: [], optional: ['reason'] },
+    SaveVendor: { required: ['vendorId', 'name', 'phone', 'note', 'status'], optional: ['menuItems'] }, RemoveVendor: { required: [], optional: ['reason'] },
     SetDayMenu: { required: ['selectionDate', 'itemName', 'price', 'vendorId', 'vendorNameSnapshot', 'inheritedFromDate'] },
     SetOpeningCash: { required: ['openingCash'], optional: ['reason'] },
     CreateOrder: { required: ['mealPrice', 'paidAmount', 'mealKind'], optional: ['menuRevision', 'otherItemName', 'note'] },

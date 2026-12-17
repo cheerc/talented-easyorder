@@ -96,7 +96,7 @@ Firestore 時間為伺服器 Timestamp，repository adapter 輸出 UTC ISO `…Z
 | `system/dataHead` | schemaVersion、datasetId、seq、lastCommandId、maintenance、goLiveDate | 全域 command 序號與復原隔離 |
 | `students/{studentId}` | studentId（UUID）、studentCode（正規化編號）、displayName、aliases、status（`active`／`inactive`／`deleted`；`deleted` 只由 DeleteStudent 寫入，為終局墓碑，文件保留供報表與歷史解析）、openingBalance `{amount,asOfDate,note,createdAt}`、currentBalance、createdAt、revision | `StudentAccount`；face 欄預設 none/0、不接受裝置寫入 |
 | `studentCodes/{studentCode}` | 唯一索引：studentId（UUID）、lastCommandId、updatedAt；保證 studentCode 不重複 | 唯一索引，CreateStudent 建立、ChangeStudentCode 原子換新刪舊、DeleteStudent 原子刪除（代號即可重用） |
-| `vendors/{vendorId}` | name、phone、note、status、deleted、createdAt、revision | `Vendor`；正常清單排除 deleted |
+| `vendors/{vendorId}` | name、phone、note、status、deleted、createdAt、revision；menuItems（P2，0–10 道 `{name, price}`，舊文件沒有此欄，讀成空清單） | `Vendor`；正常清單排除 deleted。menuItems 是開帳選菜用的便當清單，不是日帳來源 |
 | `days/{YYYY-MM-DD}` | status、revision、menu 或 null、openingCash 或 null、開帳人／時間、totals、lastSettlementRevision | `menusByDate`、`DailyCashSession`、businessDateStatuses 的唯一雲端來源 |
 | `transactions/{transactionId}` | 現行有效交易欄位＋`status:active\|voided`、revision、createdAt、createdSeq、operatorUid/email、source、cash metadata | `LedgerTransaction`；不保存 afterBalance／同步佇列狀態為權威 |
 | `commands/{commandId}` | immutable：kind、seq、actor、leaseEpoch、committedAt、businessDate（nullable）、studentId（nullable）、固定型別 targets、before/after、reason、cashEffect、inputFingerprint | LedgerAuditEvent 投影＋新增／設定異動稽核＋冪等 receipt |
@@ -131,7 +131,7 @@ readCommand(commandId: string): Promise<CommandReceipt | null>
 | ChangeStudentCode | student＋studentCodes/{newCode}（create）＋studentCodes/{oldCode}（delete） | 理由必填 1–500 字（command.reason == payload.reason）；允許停用帳戶改號；原子刪舊建新索引；兩帳戶互換號碼須經暫時空號分兩次；舊索引刪除與 `DeleteStudent` 的索引刪除同為 §6.3 的 client delete 例外（`studentCodes/{oldCode}`） |
 | DeleteStudent（P1） | student（update）＋studentCodes/{oldCode}（delete） | 理由必填 1–500 字（command.reason == payload.reason）；帳號須為 active／inactive 且 currentBalance == 0；只改 status→`deleted`、revision、lastCommandId、updatedAt（代號、姓名、餘額、期初不變）；舊索引原子刪除、代號可給新帳號重用；`deleted` 為終局：之後任何學生寫入（訂餐、收款、退款、更正、期初更正、改名、改號、停用／恢復、再刪除）都由 Rules 拒絕；不能綁定刷臉；帳務不變（不產生交易、不影響現金） |
 | CorrectOpening | student＋期初日 day | 原日期不改、理由必填、該日須可寫；餘額加期初差額；不增加收現；P3 起畫面不再提供入口，命令與 Rules 保留（相容既有資料與回執恢復） |
-| SaveVendor／RemoveVendor | vendor | revision、防整陣列覆寫；刪除不需先停用、不需理由（舊命令的理由保留相容） |
+| SaveVendor／RemoveVendor | vendor | revision、防整陣列覆寫；刪除不需先停用、不需理由（舊命令的理由保留相容）。SaveVendor 帶完整 menuItems（0–10 道，名稱 1–100 字、價格 1–1,000,000 整數），供應商文件的清單必須與 payload 相同；舊的 SaveVendor 沒有 menuItems，讀取與重播照原樣接受；RemoveVendor 不改清單 |
 | EnsureDay／SetDayMenu／SetOpeningCash | day | 合法台北日期、未關帳；opening 明確確認且非負，沿用既有 20,000 上限 |
 | CreateOrder／CreatePayment | transaction＋student＋day | 非負整數、payment>0、order 帳戶 active、三方 delta 一致 |
 | CreateCashMovement | transaction＋day | expense、cashier sentinel、收入或支出恰一方向>0、理由 |

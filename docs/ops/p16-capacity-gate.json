@@ -97,8 +97,8 @@
       "profile": "typical",
       "projection": {
         "perDayBytes": 1621862,
-        "fixedBytes": 1959620,
-        "totalBytes": 1185918880,
+        "fixedBytes": 1985100,
+        "totalBytes": 1185944360,
         "daysToFail": 561,
         "byCollection": {
           "commands": 858604830,
@@ -199,8 +199,8 @@
       "profile": "typical",
       "projection": {
         "perDayBytes": 803350,
-        "fixedBytes": 1959620,
-        "totalBytes": 588405181,
+        "fixedBytes": 1985100,
+        "totalBytes": 588430661,
         "daysToFail": 1133,
         "byCollection": {
           "commands": 423128814,
@@ -301,8 +301,8 @@
       "profile": "typical",
       "projection": {
         "perDayBytes": 803350,
-        "fixedBytes": 1042320,
-        "totalBytes": 587487881,
+        "fixedBytes": 1067800,
+        "totalBytes": 587513361,
         "daysToFail": 1134,
         "byCollection": {
           "commands": 423128814,
@@ -403,8 +403,8 @@
       "profile": "typical",
       "projection": {
         "perDayBytes": 1621862,
-        "fixedBytes": 4711520,
-        "totalBytes": 1188670780,
+        "fixedBytes": 4737000,
+        "totalBytes": 1188696260,
         "daysToFail": 559,
         "byCollection": {
           "commands": 858604830,
@@ -506,8 +506,8 @@
     "profile": "worst",
     "projection": {
       "perDayBytes": 2723662,
-      "fixedBytes": 5747140,
-      "totalBytes": 1994020400,
+      "fixedBytes": 6196300,
+      "totalBytes": 1994469560,
       "daysToFail": 332,
       "byCollection": {
         "commands": 1662918830,

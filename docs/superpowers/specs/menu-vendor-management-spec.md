@@ -55,6 +55,22 @@ Then the vendor becomes a tombstone (`deleted = true`, `status` unchanged) with 
 
 There is no deactivate action any more: the edit form has no status select and saving keeps the current status.
 
+#### 便當清單（P2，2026-12-17）
+
+每家供應商可以記錄 0 至 10 道便當（名稱＋價格），方便開帳時挑選；它不是日帳來源，交易仍以當天菜單的快照為準。
+
+Given an admin creates or edits a vendor
+When the 「便當」 section is shown
+Then it lists one row per bento with 「第 N 道便當名稱」 and 「第 N 道便當價格」 and a 「刪除第 N 道便當」 button; with no rows it says 「還沒有便當，可以不填；開帳時仍可自己輸入菜單。」; 「新增便當」 adds an empty row and is disabled at 10 rows with the hint 「最多 10 道便當，已達上限。」.
+
+Given an admin submits the vendor form
+When a bento name is empty or longer than 100 characters after trimming, a price is not a whole number from 1 to 1,000,000, or two names are the same after trimming
+Then the page shows 「第 N 道便當名稱必須為 1 至 100 個字元。」, 「第 N 道便當價格必須是 1 至 1,000,000 的整數。」 or 「便當名稱「…」重複，同一家供應商的便當名稱不能相同。」 and sends nothing; otherwise it sends the trimmed names and integer prices in order (an empty list is valid).
+
+Given vendors are listed
+When the vendor table is shown
+Then its 「便當」 column lists each bento as 「名稱 $價格」 joined by 「、」 (for example 「雞腿便當 $90、排骨便當 $85」), or 「—」 when there is none. 「恢復使用」 keeps the list; a vendor saved before P2 has no list and shows 「—」 until it is saved again.
+
 Given a vendor is inactive (only older data has one)
 When an admin views the vendor list
 Then it shows an 「已停用」 badge and offers 「恢復使用」 (back to active, every other field unchanged) besides 「編輯」 and 「刪除」, and the menu vendor dropdown still excludes it.
