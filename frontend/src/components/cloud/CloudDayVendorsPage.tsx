@@ -1169,6 +1169,8 @@ export function CloudDayVendorsPage({
   // P1：刪除不需理由，也不需先停用；確認對話框是唯一的關卡。
   const [vendorToDelete, setVendorToDelete] = useState<CloudVendorRecord | null>(null);
   const cancelVendorDelete = useCallback(() => setVendorToDelete(null), []);
+  // 存取權消失、重新載入或進入復原時清掉待確認的刪除，不讓舊的確認在載入後重新出現。
+  if (vendorToDelete !== null && (!page.snapshot || page.recovery)) setVendorToDelete(null);
   const confirmVendorDelete = () => {
     const target = vendorToDelete;
     setVendorToDelete(null);
