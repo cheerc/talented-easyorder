@@ -616,7 +616,18 @@ describeWithEmulator('P14 cloud backup', () => {
 `, `    function validVendorMenuItem(item) {
       let nameSize = item.name.size();
 `);
-    const variants: Array<[string, string]> = [['G F + no item-is-map', fix2], ['H G + lets', lets(fix2)], ['K F + lets (keeps is map)', lets(fix1)]];
+    const noBeforeEq = (text: string) => swap(text, `        && command.before.vendor == before
+        && command.after.vendor == after`, `        && command.after.vendor == after`);
+    const noShortcut = (text: string) => swap(text, `          || (before.size() == 11 && vendor.menuItems == before.menuItems)
+`, ``);
+    const noBeforeCore = (text: string) => swap(text, `        && validVendorCore(resource.data, vendorId)
+        && validVendorUpdate(`, `        && validVendorUpdate(`);
+    const noAfterEq = (text: string) => swap(text, `        && command.before.vendor == before
+        && command.after.vendor == after`, `        && command.before.vendor == before`);
+    const noDiff = (text: string) => swap(text, `            && after.diff(before).affectedKeys().hasOnly([
+              'name', 'phone', 'note', 'status', 'menuItems', 'revision', 'lastCommandId', 'updatedAt'
+            ])`, `            && true`);
+    const variants: Array<[string, string]> = [['G', fix2], ['P G-beforeEq', noBeforeEq(fix2)], ['P2 G-afterEq', noAfterEq(fix2)], ['Q G-shortcut', noShortcut(fix2)], ['R G-beforeCore', noBeforeCore(fix2)], ['S G-saveDiff', noDiff(fix2)]];
     const items = (count: number, length = 100) => Array.from({ length: count }, (_item, index) => ({ name: `${index}${'便'.repeat(length - 1)}`, price: index === 9 ? 1_000_000 : 90 + index }));
     const user = { uid: operator.uid, email: operator.email, emailVerified: true, providerData: [{ providerId: 'google.com' }] } as unknown as User;
     for (const [variantIndex, [label, rules]] of variants.entries()) {
