@@ -614,7 +614,7 @@ describeWithEmulator('P05 post-commit receipt read failures', () => {
         expectedRevisions: { vendor: 1 },
         payload: {
           vendorId: 'p07-diagnosis-vendor', name: 'Synthetic Vendor',
-          phone: '', note: '', status: 'inactive' as const,
+          phone: '', note: '', status: 'inactive' as const, menuItems: [],
         },
       },
       {

@@ -390,7 +390,7 @@ describeWithEmulator('P16d capacity: reads and writes per operation, measured on
       const vendorId = uuid(950_500 + vendorsMade);
       await create('SaveVendor', () => writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: epoch,
         targets: { vendorId }, expectedRevisions: { vendor: 0 },
-        payload: { vendorId, name: `P16d vendor ${vendorsMade}`, phone: '', note: '', status: 'active' } }));
+        payload: { vendorId, name: `P16d vendor ${vendorsMade}`, phone: '', note: '', status: 'active', menuItems: [] } }));
       vendorsMade += 1;
     };
     const placeOrder = async (studentId: string, dayId: string, note: string) => {

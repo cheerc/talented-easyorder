@@ -2196,7 +2196,7 @@ describeWithEmulator('P3 faceOrderConsumer (demo-easyorder Firestore Emulator + 
       leaseEpoch: EPOCH,
       targets: { vendorId: 'demo-vendor-01' },
       expectedRevisions: { vendor: 0 },
-      payload: { vendorId: 'demo-vendor-01', name: '合成便當店', phone: '', note: '', status: 'active' },
+      payload: { vendorId: 'demo-vendor-01', name: '合成便當店', phone: '', note: '', status: 'active', menuItems: [] },
     })).ok).toBe(true);
     expect((await cmdRepo.commitCommand({
       commandId: nextUuid('f3333333'),

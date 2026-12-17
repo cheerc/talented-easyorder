@@ -162,7 +162,7 @@ describeWithEmulator('P16e history scale: the table against the full size', () =
         expectedRevisions: { student: 0 }, payload: { studentCode: String(860_000 + index), displayName: `P16e student ${index}`, aliases: [], openingBalance: { amount: 0, asOfDate: '2024-01-01', note: '' } } }), 'CreateStudent');
     }
     ok(await writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: epoch, targets: { vendorId }, expectedRevisions: { vendor: 0 },
-      payload: { vendorId, name: 'P16e vendor', phone: '', note: '', status: 'active' } }), 'SaveVendor');
+      payload: { vendorId, name: 'P16e vendor', phone: '', note: '', status: 'active', menuItems: [] } }), 'SaveVendor');
     // the oldest day stays open as a back-filled day for the student's history; the day before today is the newest closed day
     await openBackfill(historyDay);
     await openBackfill(versionDay);

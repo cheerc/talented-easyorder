@@ -798,11 +798,20 @@ async function expectRawBatchDeniedUnchanged(
   expect(await capturePaths(paths)).toEqual(before);
 }
 
+/** P2: a bento whose name is exactly 100 ASCII characters (the longest the Rules accept). */
+function p2Bento(index: number, price = 90) {
+  return { name: `${index}${'M'.repeat(99)}`, price };
+}
+/** P2: the largest legal list: 10 bentos, 100-character names, both price bounds. */
+const p2TenBentos = Array.from({ length: 10 }, (_, index) => p2Bento(index, index === 0 ? 1 : index === 9 ? 1_000_000 : 90 + index));
+
 async function seedP07Vendor(
   vendorId: string,
-  options: { name?: string; status?: 'active' | 'inactive'; deleted?: boolean } = {},
+  options: { name?: string; status?: 'active' | 'inactive'; deleted?: boolean; menuItems?: unknown } = {},
 ) {
+  // P2 (plan R8): without menuItems this is the older 10-field vendor shape that stays valid.
   await withAdmin(db => setDoc(doc(db, `vendors/${vendorId}`), {
+    ...(options.menuItems === undefined ? {} : { menuItems: options.menuItems }),
     vendorId,
     name: options.name ?? 'Synthetic Vendor',
     phone: '',
@@ -862,6 +871,7 @@ async function rawP07VendorArtifacts(input: {
       phone: input.payload.phone,
       note: input.payload.note,
       status: input.payload.status,
+      ...('menuItems' in input.payload ? { menuItems: input.payload.menuItems } : {}),
       deleted: false,
       createdAt: vendorBefore?.createdAt ?? serverTimestamp(),
       revision: Number(vendorBefore?.revision ?? 0) + 1,
@@ -1860,14 +1870,14 @@ describeWithEmulator('P05 production command repository and Rules', () => {
       commandId: 'f7111111-1111-4111-8111-111111111111',
       kind: 'SaveVendor',
       vendorId: 'p07-vendor-create',
-      payload: { vendorId: 'p07-vendor-create', name: 'New Vendor', phone: '02-1234', note: 'fresh', status: 'active' },
+      payload: { vendorId: 'p07-vendor-create', name: 'New Vendor', phone: '02-1234', note: 'fresh', status: 'active', menuItems: [] },
     });
     await rawP07Batch(authedDb(operatorA), create).commit();
     const edit = await rawP07VendorArtifacts({
       commandId: 'f7222222-2222-4222-8222-222222222222',
       kind: 'SaveVendor',
       vendorId: 'p07-vendor-create',
-      payload: { vendorId: 'p07-vendor-create', name: 'Updated Vendor', phone: '', note: '', status: 'inactive' },
+      payload: { vendorId: 'p07-vendor-create', name: 'Updated Vendor', phone: '', note: '', status: 'inactive', menuItems: [] },
     });
     await rawP07Batch(authedDb(operatorA), edit).commit();
     const boundary = await rawP07VendorArtifacts({
@@ -1876,7 +1886,7 @@ describeWithEmulator('P05 production command repository and Rules', () => {
       vendorId: 'p07-vendor-boundaries',
       payload: {
         vendorId: 'p07-vendor-boundaries', name: 'n'.repeat(100),
-        phone: 'p'.repeat(100), note: 'x'.repeat(500), status: 'active',
+        phone: 'p'.repeat(100), note: 'x'.repeat(500), status: 'active', menuItems: [],
       },
     });
     await rawP07Batch(authedDb(operatorA), boundary).commit();
@@ -1919,12 +1929,15 @@ describeWithEmulator('P05 production command repository and Rules', () => {
       vendorId: 'p07-vendor-remove', name: 'Removable Vendor', phone: '', note: '',
       deleted: true, status, revision: 2, lastCommandId: commandId,
     });
+    // P2 (plan R8): an older 10-field vendor stays 10 fields when removed.
+    expect(state.vendor).not.toHaveProperty('menuItems');
+    expect(Object.keys(state.vendor)).toHaveLength(10);
     const reuse = await rawP07VendorArtifacts({
       commandId: 'f7444444-4444-4444-8444-444444444444',
       kind: 'SaveVendor',
       vendorId: 'p07-vendor-remove',
       expectedRevision: 0,
-      payload: { vendorId: 'p07-vendor-remove', name: 'Reused Vendor', phone: '', note: '', status: 'active' },
+      payload: { vendorId: 'p07-vendor-remove', name: 'Reused Vendor', phone: '', note: '', status: 'active', menuItems: [] },
     });
     await expectRawP07DeniedUnchanged(reuse);
   });
@@ -1950,23 +1963,23 @@ describeWithEmulator('P05 production command repository and Rules', () => {
     const artifacts = await rawP07VendorArtifacts({
       commandId: 'f7a11111-1111-4111-8111-111111111111',
       kind: 'SaveVendor', vendorId,
-      payload: { vendorId, name: 'Valid Name', phone: '', note: '', status: 'active' },
+      payload: { vendorId, name: 'Valid Name', phone: '', note: '', status: 'active', menuItems: [] },
     });
     await expectRawP07DeniedUnchanged(artifacts);
   });
 
   it.each([
     ['missing', 'p07-create-status-missing', 'f7b11111-1111-4111-8111-111111111111', {
-      vendorId: 'p07-create-status-missing', name: 'Valid Name', phone: '', note: '',
+      vendorId: 'p07-create-status-missing', name: 'Valid Name', phone: '', note: '', menuItems: [],
     }],
     ['inactive', 'p07-create-status-inactive', 'f7b22222-2222-4222-8222-222222222222', {
-      vendorId: 'p07-create-status-inactive', name: 'Valid Name', phone: '', note: '', status: 'inactive',
+      vendorId: 'p07-create-status-inactive', name: 'Valid Name', phone: '', note: '', menuItems: [], status: 'inactive',
     }],
     ['invalid', 'p07-create-status-invalid', 'f7b33333-3333-4333-8333-333333333333', {
-      vendorId: 'p07-create-status-invalid', name: 'Valid Name', phone: '', note: '', status: 'invalid',
+      vendorId: 'p07-create-status-invalid', name: 'Valid Name', phone: '', note: '', menuItems: [], status: 'invalid',
     }],
     ['null', 'p07-create-status-null', 'f7b44444-4444-4444-8444-444444444444', {
-      vendorId: 'p07-create-status-null', name: 'Valid Name', phone: '', note: '', status: null,
+      vendorId: 'p07-create-status-null', name: 'Valid Name', phone: '', note: '', menuItems: [], status: null,
     }],
   ] as const)(
     'P07.6b: raw SaveVendor rejects a create payload with %s status even when the new vendor projection is active',
@@ -1996,7 +2009,7 @@ describeWithEmulator('P05 production command repository and Rules', () => {
         commandId: 'f7c11111-1111-4111-8111-111111111111',
         kind: 'SaveVendor',
         vendorId,
-        payload: { vendorId, name: 'New Vendor', phone: '', note: '', status: 'active' },
+        payload: { vendorId, name: 'New Vendor', phone: '', note: '', status: 'active', menuItems: [] },
       });
       const before = artifacts.command.before as RawMap;
       if (beforeVendorShape === 'missing') {
@@ -2021,11 +2034,11 @@ describeWithEmulator('P05 production command repository and Rules', () => {
   );
 
   it.each([
-    ['empty name', { name: '', phone: '', note: '', status: 'active' }],
-    ['overlong name', { name: 'n'.repeat(101), phone: '', note: '', status: 'active' }],
-    ['overlong phone', { name: 'Valid Name', phone: 'p'.repeat(101), note: '', status: 'active' }],
-    ['overlong note', { name: 'Valid Name', phone: '', note: 'n'.repeat(501), status: 'active' }],
-    ['nonliteral status', { name: 'Valid Name', phone: '', note: '', status: 'deleted' }],
+    ['empty name', { name: '', phone: '', note: '', status: 'active', menuItems: [] }],
+    ['overlong name', { name: 'n'.repeat(101), phone: '', note: '', status: 'active', menuItems: [] }],
+    ['overlong phone', { name: 'Valid Name', phone: 'p'.repeat(101), note: '', status: 'active', menuItems: [] }],
+    ['overlong note', { name: 'Valid Name', phone: '', note: 'n'.repeat(501), status: 'active', menuItems: [] }],
+    ['nonliteral status', { name: 'Valid Name', phone: '', note: '', status: 'deleted', menuItems: [] }],
   ])('P07.6: raw SaveVendor rejects a %s without changing the target or head', async (_label, values) => {
     await seedBase();
     const vendorId = 'p07-invalid-save';
@@ -2054,6 +2067,132 @@ describeWithEmulator('P05 production command repository and Rules', () => {
       payload: { ...payload },
     });
     artifacts.command.reason = reason;
+    await expectRawP07DeniedUnchanged(artifacts);
+  });
+
+  it.each([
+    ['no bentos', 'p2-raw-zero', 'a2011111-1111-4111-8111-111111111111', [] as Array<{ name: string; price: number }>],
+    ['one bento', 'p2-raw-one', 'a2022222-2222-4222-8222-222222222222', [{ name: 'Synthetic Chicken Bento', price: 90 }]],
+    ['ten bentos with 100-character names', 'p2-raw-ten', 'a2033333-3333-4333-8333-333333333333', p2TenBentos],
+  ])('P2.1: raw SaveVendor creates a vendor with %s and stores the list exactly as the payload', async (_label, vendorId, commandId, menuItems) => {
+    await seedBase();
+    const create = await rawP07VendorArtifacts({
+      commandId, kind: 'SaveVendor', vendorId,
+      payload: { vendorId, name: 'Synthetic Bento Vendor', phone: '', note: '', status: 'active', menuItems },
+    });
+    await rawP07Batch(authedDb(operatorA), create).commit();
+    const [head, vendor] = await withAdmin(async db => Promise.all([
+      getDoc(doc(db, 'system/dataHead')),
+      getDoc(doc(db, `vendors/${vendorId}`)),
+    ]));
+    expect(head.data()).toMatchObject({ seq: 1, lastCommandId: commandId });
+    expect(vendor.data()?.menuItems).toEqual(menuItems);
+    expect(Object.keys(vendor.data() ?? {})).toHaveLength(11);
+  });
+
+  it('P2.2: raw SaveVendor updates a full list of ten 100-character bentos (add, delete, change a price) and turns an older 10-field vendor into 11 fields', async () => {
+    await seedBase();
+    await seedP07Vendor('p2-raw-full', { menuItems: p2TenBentos });
+    await seedP07Vendor('p2-raw-legacy');
+    const changed = [...p2TenBentos.slice(1, 9).map(item => ({ ...item, price: item.price + 5 })), p2Bento(8, 1_000_000), p2Bento(7, 1)];
+    expect(changed).toHaveLength(10);
+    const updateFull = await rawP07VendorArtifacts({
+      commandId: 'a2044444-4444-4444-8444-444444444444', kind: 'SaveVendor', vendorId: 'p2-raw-full',
+      payload: { vendorId: 'p2-raw-full', name: 'Synthetic Vendor', phone: '', note: '', status: 'active', menuItems: changed },
+    });
+    await rawP07Batch(authedDb(operatorA), updateFull).commit();
+    const shrink = await rawP07VendorArtifacts({
+      commandId: 'a2055555-5555-4555-8555-555555555555', kind: 'SaveVendor', vendorId: 'p2-raw-full',
+      payload: { vendorId: 'p2-raw-full', name: 'Synthetic Vendor', phone: '', note: '', status: 'active', menuItems: [changed[3]] },
+    });
+    await rawP07Batch(authedDb(operatorA), shrink).commit();
+    const upgradeLegacy = await rawP07VendorArtifacts({
+      commandId: 'a2066666-6666-4666-8666-666666666666', kind: 'SaveVendor', vendorId: 'p2-raw-legacy',
+      payload: { vendorId: 'p2-raw-legacy', name: 'Synthetic Vendor', phone: '', note: '', status: 'active', menuItems: [] },
+    });
+    await rawP07Batch(authedDb(operatorA), upgradeLegacy).commit();
+    const [head, full, legacy] = await withAdmin(async db => Promise.all([
+      getDoc(doc(db, 'system/dataHead')),
+      getDoc(doc(db, 'vendors/p2-raw-full')),
+      getDoc(doc(db, 'vendors/p2-raw-legacy')),
+    ]));
+    expect(head.data()).toMatchObject({ seq: 3, lastCommandId: upgradeLegacy.commandId });
+    expect(full.data()).toMatchObject({ revision: 3, menuItems: [changed[3]], lastCommandId: shrink.commandId });
+    expect(legacy.data()).toMatchObject({ revision: 2, menuItems: [] });
+    expect(Object.keys(legacy.data() ?? {})).toHaveLength(11);
+  });
+
+  it.each([
+    ['11 bentos', [...p2TenBentos, p2Bento(10)]],
+    ['an empty first bento name', [{ name: '', price: 90 }]],
+    ['a 101-character tenth bento name', [...p2TenBentos.slice(0, 9), { name: 'M'.repeat(101), price: 90 }]],
+    ['a non-string tenth bento name', [...p2TenBentos.slice(0, 9), { name: 90, price: 90 }]],
+    ['tenth bento price 0', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento', price: 0 }]],
+    ['tenth bento price 1,000,001', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento', price: 1_000_001 }]],
+    ['a decimal tenth bento price', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento', price: 89.5 }]],
+    ['a string tenth bento price', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento', price: '90' }]],
+    ['a tenth bento with an extra field', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento', price: 90, note: '' }]],
+    ['a tenth bento without a price', [...p2TenBentos.slice(0, 9), { name: 'Synthetic Bento' }]],
+    ['a tenth entry that is not a map', [...p2TenBentos.slice(0, 9), 'Synthetic Bento']],
+    ['a map instead of a list', { 0: { name: 'Synthetic Bento', price: 90 } }],
+    ['a missing menuItems', undefined],
+  ])('P2.3: raw SaveVendor create rejects %s atomically', async (_label, menuItems) => {
+    await seedBase();
+    const vendorId = 'p2-raw-invalid';
+    const payload: RawMap = { vendorId, name: 'Synthetic Vendor', phone: '', note: '', status: 'active' };
+    if (menuItems !== undefined) payload.menuItems = menuItems;
+    const artifacts = await rawP07VendorArtifacts({ commandId: 'a2077777-7777-4777-8777-777777777777', kind: 'SaveVendor', vendorId, payload });
+    await expectRawP07DeniedUnchanged(artifacts);
+  });
+
+  it.each([
+    ['create: an after list that differs from the payload', 'create', [{ name: 'Forged Bento', price: 90 }]],
+    ['create: an after without menuItems', 'create', undefined],
+    ['update: an after list that differs from the payload', 'update', [{ name: 'Forged Bento', price: 90 }]],
+    ['update: an after that drops menuItems', 'update', undefined],
+    ['update: 11 bentos on an existing full vendor', 'update-11', undefined],
+  ] as const)('P2.4: raw SaveVendor rejects %s atomically', async (_label, mode, afterItems) => {
+    await seedBase();
+    const vendorId = 'p2-raw-mismatch';
+    if (mode !== 'create') await seedP07Vendor(vendorId, { menuItems: p2TenBentos });
+    const menuItems = mode === 'update-11' ? [...p2TenBentos, p2Bento(10)] : [{ name: 'Synthetic Bento', price: 90 }];
+    const artifacts = await rawP07VendorArtifacts({
+      commandId: 'a2088888-8888-4888-8888-888888888888', kind: 'SaveVendor', vendorId,
+      payload: { vendorId, name: 'Synthetic Vendor', phone: '', note: '', status: 'active', menuItems },
+    });
+    if (mode !== 'update-11') {
+      if (afterItems === undefined) delete artifacts.targetAfter.menuItems;
+      else artifacts.targetAfter.menuItems = afterItems;
+      (artifacts.command.after as RawMap).vendor = artifacts.targetAfter;
+    }
+    await expectRawP07DeniedUnchanged(artifacts);
+  });
+
+  it('P2.5: raw RemoveVendor keeps a full bento list unchanged on the tombstone', async () => {
+    await seedBase();
+    await seedP07Vendor('p2-remove-full', { menuItems: p2TenBentos });
+    const remove = await rawP07VendorArtifacts({
+      commandId: 'a2099999-9999-4999-8999-999999999999', kind: 'RemoveVendor', vendorId: 'p2-remove-full', payload: {},
+    });
+    await rawP07Batch(authedDb(operatorA), remove).commit();
+    const vendor = await withAdmin(async db => (await getDoc(doc(db, 'vendors/p2-remove-full'))).data() as RawMap);
+    expect(vendor).toMatchObject({ deleted: true, revision: 2, menuItems: p2TenBentos });
+    expect(Object.keys(vendor)).toHaveLength(11);
+  });
+
+  it.each([
+    ['changes the list', 'full', (after: RawMap) => { after.menuItems = [p2Bento(0)]; }],
+    ['empties the list', 'full', (after: RawMap) => { after.menuItems = []; }],
+    ['drops the list', 'full', (after: RawMap) => { delete after.menuItems; }],
+    ['adds a list to an older 10-field vendor', 'legacy', (after: RawMap) => { after.menuItems = []; }],
+  ] as const)('P2.6: raw RemoveVendor rejects an after that %s atomically', async (_label, seed, patch) => {
+    await seedBase();
+    await seedP07Vendor('p2-remove-forged', seed === 'full' ? { menuItems: p2TenBentos } : {});
+    const artifacts = await rawP07VendorArtifacts({
+      commandId: 'a20aaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', kind: 'RemoveVendor', vendorId: 'p2-remove-forged', payload: {},
+    });
+    patch(artifacts.targetAfter);
+    (artifacts.command.after as RawMap).vendor = artifacts.targetAfter;
     await expectRawP07DeniedUnchanged(artifacts);
   });
 
@@ -2166,6 +2305,196 @@ describeWithEmulator('P05 production command repository and Rules', () => {
         inheritedFromDate: today, revision: 3,
       },
     });
+  });
+
+  it('P2.7: raw direct SetDayMenu (P07.8 shape) accepts an 11-field vendor with ten 100-character bentos', async () => {
+    await seedBase();
+    await seedP07Vendor('p07-menu-vendor', { menuItems: p2TenBentos });
+    const futureDay = shiftDate(today, 1);
+    const ensured = await repository(operatorA).commitCommand({
+      commandId: 'a20b1111-1111-4111-8111-111111111111',
+      kind: 'EnsureDay', leaseEpoch: 1,
+      targets: { dayId: futureDay }, expectedRevisions: { day: 0 }, payload: { businessDate: futureDay },
+    });
+    expect(ensured.ok, JSON.stringify(ensured)).toBe(true);
+    const artifacts = await rawP07DayArtifacts({
+      commandId: 'a20b2222-2222-4222-8222-222222222222',
+      kind: 'SetDayMenu',
+      dayId: futureDay,
+      payload: {
+        selectionDate: today,
+        itemName: p2TenBentos[9].name, price: p2TenBentos[9].price, vendorId: 'p07-menu-vendor',
+        vendorNameSnapshot: 'Synthetic Vendor', inheritedFromDate: null,
+      },
+    });
+    await rawP07Batch(authedDb(operatorA), artifacts).commit();
+    const day = await withAdmin(db => getDoc(doc(db, `days/${futureDay}`)));
+    expect(day.data()).toMatchObject({
+      revision: 2,
+      menu: { itemName: p2TenBentos[9].name, price: 1_000_000, vendorId: 'p07-menu-vendor', revision: 1 },
+    });
+  });
+
+  it('P2.8: raw inherited SetDayMenu (P07.9a worst day path) accepts an 11-field vendor with ten 100-character bentos', async () => {
+    await seedBase();
+    await seedP07Vendor('p05-vendor', { name: 'Synthetic Vendor', menuItems: p2TenBentos });
+    const futureDay = shiftDate(today, 1);
+    await seedP07Day(today, {
+      revision: 7,
+      menu: { ...menu, businessDate: today, revision: 3 },
+      openingCash: 20_000,
+      openedBy: operatorA.uid,
+      openedAt: serverTimestamp(),
+      totals: {
+        activeTransactionCount: 12, bentoCount: 9, otherMealCount: 3,
+        mealTotal: 1_200, retainedReceipts: 800, cashierIncome: 50, cashierExpense: 20, accountRefunds: 0,
+      },
+      lastSettlementRevision: 2,
+      status: 'reopened',
+    });
+    await seedP07Day(futureDay, {
+      revision: 4,
+      menu: {
+        ...menu, businessDate: futureDay, itemName: 'Direct Future Menu', price: 175, revision: 2,
+        inheritedFromDate: null,
+      },
+    });
+    const artifacts = await rawP07DayArtifacts({
+      commandId: 'a20c1111-1111-4111-8111-111111111111',
+      kind: 'SetDayMenu',
+      dayId: futureDay,
+      payload: {
+        selectionDate: today,
+        itemName: menu.itemName, price: menu.price, vendorId: menu.vendorId,
+        vendorNameSnapshot: menu.vendorNameSnapshot, inheritedFromDate: today,
+      },
+    });
+    await rawP07Batch(authedDb(operatorA), artifacts).commit();
+    const day = await withAdmin(db => getDoc(doc(db, `days/${futureDay}`)));
+    expect(day.data()).toMatchObject({
+      revision: 5,
+      menu: { itemName: menu.itemName, vendorId: menu.vendorId, inheritedFromDate: today, revision: 3 },
+    });
+  });
+
+  it.each([
+    ['11 bentos', { menuItems: [...p2TenBentos, p2Bento(10)] }],
+    ['menuItems that is not a list', { menuItems: 'Synthetic Bento' }],
+    ['an 11th field that is not menuItems', { extraField: [] }],
+  ])('P2.9: raw direct SetDayMenu rejects a stored vendor with %s atomically', async (_label, extra) => {
+    await seedBase();
+    await seedP07Day(today);
+    await withAdmin(db => setDoc(doc(db, 'vendors/p2-bad-vendor'), {
+      vendorId: 'p2-bad-vendor', name: 'Synthetic Vendor', phone: '', note: '', status: 'active', deleted: false,
+      createdAt: serverTimestamp(), revision: 1, lastCommandId: 'p07-synthetic-vendor-seed', updatedAt: serverTimestamp(),
+      ...extra,
+    }));
+    const artifacts = await rawP07DayArtifacts({
+      commandId: 'a20d1111-1111-4111-8111-111111111111',
+      kind: 'SetDayMenu',
+      dayId: today,
+      payload: {
+        selectionDate: today, itemName: 'Synthetic Bento', price: 90, vendorId: 'p2-bad-vendor',
+        vendorNameSnapshot: 'Synthetic Vendor', inheritedFromDate: null,
+      },
+    });
+    await expectRawP07DeniedUnchanged(artifacts);
+    // Control: the same day and payload with a legal 11-field vendor commits.
+    await seedP07Vendor('p2-good-vendor', { menuItems: [p2Bento(0)] });
+    const control = await rawP07DayArtifacts({
+      commandId: 'a20d2222-2222-4222-8222-222222222222',
+      kind: 'SetDayMenu',
+      dayId: today,
+      payload: {
+        selectionDate: today, itemName: 'Synthetic Bento', price: 90, vendorId: 'p2-good-vendor',
+        vendorNameSnapshot: 'Synthetic Vendor', inheritedFromDate: null,
+      },
+    });
+    await rawP07Batch(authedDb(operatorA), control).commit();
+  });
+
+  it('P2.10: commitCommand saves, edits and uses bento lists; older 10-field vendors are used, removed and upgraded; a payload without menuItems never reaches Firestore', async () => {
+    await seedBase();
+    const writer = repository(operatorA);
+    const vendorRead = async (vendorId: string) => withAdmin(async db => (await getDoc(doc(db, `vendors/${vendorId}`))).data() as RawMap);
+    await seedP07Vendor('p2-legacy-used');
+    await seedP07Vendor('p2-legacy-removed');
+
+    // Acceptance 1 and 5: create with ten 100-character bentos, then edit the list.
+    const created = await writer.commitCommand({
+      commandId: 'a20e1111-1111-4111-8111-111111111111', kind: 'SaveVendor', leaseEpoch: 1,
+      targets: { vendorId: 'p2-commit-full' }, expectedRevisions: { vendor: 0 },
+      payload: { vendorId: 'p2-commit-full', name: 'Synthetic Vendor', phone: '', note: '', status: 'active', menuItems: p2TenBentos },
+    });
+    expect(created.ok, JSON.stringify(created)).toBe(true);
+    expect((await vendorRead('p2-commit-full')).menuItems).toEqual(p2TenBentos);
+    const edited = [...p2TenBentos.slice(1).map(item => ({ ...item, price: Math.min(item.price + 1, 1_000_000) })), p2Bento(0, 75)];
+    const updated = await writer.commitCommand({
+      commandId: 'a20e2222-2222-4222-8222-222222222222', kind: 'SaveVendor', leaseEpoch: 1,
+      targets: { vendorId: 'p2-commit-full' }, expectedRevisions: { vendor: 1 },
+      payload: { vendorId: 'p2-commit-full', name: 'Synthetic Vendor', phone: '', note: '', status: 'active', menuItems: edited },
+    });
+    expect(updated.ok, JSON.stringify(updated)).toBe(true);
+    expect(await vendorRead('p2-commit-full')).toMatchObject({ revision: 2, menuItems: edited });
+    expect(await writer.readCommand('a20e2222-2222-4222-8222-222222222222')).toMatchObject({ kind: 'SaveVendor' });
+
+    // A payload without menuItems is INVALID_INPUT before any transaction.
+    const missingId = 'a20e3333-3333-4333-8333-333333333333';
+    const paths = ['system/dataHead', 'vendors/p2-commit-full', `commands/${missingId}`];
+    const unchanged = await capturePaths(paths);
+    const missing = await writer.commitCommand({
+      commandId: missingId, kind: 'SaveVendor', leaseEpoch: 1,
+      targets: { vendorId: 'p2-commit-full' }, expectedRevisions: { vendor: 2 },
+      payload: { vendorId: 'p2-commit-full', name: 'Synthetic Vendor', phone: '', note: '', status: 'active' },
+    } as never);
+    expect(missing).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+    expect(await capturePaths(paths)).toEqual(unchanged);
+
+    // Acceptance 3 and 5: SetDayMenu uses an 11-field vendor with ten bentos and an older 10-field vendor.
+    const ensured = await writer.commitCommand({
+      commandId: 'a20e4444-4444-4444-8444-444444444444', kind: 'EnsureDay', leaseEpoch: 1,
+      targets: { dayId: today }, expectedRevisions: { day: 0 }, payload: { businessDate: today },
+    });
+    expect(ensured.ok, JSON.stringify(ensured)).toBe(true);
+    const fullMenu = await writer.commitCommand({
+      commandId: 'a20e5555-5555-4555-8555-555555555555', kind: 'SetDayMenu', leaseEpoch: 1,
+      targets: { dayId: today }, expectedRevisions: { day: 1, headSeq: 3 },
+      payload: {
+        selectionDate: today, itemName: edited[0].name, price: edited[0].price,
+        vendorId: 'p2-commit-full', vendorNameSnapshot: 'Synthetic Vendor', inheritedFromDate: null,
+      },
+    });
+    expect(fullMenu.ok, JSON.stringify(fullMenu)).toBe(true);
+    const legacyMenu = await writer.commitCommand({
+      commandId: 'a20e6666-6666-4666-8666-666666666666', kind: 'SetDayMenu', leaseEpoch: 1,
+      targets: { dayId: today }, expectedRevisions: { day: 2, headSeq: 4 },
+      payload: {
+        selectionDate: today, itemName: 'Synthetic Bento', price: 90,
+        vendorId: 'p2-legacy-used', vendorNameSnapshot: 'Synthetic Vendor', inheritedFromDate: null,
+      },
+    });
+    expect(legacyMenu.ok, JSON.stringify(legacyMenu)).toBe(true);
+
+    // An older vendor is removed and stays 10 fields; another is saved and becomes 11 fields.
+    const removed = await writer.commitCommand({
+      commandId: 'a20e7777-7777-4777-8777-777777777777', kind: 'RemoveVendor', leaseEpoch: 1,
+      targets: { vendorId: 'p2-legacy-removed' }, expectedRevisions: { vendor: 1 }, payload: {},
+    });
+    expect(removed.ok, JSON.stringify(removed)).toBe(true);
+    const removedVendor = await vendorRead('p2-legacy-removed');
+    expect(removedVendor).toMatchObject({ deleted: true, revision: 2 });
+    expect(Object.keys(removedVendor)).toHaveLength(10);
+    const upgraded = await writer.commitCommand({
+      commandId: 'a20e8888-8888-4888-8888-888888888888', kind: 'SaveVendor', leaseEpoch: 1,
+      targets: { vendorId: 'p2-legacy-used' }, expectedRevisions: { vendor: 1 },
+      payload: { vendorId: 'p2-legacy-used', name: 'Synthetic Vendor', phone: '', note: '', status: 'active', menuItems: [] },
+    });
+    expect(upgraded.ok, JSON.stringify(upgraded)).toBe(true);
+    const upgradedVendor = await vendorRead('p2-legacy-used');
+    expect(upgradedVendor).toMatchObject({ revision: 2, menuItems: [] });
+    expect(Object.keys(upgradedVendor)).toHaveLength(11);
+    const head = await withAdmin(async db => (await getDoc(doc(db, 'system/dataHead'))).data());
+    expect(head).toMatchObject({ seq: 7, lastCommandId: 'a20e8888-8888-4888-8888-888888888888' });
   });
 
   // The complete source-day schema check runs on the dataHead write (headInheritedMenuSourceDay).
@@ -2453,7 +2782,7 @@ describeWithEmulator('P05 production command repository and Rules', () => {
       commandId: 'f7211111-1111-4111-8111-111111111111',
       kind: 'SaveVendor', leaseEpoch: 1, targets: { vendorId },
       expectedRevisions: { vendor: 0 },
-      payload: { vendorId, name: 'Synthetic Vendor', phone: '', note: '', status: 'active' },
+      payload: { vendorId, name: 'Synthetic Vendor', phone: '', note: '', status: 'active', menuItems: [] },
     });
     expect(vendorCreate.ok, JSON.stringify(vendorCreate)).toBe(true);
 
@@ -2500,14 +2829,14 @@ describeWithEmulator('P05 production command repository and Rules', () => {
       commandId: 'f7444444-4444-4444-8444-444444444444',
       kind: 'SaveVendor', leaseEpoch: 1, targets: { vendorId },
       expectedRevisions: { vendor: 1 },
-      payload: { vendorId, name: 'Renamed Vendor', phone: '', note: '', status: 'active' },
+      payload: { vendorId, name: 'Renamed Vendor', phone: '', note: '', status: 'active', menuItems: [] },
     });
     expect(rename.ok, JSON.stringify(rename)).toBe(true);
     const deactivate = await repository(operatorA).commitCommand({
       commandId: 'f7555555-5555-4555-8555-555555555555',
       kind: 'SaveVendor', leaseEpoch: 1, targets: { vendorId },
       expectedRevisions: { vendor: 2 },
-      payload: { vendorId, name: 'Renamed Vendor', phone: '', note: '', status: 'inactive' },
+      payload: { vendorId, name: 'Renamed Vendor', phone: '', note: '', status: 'inactive', menuItems: [] },
     });
     expect(deactivate.ok, JSON.stringify(deactivate)).toBe(true);
     const remove = await repository(operatorA).commitCommand({
@@ -2577,7 +2906,7 @@ describeWithEmulator('P05 production command repository and Rules', () => {
       commandId: 'f7d11111-1111-4111-8111-111111111111',
       kind: 'SaveVendor', leaseEpoch: 1, targets: { vendorId },
       expectedRevisions: { vendor: 0 },
-      payload: { vendorId, name: 'Synthetic Vendor', phone: '02-0000', note: 'synthetic', status: 'active' },
+      payload: { vendorId, name: 'Synthetic Vendor', phone: '02-0000', note: 'synthetic', status: 'active', menuItems: [] },
     });
     expect(created.ok, JSON.stringify(created)).toBe(true);
     const before = await withAdmin(async db => (await getDoc(doc(db, `vendors/${vendorId}`))).data() as RawMap);
@@ -2632,7 +2961,7 @@ describeWithEmulator('P05 production command repository and Rules', () => {
       commandId: 'f7d55555-5555-4555-8555-555555555555',
       kind: 'SaveVendor', leaseEpoch: 1, targets: { vendorId },
       expectedRevisions: { vendor: 2 },
-      payload: { vendorId, name: 'Back Again', phone: '', note: '', status: 'active' },
+      payload: { vendorId, name: 'Back Again', phone: '', note: '', status: 'active', menuItems: [] },
     });
     expect(edit).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
     const menuOnDeleted = await repository(operatorA).commitCommand({
@@ -2651,7 +2980,7 @@ describeWithEmulator('P05 production command repository and Rules', () => {
       commandId: 'f7d88888-8888-4888-8888-888888888888',
       kind: 'SaveVendor', leaseEpoch: 1, targets: { vendorId },
       expectedRevisions: { vendor: 0 },
-      payload: { vendorId, name: 'Reused Id', phone: '', note: '', status: 'active' },
+      payload: { vendorId, name: 'Reused Id', phone: '', note: '', status: 'active', menuItems: [] },
     });
     expect(reuse).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
     expect(reuse.ok ? '' : reuse.error.message).toContain('這個編號曾被使用（已刪除），請換一個');

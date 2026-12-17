@@ -55,8 +55,13 @@ interface Footprints {
   /** The top-level fields of the documents of each collection (the union over everything created): `indexCoverage.test.ts` checks that every one is indexed on purpose. */
   fields: Record<string, string[]>;
 }
-const PROFILES: Array<{ name: 'typical' | 'worst'; aliases?: (char: string) => string[] }> = [
-  { name: 'typical', aliases: char => [char.repeat(3)] },
+const PROFILES: Array<{
+  name: 'typical' | 'worst';
+  aliases?: (char: string) => string[];
+  bentos?: (char: string) => Array<{ name: string; price: number }>;
+}> = [
+  // P2: a typical vendor lists two bentos of four characters; the worst profile keeps the Rules' maximum (ten of 100 characters).
+  { name: 'typical', aliases: char => [char.repeat(3)], bentos: char => [{ name: `${char}腿便當`, price: 90 }, { name: `${char}排便當`, price: 85 }] },
   { name: 'worst' },
 ];
 
@@ -149,6 +154,7 @@ describeWithEmulator('P16e storage footprints: what each command adds to the dat
         get epoch() { return epoch; },
         backupPassword: 'p16e-storage-password',
         ...(profile.aliases ? { aliases: profile.aliases } : {}),
+        ...(profile.bentos ? { bentos: profile.bentos } : {}),
         read, id, ok, headSeq, revisions,
       };
       for (const step of buildKindSteps(deps)) {

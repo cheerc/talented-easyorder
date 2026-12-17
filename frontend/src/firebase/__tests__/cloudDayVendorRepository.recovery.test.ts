@@ -46,6 +46,7 @@ const intents: TestIntent[] = [
   { kind: 'save-vendor', input: {
     commandId: '10000000-0000-4000-8000-000000000002', leaseEpoch: 7,
     vendorId: 'vendor-a', expectedRevision: 0, name: '供應商', phone: '02-1234', note: '備註', status: 'active',
+    menuItems: [{ name: '雞腿便當', price: 90 }, { name: '排骨便當', price: 85 }],
   } },
   { kind: 'remove-vendor', input: {
     commandId: '10000000-0000-4000-8000-000000000003', leaseEpoch: 7,
@@ -72,7 +73,7 @@ function canonical(intent: TestIntent) {
     targets: { vendorId: intent.input.vendorId }, expectedRevisions: { vendor: intent.input.expectedRevision },
     payload: {
       vendorId: intent.input.vendorId, name: intent.input.name, phone: intent.input.phone,
-      note: intent.input.note, status: intent.input.status,
+      note: intent.input.note, status: intent.input.status, menuItems: intent.input.menuItems,
     },
   };
   if (intent.kind === 'remove-vendor') return {

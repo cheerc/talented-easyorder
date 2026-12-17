@@ -279,6 +279,42 @@ describe('cloud day/vendor repository mocked server reads', () => {
     await expect(repo().loadSnapshot()).rejects.toMatchObject({ code: 'UNSUPPORTED_SCHEMA', message: plainMessage() });
   });
 
+  it('P2: reads a vendor bento list, and an older vendor document without one as an empty list', async () => {
+    const tenBentos = Array.from({ length: 10 }, (_item, index) => ({ name: `${index}${'便'.repeat(99)}`, price: index + 1 }));
+    setupReadMocks({
+      vendors: [
+        document('vendor-listed', validVendor('vendor-listed', { menuItems: [{ name: '雞腿便當', price: 90 }, { name: '排骨便當', price: 85 }] })),
+        document('vendor-max', validVendor('vendor-max', { menuItems: tenBentos })),
+        document('vendor-old', validVendor('vendor-old')),
+        document('vendor-zero', validVendor('vendor-zero', { menuItems: [] })),
+      ],
+    });
+
+    const result = await repo().loadSnapshot();
+
+    expect(Object.fromEntries(result.vendors.map(item => [item.vendorId, item.menuItems]))).toEqual({
+      'vendor-listed': [{ name: '雞腿便當', price: 90 }, { name: '排骨便當', price: 85 }],
+      'vendor-max': tenBentos,
+      'vendor-old': [],
+      'vendor-zero': [],
+    });
+  });
+
+  it.each([
+    ['an eleventh bento', Array.from({ length: 11 }, (_item, index) => ({ name: `便當${index}`, price: 90 }))],
+    ['an empty name', [{ name: '', price: 90 }]],
+    ['a 101-character name', [{ name: 'n'.repeat(101), price: 90 }]],
+    ['a zero price', [{ name: '雞腿', price: 0 }]],
+    ['a price over 1,000,000', [{ name: '雞腿', price: 1_000_001 }]],
+    ['a fractional price', [{ name: '雞腿', price: 1.5 }]],
+    ['an extra bento field', [{ name: '雞腿', price: 90, note: '' }]],
+    ['a list that is not a list', { name: '雞腿', price: 90 }],
+  ])('P2: fails closed on a vendor whose bento list has %s', async (_label, menuItems) => {
+    setupReadMocks({ vendors: [document('vendor-bad', validVendor('vendor-bad', { menuItems }))] });
+
+    await expect(repo().loadSnapshot()).rejects.toMatchObject({ code: 'UNSUPPORTED_SCHEMA', message: plainMessage() });
+  });
+
   it('distinguishes an exhausted 500-vendor collection from a 501-document overflow probe', async () => {
     const vendors = Array.from({ length: 500 }, (_, index) => {
       const id = `vendor-${String(index).padStart(3, '0')}`;

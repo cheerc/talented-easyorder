@@ -162,9 +162,20 @@ test.describe('P07 Cloud day vendors', () => {
     const vendorForm = main.getByRole('form', { name: '新增供應商' });
     await vendorForm.getByLabel('供應商編號').fill('p07-ui-vendor-e2e');
     await vendorForm.getByLabel('供應商名稱').fill('P07 測試供應商');
+    // P2: the vendor is created with two bentos.
+    await vendorForm.getByRole('button', { name: '新增便當' }).click();
+    await vendorForm.getByLabel('第 1 道便當名稱').fill('雞腿便當');
+    await vendorForm.getByLabel('第 1 道便當價格').fill('90');
+    await vendorForm.getByRole('button', { name: '新增便當' }).click();
+    await vendorForm.getByLabel('第 2 道便當名稱').fill('排骨便當');
+    await vendorForm.getByLabel('第 2 道便當價格').fill('85');
     await vendorForm.getByRole('button', { name: '建立供應商' }).click();
     const vendorRow = page.getByTestId('cloud-vendor-row-p07-ui-vendor-e2e');
     await expect(vendorRow).toContainText('P07 測試供應商');
+    await expect(vendorRow).toContainText('雞腿便當 $90、排骨便當 $85');
+    expect(await readAdminDocument('vendors', 'p07-ui-vendor-e2e')).toMatchObject({
+      menuItems: [{ name: '雞腿便當', price: 90 }, { name: '排骨便當', price: 85 }],
+    });
     await settings(page, '菜單與開帳');
 
     await menuForm.getByLabel('菜單名稱').fill('P07 測試餐盒');
