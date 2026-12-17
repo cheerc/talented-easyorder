@@ -628,7 +628,12 @@ describeWithEmulator('P14 cloud backup', () => {
               'name', 'phone', 'note', 'status', 'menuItems', 'revision', 'lastCommandId', 'updatedAt'
             ])`, `            && true`);
     void lets;
-    const variants: Array<[string, string]> = [['G', fix2], ['P G-beforeEq', noBeforeEq(fix2)], ['P2 G-afterEq', noAfterEq(fix2)], ['Q G-shortcut', noShortcut(fix2)], ['R G-beforeCore', noBeforeCore(fix2)], ['S G-saveDiff', noDiff(fix2)]];
+    const final = noBeforeCore(fix2);
+    const pad = (text: string, n: number) => swap(text, `      allow update: if request.resource.data.lastCommandId is string
+        && vendorUpdateCommand(`, `      allow update: if ${'1 == 1 && '.repeat(n)}request.resource.data.lastCommandId is string
+        && vendorUpdateCommand(`);
+    void noBeforeEq; void noAfterEq; void noShortcut; void noDiff;
+    const variants: Array<[string, string]> = [0, 10, 20, 30, 40, 60, 80].map(n => [`final +${n}`, pad(final, n)]);
     const items = (count: number, length = 100) => Array.from({ length: count }, (_item, index) => ({ name: `${index}${'便'.repeat(length - 1)}`, price: index === 9 ? 1_000_000 : 90 + index }));
     const user = { uid: operator.uid, email: operator.email, emailVerified: true, providerData: [{ providerId: 'google.com' }] } as unknown as User;
     for (const [variantIndex, [label, rules]] of variants.entries()) {
