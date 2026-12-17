@@ -589,12 +589,34 @@ describeWithEmulator('P14 cloud backup', () => {
         && validVendor(request.resource.data, vendorId)`, `        && validVendorCore(resource.data, vendorId)
         && validVendorUpdate(request.resource.data, resource.data, vendorId)`);
     const fix2 = swap(fix1, `      return item is map && item.size() == 2`, `      return item.size() == 2`);
-    const fix3 = swap(swap(fix1, `          || validVendorMenuItems(vendor.menuItems));
-    }`, `          || true);
-    }`), `        && command.payload.menuItems is list
-        && vendorAfter.menuItems == command.payload.menuItems`, `        && validVendorMenuItems(command.payload.menuItems)
-        && vendorAfter.menuItems == command.payload.menuItems`);
-    const variants: Array<[string, string]> = [['F unchanged-items equality', fix1], ['G F + no item-is-map', fix2], ['I F + items checked at command leaf', fix3]];
+    const lets = (text: string) => swap(swap(text, `      return items is list && items.size() <= 10
+        && (items.size() <= 0 || validVendorMenuItem(items[0]))
+        && (items.size() <= 1 || validVendorMenuItem(items[1]))
+        && (items.size() <= 2 || validVendorMenuItem(items[2]))
+        && (items.size() <= 3 || validVendorMenuItem(items[3]))
+        && (items.size() <= 4 || validVendorMenuItem(items[4]))
+        && (items.size() <= 5 || validVendorMenuItem(items[5]))
+        && (items.size() <= 6 || validVendorMenuItem(items[6]))
+        && (items.size() <= 7 || validVendorMenuItem(items[7]))
+        && (items.size() <= 8 || validVendorMenuItem(items[8]))
+        && (items.size() <= 9 || validVendorMenuItem(items[9]));`, `      let n = items.size();
+      return items is list && n <= 10
+        && (n <= 0 || validVendorMenuItem(items[0]))
+        && (n <= 1 || validVendorMenuItem(items[1]))
+        && (n <= 2 || validVendorMenuItem(items[2]))
+        && (n <= 3 || validVendorMenuItem(items[3]))
+        && (n <= 4 || validVendorMenuItem(items[4]))
+        && (n <= 5 || validVendorMenuItem(items[5]))
+        && (n <= 6 || validVendorMenuItem(items[6]))
+        && (n <= 7 || validVendorMenuItem(items[7]))
+        && (n <= 8 || validVendorMenuItem(items[8]))
+        && (n <= 9 || validVendorMenuItem(items[9]));`), `        && item.name is string && item.name.size() >= 1 && item.name.size() <= 100
+        && item.price is int && item.price >= 1 && item.price <= 1000000;`, `        && item.name is string && nameSize >= 1 && nameSize <= 100
+        && item.price is int && item.price >= 1 && item.price <= 1000000;`).replace(`    function validVendorMenuItem(item) {
+`, `    function validVendorMenuItem(item) {
+      let nameSize = item.name.size();
+`);
+    const variants: Array<[string, string]> = [['G F + no item-is-map', fix2], ['H G + lets', lets(fix2)], ['K F + lets (keeps is map)', lets(fix1)]];
     const items = (count: number, length = 100) => Array.from({ length: count }, (_item, index) => ({ name: `${index}${'便'.repeat(length - 1)}`, price: index === 9 ? 1_000_000 : 90 + index }));
     const user = { uid: operator.uid, email: operator.email, emailVerified: true, providerData: [{ providerId: 'google.com' }] } as unknown as User;
     for (const [variantIndex, [label, rules]] of variants.entries()) {
@@ -612,7 +634,7 @@ describeWithEmulator('P14 cloud backup', () => {
         results.push(`remove10=${(await writer.commitCommand({ commandId: id(), kind: 'RemoveVendor', leaseEpoch: 7, targets: { vendorId: 'c-10' }, expectedRevisions: { vendor: 1 }, payload: {} } as never)).ok}`);
         await save('u-10', 0, items(10));
         results.push(`saveSame10=${(await save('u-10', 1, items(10), 'Renamed')).ok}`);
-        for (const count of [8, 9, 10]) {
+        for (const count of [9, 10]) {
           await save(`x-${count}`, 0, items(1, 4));
           results.push(`save1to${count}=${(await save(`x-${count}`, 1, items(count))).ok}`);
         }
