@@ -49,7 +49,7 @@ const intents: TestIntent[] = [
   } },
   { kind: 'remove-vendor', input: {
     commandId: '10000000-0000-4000-8000-000000000003', leaseEpoch: 7,
-    vendorId: 'vendor-a', expectedRevision: 4, reason: '停止合作',
+    vendorId: 'vendor-a', expectedRevision: 4,
   } },
   { kind: 'set-day-menu', input: {
     commandId: '10000000-0000-4000-8000-000000000004', leaseEpoch: 7,
@@ -78,7 +78,7 @@ function canonical(intent: TestIntent) {
   if (intent.kind === 'remove-vendor') return {
     commandId: intent.input.commandId, kind: 'RemoveVendor', leaseEpoch: intent.input.leaseEpoch,
     targets: { vendorId: intent.input.vendorId }, expectedRevisions: { vendor: intent.input.expectedRevision },
-    payload: { reason: intent.input.reason },
+    payload: {},
   };
   if (intent.kind === 'set-day-menu') return {
     commandId: intent.input.commandId, kind: 'SetDayMenu', leaseEpoch: intent.input.leaseEpoch,

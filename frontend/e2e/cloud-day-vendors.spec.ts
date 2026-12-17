@@ -287,17 +287,13 @@ test.describe('P07 Cloud day vendors', () => {
     });
 
     await page.keyboard.press('F4');
+    // P1：今日菜單正在使用的供應商也能直接刪除，不必先停用、不需理由。
     const oldVendorRow = page.getByTestId(`cloud-vendor-row-${oldVendorId}`);
-    await oldVendorRow.getByRole('button', { name: '編輯／停用／恢復' }).click();
-    const editVendorForm = main.getByRole('form', { name: `編輯供應商 ${oldVendorId}` });
-    await editVendorForm.getByLabel('狀態').selectOption('inactive');
-    await editVendorForm.getByRole('button', { name: '儲存供應商' }).click();
-    const inactiveVendorRow = page.getByTestId(`cloud-vendor-row-${oldVendorId}`);
-    await expect(inactiveVendorRow).toContainText('已停用');
-    await inactiveVendorRow.getByRole('button', { name: '移除' }).click();
-    const removeForm = inactiveVendorRow.getByRole('form', { name: `移除供應商 ${oldVendorId}` });
-    await removeForm.getByLabel(/移除原因/).fill('已確認結束合作');
-    await removeForm.getByRole('button', { name: '確認移除' }).click();
+    await expect(oldVendorRow.getByRole('button')).toHaveText(['編輯', '刪除']);
+    await oldVendorRow.getByRole('button', { name: '刪除' }).click();
+    const deleteDialog = page.getByRole('dialog', { name: '刪除供應商' });
+    await expect(deleteDialog).toContainText(`刪除 昨日供應商快照（${oldVendorId}）？刪除後不能復原，編號也不能再用。`);
+    await deleteDialog.getByRole('button', { name: '刪除供應商' }).click();
     await expect(page.getByTestId(`cloud-vendor-row-${oldVendorId}`)).toHaveCount(0);
     await settings(page, '菜單與開帳');
 
@@ -343,7 +339,7 @@ test.describe('P07 Cloud day vendors', () => {
     expect(await readAdminDocument('vendors', oldVendorId)).toMatchObject({
       vendorId: oldVendorId,
       name: '昨日供應商快照',
-      status: 'inactive',
+      status: 'active',
       deleted: true,
     });
     expect(await readAdminDocument('vendors', newVendorId)).toMatchObject({
@@ -367,7 +363,7 @@ test.describe('P07 Cloud day vendors', () => {
     });
 
     const commands = (await listAdminDocuments('commands')).sort((left, right) => Number(left.seq) - Number(right.seq));
-    expect(commands.map(command => command.seq)).toEqual(Array.from({ length: 13 }, (_, index) => index + 1));
+    expect(commands.map(command => command.seq)).toEqual(Array.from({ length: 12 }, (_, index) => index + 1));
     expect(commands.find(command => command.kind === 'EnsureDay' && (command.targets as Record<string, unknown>).dayId === previousDate)).toMatchObject({
       kind: 'EnsureDay',
       actor: { uid: operatorUid },
@@ -382,9 +378,10 @@ test.describe('P07 Cloud day vendors', () => {
     });
     expect(commands.find(command => command.kind === 'RemoveVendor')).toMatchObject({
       kind: 'RemoveVendor',
-      reason: '已確認結束合作',
-      payload: { reason: '已確認結束合作' },
-      after: { vendor: { vendorId: oldVendorId, status: 'inactive', deleted: true } },
+      reason: null,
+      payload: {},
+      before: { vendor: { vendorId: oldVendorId, status: 'active', deleted: false } },
+      after: { vendor: { vendorId: oldVendorId, status: 'active', deleted: true } },
     });
     expect(commands.filter(command => command.kind === 'SetOpeningCash').map(command => (command.payload as Record<string, unknown>).openingCash))
       .toEqual([0, 20_000]);
@@ -403,6 +400,6 @@ test.describe('P07 Cloud day vendors', () => {
       after: { day: { openingCash: 20_000, openedBy: operatorUid, openedAt: firstOpening?.openedAt } },
     });
     const finalHead = await readAdminDocument('system', 'dataHead');
-    expect(finalHead).toMatchObject({ seq: 13, lastCommandId: commands.at(-1)?.commandId });
+    expect(finalHead).toMatchObject({ seq: 12, lastCommandId: commands.at(-1)?.commandId });
   });
 });

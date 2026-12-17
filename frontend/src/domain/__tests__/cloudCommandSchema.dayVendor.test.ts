@@ -5,6 +5,7 @@ import {
   decodeEnabledCommandDoc,
   fingerprintCommandInput,
   normalizeEnabledCommandInput,
+  normalizeStoredCommandInput,
   sameCommandSemantics,
 } from '../cloudCommandSchema';
 
@@ -133,13 +134,19 @@ function dayReceipt(kind: 'SetDayMenu' | 'SetOpeningCash') {
   });
 }
 
-function vendorReceipt(kind: 'SaveVendor' | 'RemoveVendor') {
+/**
+ * P1 直接刪除：新的 RemoveVendor 沒有理由（payload `{}`、receipt reason null），使用中或已停用都可刪、狀態不變。
+ * `legacy` 是升級前已存在資料與備份裡的舊形狀（payload `{reason}`、receipt reason 相同、刪除前已停用）。
+ */
+function vendorReceipt(kind: 'SaveVendor' | 'RemoveVendor', options: { legacy?: boolean; status?: 'active' | 'inactive' } = {}) {
   const createdAt = timestamp('2024-06-01T03:00:00.000Z');
+  const legacy = options.legacy ?? false;
+  const removeStatus = legacy ? 'inactive' : (options.status ?? 'active');
   const payload = kind === 'SaveVendor'
     ? { vendorId: 'vendor-001', name: 'Fresh Produce', phone: '', note: '', status: 'active' }
-    : { reason: '停止供貨' };
+    : legacy ? { reason: '停止供貨' } : {};
   const beforeVendor = kind === 'SaveVendor' ? null : {
-    vendorId: 'vendor-001', name: 'Fresh Produce', phone: '02-1234', note: '冷藏配送', status: 'inactive',
+    vendorId: 'vendor-001', name: 'Fresh Produce', phone: '02-1234', note: '冷藏配送', status: removeStatus,
     deleted: false, createdAt, revision: 4, lastCommandId: priorCommandId, updatedAt: historicalPreviousUpdate,
   };
   const afterVendor = kind === 'SaveVendor'
@@ -148,7 +155,7 @@ function vendorReceipt(kind: 'SaveVendor' | 'RemoveVendor') {
       createdAt: historicalCommit, revision: 1, lastCommandId: commandId, updatedAt: historicalCommit,
     }
     : {
-      vendorId: 'vendor-001', name: 'Fresh Produce', phone: '02-1234', note: '冷藏配送', status: 'inactive',
+      vendorId: 'vendor-001', name: 'Fresh Produce', phone: '02-1234', note: '冷藏配送', status: removeStatus,
       deleted: true, createdAt, revision: 5, lastCommandId: commandId, updatedAt: historicalCommit,
     };
   return commonReceipt({
@@ -158,7 +165,7 @@ function vendorReceipt(kind: 'SaveVendor' | 'RemoveVendor') {
     targets: { vendorId: 'vendor-001' },
     expectedRevisions: { vendor: kind === 'SaveVendor' ? 0 : 4 },
     payload,
-    reason: kind === 'RemoveVendor' ? '停止供貨' : null,
+    reason: kind === 'RemoveVendor' && legacy ? '停止供貨' : null,
     before: {
       head: receiptHead(50, priorCommandId, historicalPreviousUpdate),
       vendor: beforeVendor,
@@ -188,18 +195,18 @@ function saveVendor(overrides: Record<string, unknown> = {}) {
 function removeVendor(overrides: {
   vendorId?: string;
   expectedRevision?: number;
-  reason?: string;
+  payload?: Record<string, unknown>;
   targetExtras?: Record<string, unknown>;
   revisionExtras?: Record<string, unknown>;
 } = {}) {
-  const { vendorId = 'vendor-001', expectedRevision = 4, reason = '停止供貨', targetExtras, revisionExtras } = overrides;
+  const { vendorId = 'vendor-001', expectedRevision = 4, payload = {}, targetExtras, revisionExtras } = overrides;
   return {
     commandId,
     kind: 'RemoveVendor',
     leaseEpoch: 1,
     targets: { vendorId, ...targetExtras },
     expectedRevisions: { vendor: expectedRevision, ...revisionExtras },
-    payload: { reason },
+    payload,
   };
 }
 
@@ -264,10 +271,10 @@ describe('day and vendor command input contract', () => {
       expectedRevisions: { vendor: 0 },
       payload: { vendorId: 'vendor-001', name: ' ', phone: '  ', note: '\t', status: 'active' },
     });
-    expect(normalizeEnabledCommandInput(removeVendor({ reason: ' ' }))).toMatchObject({
+    expect(normalizeEnabledCommandInput(removeVendor())).toMatchObject({
       kind: 'RemoveVendor',
       expectedRevisions: { vendor: 4 },
-      payload: { reason: ' ' },
+      payload: {},
     });
     expect(normalizeEnabledCommandInput(setDayMenu())).toMatchObject({
       kind: 'SetDayMenu',
@@ -345,15 +352,36 @@ describe('day and vendor command input contract', () => {
     })).toThrow();
   });
 
-  it('requires a literal removal reason and an existing vendor revision', () => {
-    expect(() => normalizeEnabledCommandInput(removeVendor({ reason: '' }))).toThrow();
-    expect(() => normalizeEnabledCommandInput(removeVendor({ reason: 'r'.repeat(501) }))).toThrow();
-    expect(normalizeEnabledCommandInput(removeVendor({ reason: 'r'.repeat(500) }))).toMatchObject({
-      payload: { reason: 'r'.repeat(500) },
-    });
+  it('P1: new RemoveVendor input has no reason (payload {}) and needs an existing vendor revision', () => {
+    expect(normalizeEnabledCommandInput(removeVendor()).payload).toEqual({});
+    // The old shape `{reason}` is refused before any transaction (plan R12, acceptance 5).
+    for (const payload of [{ reason: '停止供貨' }, { reason: '' }, { reason: 'r'.repeat(500) }, { note: 'x' }]) {
+      expect(() => normalizeEnabledCommandInput(removeVendor({ payload })), JSON.stringify(payload)).toThrow();
+    }
     expect(() => normalizeEnabledCommandInput(removeVendor({ expectedRevision: 0 }))).toThrow();
     expect(() => normalizeEnabledCommandInput(removeVendor({ expectedRevision: -1 }))).toThrow();
     expect(() => normalizeEnabledCommandInput(removeVendor({ expectedRevision: 1.5 }))).toThrow();
+  });
+
+  it('P1: stored-command normalization also accepts the legacy RemoveVendor reason without changing the payload', () => {
+    expect(normalizeStoredCommandInput(removeVendor()).payload).toEqual({});
+    expect(normalizeStoredCommandInput(removeVendor({ payload: { reason: '停止供貨' } })).payload).toEqual({ reason: '停止供貨' });
+    expect(normalizeStoredCommandInput(removeVendor({ payload: { reason: 'r'.repeat(500) } })).payload).toEqual({ reason: 'r'.repeat(500) });
+    for (const payload of [{ reason: '' }, { reason: 'r'.repeat(501) }, { reason: 1 }, { reason: 'ok', extra: true }, { note: 'x' }]) {
+      expect(() => normalizeStoredCommandInput(removeVendor({ payload })), JSON.stringify(payload)).toThrow();
+    }
+    expect(() => normalizeStoredCommandInput(removeVendor({ expectedRevision: 0 }))).toThrow();
+    // Every other kind is normalized exactly as a new input.
+    expect(normalizeStoredCommandInput(setDayMenu())).toEqual(normalizeEnabledCommandInput(setDayMenu()));
+    expect(() => normalizeStoredCommandInput(saveVendor({ unexpected: true }))).toThrow();
+  });
+
+  it('P1: a new RemoveVendor and a legacy one with the same target are different commands', async () => {
+    const fresh = normalizeEnabledCommandInput(removeVendor());
+    const legacy = normalizeStoredCommandInput(removeVendor({ payload: { reason: '停止供貨' } }));
+    expect(sameCommandSemantics(fresh, removeVendor())).toBe(true);
+    expect(sameCommandSemantics(fresh, removeVendor({ payload: { reason: '停止供貨' } }))).toBe(false);
+    expect(await fingerprintCommandInput(fresh)).not.toBe(await fingerprintCommandInput(legacy));
   });
 
   it('rejects target, revision, and payload keys outside each frozen shape', () => {
@@ -361,6 +389,7 @@ describe('day and vendor command input contract', () => {
     expect(() => normalizeEnabledCommandInput({ ...saveVendor(), expectedRevisions: { vendor: 0, day: 0 } })).toThrow();
     expect(() => normalizeEnabledCommandInput(saveVendor({ unexpected: true }))).toThrow();
     expect(() => normalizeEnabledCommandInput(removeVendor({ targetExtras: { dayId: '2026-10-15' } }))).toThrow();
+    expect(() => normalizeEnabledCommandInput(removeVendor({ payload: { extra: true } }))).toThrow();
     expect(() => normalizeEnabledCommandInput(removeVendor({ revisionExtras: { headSeq: 38 } }))).toThrow();
     expect(() => normalizeEnabledCommandInput({ ...setDayMenu(), targets: { dayId: '2026-10-16', vendorId: 'vendor-001' } })).toThrow();
     expect(() => normalizeEnabledCommandInput(setDayMenu({ revisionExtras: { vendor: 2 } }))).toThrow();
@@ -423,6 +452,8 @@ describe('day and vendor command input contract', () => {
     for (const receipt of [
       vendorReceipt('SaveVendor'),
       vendorReceipt('RemoveVendor'),
+      vendorReceipt('RemoveVendor', { status: 'inactive' }),
+      vendorReceipt('RemoveVendor', { legacy: true }),
       dayReceipt('SetDayMenu'),
       dayReceipt('SetOpeningCash'),
     ]) {
@@ -460,12 +491,42 @@ describe('day and vendor command input contract', () => {
     expect(() => decodeEnabledCommandDoc(tamperedReceipt)).toThrow();
   });
 
-  it('requires RemoveVendor receipt envelope reason to exactly match its frozen payload reason', () => {
-    const receipt = vendorReceipt('RemoveVendor');
-    expect(receipt.reason).toBe(receipt.payload.reason);
+  it('P1: a legacy RemoveVendor receipt still needs its envelope reason to match the payload reason', () => {
+    const receipt = vendorReceipt('RemoveVendor', { legacy: true });
+    expect(receipt.reason).toBe((receipt.payload as { reason: string }).reason);
     for (const reason of [null, '', '不同原因', 'r'.repeat(501)]) {
-      expect(() => decodeEnabledCommandDoc({ ...receipt, reason })).toThrow();
+      expect(() => decodeEnabledCommandDoc({ ...receipt, reason }), String(reason)).toThrow();
     }
+  });
+
+  it('P1: a new RemoveVendor receipt has a null envelope reason and keeps every vendor field but deleted', () => {
+    for (const status of ['active', 'inactive'] as const) {
+      const receipt = vendorReceipt('RemoveVendor', { status });
+      expect(decodeEnabledCommandDoc(receipt).kind).toBe('RemoveVendor');
+      for (const reason of ['停止供貨', '']) {
+        expect(() => decodeEnabledCommandDoc({ ...receipt, reason }), `${status} reason ${reason}`).toThrow();
+      }
+      const after = receipt.after.vendor as Record<string, unknown>;
+      const forged = (patch: Record<string, unknown>) => ({ ...receipt, after: { ...receipt.after, vendor: { ...after, ...patch } } });
+      for (const patch of [
+        { name: 'Renamed' }, { phone: '09' }, { note: '改' }, { deleted: false },
+        { status: status === 'active' ? 'inactive' : 'active' }, { revision: 6 },
+      ]) {
+        expect(() => decodeEnabledCommandDoc(forged(patch)), `${status} ${JSON.stringify(patch)}`).toThrow();
+      }
+      const before = receipt.before.vendor as Record<string, unknown>;
+      expect(() => decodeEnabledCommandDoc({ ...receipt, before: { ...receipt.before, vendor: { ...before, deleted: true } } })).toThrow();
+    }
+    // A legacy receipt removed an inactive vendor; a legacy reason on an active vendor is not a stored shape.
+    const legacy = vendorReceipt('RemoveVendor', { legacy: true });
+    const legacyBefore = legacy.before.vendor as Record<string, unknown>;
+    const legacyAfter = legacy.after.vendor as Record<string, unknown>;
+    expect(() => decodeEnabledCommandDoc({ ...legacy, after: { ...legacy.after, vendor: { ...legacyAfter, name: 'Renamed' } } })).toThrow();
+    expect(() => decodeEnabledCommandDoc({ ...legacy,
+      before: { ...legacy.before, vendor: { ...legacyBefore, status: 'active' } },
+      after: { ...legacy.after, vendor: { ...legacyAfter, status: 'active' } } })).toThrow();
+    // New shape with a payload reason but a null envelope reason.
+    expect(() => decodeEnabledCommandDoc({ ...vendorReceipt('RemoveVendor'), payload: { reason: '停止供貨' } })).toThrow();
   });
 });
 

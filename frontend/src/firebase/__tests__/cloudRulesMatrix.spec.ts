@@ -352,10 +352,11 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
       payload: { vendorId: bigVendorGone, name: text('廠', 100), phone: '', note: '', status: 'active' } }));
     await commit('SaveVendor', async commandId => writer.commitCommand({ commandId, kind: 'SaveVendor', leaseEpoch: EPOCH,
       targets: { vendorId: bigVendorGone }, expectedRevisions: { vendor: (await read(`vendors/${bigVendorGone}`)).revision },
-      payload: { vendorId: bigVendorGone, name: text('廠', 100), phone: text('8', 100), note: text('停', 500), status: 'inactive' } }));
+      payload: { vendorId: bigVendorGone, name: text('廠', 100), phone: text('8', 100), note: text('停', 500), status: 'active' } }));
+    // P1: RemoveVendor carries no free text any more; the largest one deletes the vendor with the longest name, phone and note.
     await commit('RemoveVendor', async commandId => writer.commitCommand({ commandId, kind: 'RemoveVendor', leaseEpoch: EPOCH,
       targets: { vendorId: bigVendorGone }, expectedRevisions: { vendor: (await read(`vendors/${bigVendorGone}`)).revision },
-      payload: { reason: text('除', 500) } }));
+      payload: {} }));
     await commit('SetDayMenu', async commandId => writer.commitCommand({ commandId, kind: 'SetDayMenu', leaseEpoch: EPOCH, targets: { dayId: today },
       expectedRevisions: { day: await dayRevision(), headSeq: await headSeq() },
       payload: { selectionDate: today, itemName: text('菜', 100), price: 90, vendorId: bigVendor, vendorNameSnapshot: text('商', 100), inheritedFromDate: null } }));
@@ -686,6 +687,164 @@ describeWithEmulator('P16b Rules matrix on the real firestore.rules', () => {
         });
       }
     }, 300_000);
+  });
+
+  // P1 RemoveVendor (vendor plan §5.1, acceptance 1–3): a vendor in use or an inactive one is deleted directly, with no reason.
+  // Each refusal changes one thing in a batch the production writer produced; the unchanged batch is accepted last.
+  describe('P1 RemoveVendor', () => {
+    const makeVendor = async (vendorId: string, status: 'active' | 'inactive') => {
+      await restoreBase();
+      ok(await writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: EPOCH, targets: { vendorId },
+        expectedRevisions: { vendor: 0 }, payload: { vendorId, name: `P1 ${vendorId}`, phone: '02-0000', note: 'synthetic', status: 'active' } }), `vendor ${vendorId}`);
+      if (status === 'inactive') {
+        ok(await writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: EPOCH, targets: { vendorId },
+          expectedRevisions: { vendor: 1 }, payload: { vendorId, name: `P1 ${vendorId}`, phone: '02-0000', note: 'synthetic', status: 'inactive' } }), `inactive ${vendorId}`);
+      }
+    };
+    const removeInput = async (vendorId: string) => ({
+      commandId: id(), kind: 'RemoveVendor' as const, leaseEpoch: EPOCH, targets: { vendorId },
+      expectedRevisions: { vendor: (await read(`vendors/${vendorId}`)).revision }, payload: {},
+    });
+    /** `stored` is what the vendor document holds when the batch is sent; `forged` changes the after alone. */
+    const variant = (writes: CapturedWrite[], change: { stored?: DocumentData; forged?: DocumentData; command?: DocumentData; payload?: DocumentData }) =>
+      writes.map(write => {
+        if (write.path.startsWith('vendors/')) return { ...write, data: { ...write.data, ...change.stored, ...change.forged } };
+        if (write.path.startsWith('commands/')) {
+          const data = write.data as { before: { vendor: DocumentData }; after: { vendor: DocumentData }; payload: DocumentData };
+          return { ...write, data: { ...data, ...change.command,
+            before: { ...data.before, vendor: { ...data.before.vendor, ...change.stored } },
+            after: { ...data.after, vendor: { ...data.after.vendor, ...change.stored, ...change.forged } },
+            payload: { ...data.payload, ...change.payload } } };
+        }
+        return write;
+      });
+    const deniedWith = async (label: string, vendorId: string, writes: CapturedWrite[], stored: DocumentData = {}) => {
+      const original = (await adminData(`vendors/${vendorId}`))!;
+      await admin(db => updateDoc(doc(db, `vendors/${vendorId}`), stored));
+      try {
+        await assertDenied(replayBatch(sdk, dbFor(OP), writes), `RemoveVendor ${label}`);
+      } finally {
+        await admin(db => setDoc(doc(db, `vendors/${vendorId}`), original));
+      }
+    };
+
+    it('P1.4: deletes an active vendor and an inactive vendor without a reason; only deleted changes and the status stays', async () => {
+      const active = uuid(900_060); const inactive = uuid(900_061);
+      await makeVendor(active, 'active');
+      await makeVendor(inactive, 'inactive');
+      for (const [vendorId, status] of [[active, 'active'], [inactive, 'inactive']] as const) {
+        await restoreBase();
+        const before = (await adminData(`vendors/${vendorId}`))!;
+        const headBefore = (await adminData('system/dataHead'))!;
+        const input = await removeInput(vendorId);
+        ok(await writer.commitCommand(input), `remove ${status}`);
+        const after = (await adminData(`vendors/${vendorId}`))!;
+        expect(after).toMatchObject({ deleted: true, status, revision: (before.revision as number) + 1, lastCommandId: input.commandId });
+        const unchanged = (data: DocumentData) => {
+          const rest: DocumentData = { ...data };
+          for (const key of ['deleted', 'revision', 'lastCommandId', 'updatedAt']) delete rest[key];
+          return rest;
+        };
+        expect(unchanged(after)).toEqual(unchanged(before));
+        const headAfter = (await adminData('system/dataHead'))!;
+        expect(headAfter.seq).toBe((headBefore.seq as number) + 1);
+        expect(headAfter.lastCommandId).toBe(input.commandId);
+        expect(await adminData(`commands/${input.commandId}`)).toMatchObject({ kind: 'RemoveVendor', reason: null, payload: {}, studentId: null, businessDate: null });
+      }
+    }, 180_000);
+
+    it('P1.5: refuses a reason in the payload or the envelope, a vendor already deleted, a forged after, and maintenance', async () => {
+      const target = uuid(900_062);
+      await makeVendor(target, 'active');
+      await restoreBase();
+      const writes = await captureBatch(async () => writer.commitCommand(await removeInput(target)));
+      localStorage.clear();
+      const commandId = writes.find(write => write.path.startsWith('commands/'))!.path.slice('commands/'.length);
+      const headBefore = (await adminData('system/dataHead'))!;
+
+      await deniedWith('legacy payload reason', target, variant(writes, { command: { reason: 'P1 old reason' }, payload: { reason: 'P1 old reason' } }));
+      await deniedWith('legacy payload reason, null envelope', target, variant(writes, { payload: { reason: 'P1 old reason' } }));
+      await deniedWith('envelope reason only', target, variant(writes, { command: { reason: 'P1 envelope' } }));
+      await deniedWith('empty envelope reason', target, variant(writes, { command: { reason: '' } }));
+      await deniedWith('vendor already deleted', target, variant(writes, { stored: { deleted: true } }), { deleted: true });
+      await deniedWith('after renames the vendor', target, variant(writes, { forged: { name: 'P1 forged' } }));
+      await deniedWith('after changes the note', target, variant(writes, { forged: { note: 'P1 forged' } }));
+      await deniedWith('after makes the vendor inactive', target, variant(writes, { forged: { status: 'inactive' } }));
+      await deniedWith('after keeps the vendor undeleted', target, variant(writes, { forged: { deleted: false } }));
+      await admin(db => updateDoc(doc(db, 'system/dataHead'), { maintenance: true }));
+      try {
+        await assertDenied(replayBatch(sdk, dbFor(OP), writes), 'RemoveVendor during maintenance');
+      } finally {
+        await admin(db => updateDoc(doc(db, 'system/dataHead'), { maintenance: false }));
+      }
+      // Holder, lease and actor refusals (M1–M6) and a replay (M10) are run for this kind by S06 of the matrix.
+      expect(await adminExists(`commands/${commandId}`)).toBe(false);
+      expect(await adminData('system/dataHead')).toEqual(headBefore);
+
+      // Positive control: the unchanged batch.
+      await replayBatch(sdk, dbFor(OP), writes);
+      expect((await adminData(`vendors/${target}`))!).toMatchObject({ deleted: true, status: 'active' });
+    }, 180_000);
+
+    it('P1.6: a deleted vendor cannot be chosen for a menu or edited, and a day whose menu names it keeps taking orders', async () => {
+      const gone = uuid(900_063); const student = uuid(900_064);
+      await ensureToday();
+      await makeVendor(gone, 'active');
+      ok(await writer.commitCommand({ commandId: id(), kind: 'SetDayMenu', leaseEpoch: EPOCH, targets: { dayId: today },
+        expectedRevisions: { day: (await read(`days/${today}`)).revision, headSeq: await headSeq() },
+        payload: { selectionDate: today, itemName: 'P1 bento', price: 90, vendorId: gone, vendorNameSnapshot: `P1 ${gone}`, inheritedFromDate: null } }), 'menu');
+      ok(await writer.commitCommand({ commandId: id(), kind: 'CreateStudent', leaseEpoch: EPOCH, targets: { studentId: student },
+        expectedRevisions: { student: 0 }, payload: { studentCode: '731960', displayName: 'P1 vendor student', aliases: [],
+          openingBalance: { amount: 0, asOfDate: '2026-10-01', note: '' } } }), 'student');
+
+      await restoreBase();
+      ok(await writer.commitCommand(await removeInput(gone)), 'remove');
+      // The writers refuse first.
+      expect(await writer.commitCommand({ commandId: id(), kind: 'SetDayMenu', leaseEpoch: EPOCH, targets: { dayId: today },
+        expectedRevisions: { day: (await read(`days/${today}`)).revision, headSeq: await headSeq() },
+        payload: { selectionDate: today, itemName: 'P1 bento 3', price: 95, vendorId: gone, vendorNameSnapshot: `P1 ${gone}`, inheritedFromDate: null } }))
+        .toMatchObject({ ok: false });
+      expect(await writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: EPOCH, targets: { vendorId: gone },
+        expectedRevisions: { vendor: (await read(`vendors/${gone}`)).revision },
+        payload: { vendorId: gone, name: 'P1 back', phone: '', note: '', status: 'active' } }))
+        .toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+
+      // And so do the Rules. Each batch is built by the production writer while the vendor is made live again for the capture only;
+      // sent against the deleted vendor it is refused, and the very same batch is accepted when the vendor is live.
+      const setDeleted = (deleted: boolean) => admin(db => updateDoc(doc(db, `vendors/${gone}`), { deleted }));
+      const cases: Array<{ label: string; run: () => Promise<unknown> }> = [
+        { label: 'SetDayMenu', run: async () => writer.commitCommand({ commandId: id(), kind: 'SetDayMenu', leaseEpoch: EPOCH,
+          targets: { dayId: today }, expectedRevisions: { day: (await read(`days/${today}`)).revision, headSeq: await headSeq() },
+          payload: { selectionDate: today, itemName: 'P1 bento 2', price: 90, vendorId: gone, vendorNameSnapshot: `P1 ${gone}`, inheritedFromDate: null } }) },
+        { label: 'SaveVendor', run: async () => writer.commitCommand({ commandId: id(), kind: 'SaveVendor', leaseEpoch: EPOCH,
+          targets: { vendorId: gone }, expectedRevisions: { vendor: (await read(`vendors/${gone}`)).revision },
+          payload: { vendorId: gone, name: `P1 ${gone}`, phone: '', note: '', status: 'active' } }) },
+      ];
+      for (const item of cases) {
+        await restoreBase();
+        await setDeleted(false);
+        const writes = await captureBatch(item.run);
+        localStorage.clear();
+        expect(writes.some(write => write.path.startsWith('commands/')), `${item.label} captured a command`).toBe(true);
+        await setDeleted(true);
+        const headBefore = (await adminData('system/dataHead'))!;
+        await assertDenied(replayBatch(sdk, dbFor(OP), writes), `${item.label} on a deleted vendor`);
+        expect(await adminData('system/dataHead'), `${item.label} changed the head`).toEqual(headBefore);
+        await setDeleted(false);
+        await replayBatch(sdk, dbFor(OP), writes);
+        expect((await adminData('system/dataHead'))!.seq, `${item.label} accepted on a live vendor`).toBe((headBefore.seq as number) + 1);
+        await setDeleted(true);
+      }
+
+      // Orders still use the frozen menu snapshot.
+      const rev = await revisions(student, today);
+      const day = await read(`days/${today}`);
+      const transactionId = id();
+      ok(await orders.createOrder({ commandId: id(), transactionId, leaseEpoch: EPOCH, studentId: student, dayId: today,
+        expectedStudentRevision: rev.student, expectedDayRevision: rev.day, mealKind: 'bento', mealPrice: 90, paidAmount: 90,
+        menuRevision: (day.menu as unknown as { revision: number }).revision, otherItemName: null, note: '' }), 'order after delete');
+      expect(await adminData(`transactions/${transactionId}`)).toMatchObject({ vendorIdSnapshot: gone, vendorNameSnapshot: `P1 ${gone}` });
+    }, 180_000);
   });
 
   describe('collections', () => {

@@ -1,7 +1,7 @@
 // #669：具名、可重建的業務情境 fixture（demo-easyorder Emulator 專用，只用合成資料）。
 //
 // 每個 scenario 用 Admin REST 建立「前置狀態」，回傳到達狀態需要的識別值與 `cleanup()`。
-// Admin REST 會略過 Rules，所以只能建立前置狀態；被測的行為（停用、恢復、移除、補開帳…）必須走 UI 正式命令。
+// Admin REST 會略過 Rules，所以只能建立前置狀態；被測的行為（恢復使用、刪除供應商、補開帳…）必須走 UI 正式命令。
 // cleanup 移除該 scenario 寫的文件、UI 命令留下的 receipt，並把 `system/dataHead` 還原成建立前的樣子。
 // 日期一律用 `findUnusedDays` 探測，不覆寫其他 suite 的資料；「今天」的 scenario 在今天已有營業日時直接失敗。
 import type { Page } from '@playwright/test';
@@ -362,7 +362,7 @@ export interface VendorsScenario extends ScenarioHandle {
   activeId: string; activeName: string; inactiveId: string; inactiveName: string;
 }
 
-/** F4：一個使用中、一個已停用的合成供應商，供停用／恢復／移除流程（本身經 UI 走正式命令）。 */
+/** F4：一個使用中、一個（舊資料）已停用的合成供應商，供恢復使用／刪除流程（本身經 UI 走正式命令）。 */
 export async function seedVendors(): Promise<VendorsScenario> {
   const activeId = 'v-scenario-active';
   const inactiveId = 'v-scenario-inactive';
