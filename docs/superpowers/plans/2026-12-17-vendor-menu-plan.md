@@ -41,14 +41,17 @@
 
 - `vendors/{vendorId}`：10 個欄位 `vendorId, name, phone, note, status(active|inactive), deleted, createdAt, revision, lastCommandId, updatedAt`（`firestore.rules:204-216` `validVendor`；`frontend/src/firebase/firestoreSchema.ts:130-142`）。`vendorId` 是使用者輸入的文件 ID。
 - `SaveVendor`：建立或更新，payload `vendorId,name,phone,note,status`（`firestore.rules:635-707`；`frontend/src/domain/cloudCommandSchema.ts:345-358, 700-723, 1922-1940`）。建立時文件不能已存在（含已移除的墓碑），所以移除過的編號永遠不能再用（`cloudCommandRepository.ts` `供應商 ID 已存在或曾使用；不得重用`）。
-- `RemoveVendor`：payload `{reason}`（1–500 字，`command.reason == payload.reason`；`commandEnvelope` `firestore.rules:283-285` 與 `p07CommandEnvelope` `:316-318` 都要求它有理由），只能對 `status == 'inactive'` 且未刪除的供應商，結果 `deleted = true`（`firestore.rules:709-750`、`:2248-2254` `vendorUpdateCommand`；`cloudCommandSchema.ts:359-365, 707-709, 1942-1951`；`cloudCommandRepository.ts` RemoveVendor 分支）。spec §6.1 表格寫「移除須先停用」。
+- `RemoveVendor`：payload `{reason}`（1–500 字，`command.reason == payload.reason`；實際生效的是 `p07CommandEnvelope` `firestore.rules:316-318`，`validRemoveVendor` 走它（`:716`）；`commandEnvelope` `:283-285` 的清單也列了 RemoveVendor，但 RemoveVendor 不經過它），只能對 `status == 'inactive'` 且未刪除的供應商，結果 `deleted = true`（`firestore.rules:709-750`、`:2248-2254` `vendorUpdateCommand`；`cloudCommandSchema.ts:359-365, 707-709, 1942-1951`；`cloudCommandRepository.ts` RemoveVendor 分支）。spec §6.1 表格寫「移除須先停用」。
 - 供應商只被兩處用到：
   - `SetDayMenu` 直接設定與沿用兩條路徑都 `get` 供應商文件，要求 `validVendor`、`status == 'active'`、`deleted == false`、`vendorNameSnapshot == vendor.name`（`firestore.rules:774-833`）。
   - 訂單只存當日菜單的 `vendorIdSnapshot`／`vendorNameSnapshot`（`firestore.rules:912-913`），不讀供應商文件；報表、CSV、查帳只顯示快照。
+- 命令正規化：`cloudCommandSchema.ts:654` `normalizeEnabledCommandInput` 同時服務新輸入（`cloudCommandRepository.ts:867, 1073`、`cloudDayVendorRepository.ts:274, 281`）與已存回執（`decodeEnabledCommandDoc` `cloudCommandSchema.ts:2209`、`sameCommandSemantics` `:2139`、`cloudCommandRepository.ts:426, 804`、`cloudBackup.ts:161`），本身不知道是哪一種。回執解碼另外在 `:2174-2181` 要求 RemoveVendor 的 `reason` 是字串、`:2217-2221` 要求等於 `payload.reason`。
+- 契約文件：`docs/superpowers/specs/2026-10-15-cloud-day-vendors-contract.md:89, 105, 111-112, 143` 與 backend spec §3.1 F4（`:44`「停用才可移除」）、§6.1 表格（`:134`）。
 - 讀供應商文件的 decoder 有三處，都要求剛好 10 個欄位：`cloudCommandRepository.ts:312` `decodeVendor`、`cloudDayVendorRepository.ts:358` `decodeVendor`、`cloudCommandSchema.ts:1053` `validateReceiptVendor`；備份的 vendor projection 只檢查部分欄位（`cloudBackup.ts:218-223`），payload 欄位表 `:515`。
 - 畫面：`CloudDayVendorsPage.tsx`。`view === 'vendors'` 是供應商頁（表格、「編輯／停用／恢復」、已停用才有「移除」與理由欄，`:1722-1800`）；`view === 'day'` 是「菜單與開帳」頁，日期菜單卡（`CloudDayMenuForm`）與開帳現金卡並排（`:1625-1720`）。`CloudDayVendorForm` 編輯模式有狀態選單（`CloudDayVendorForms.tsx:102-115`）。日期菜單表單是菜名、價格、供應商下拉（只列使用中）＋「複製上週菜單」（`CloudDayVendorForms.tsx:130-300`）。
 - `frontend/src/domain/menu.ts` 是 prototype 留下的領域函式，只有 `src/domain/__tests__/{menu,vendorMaintenance}.test.ts` 與 `fixtures.ts` 在用。
-- Rules expression 上限每份文件 1,000（`firestore.rules:153-155` 註解：學生 10 個別名每次檢查約 100 個 expression，所以拆出 `validStudentCore`）。
+- Rules expression 上限每份文件 1,000（`firestore.rules:153-155` 註解：學生 10 個別名每次檢查約 100 個 expression，所以拆出 `validStudentCore`）。`docs/ops/p05-rules-budget.md:178`：直接設定 `SetDayMenu` 的 command-create 規則餘裕只有 +10 個 `pad10`（+20 失敗），沿用路徑最壞案例 `P07.9a` 的 day 規則 +20（+30 失敗）。這兩條都會讀供應商文件。
+- 容量：`docs/ops/p16-storage-footprints.json:60-66` 存 SaveVendor／RemoveVendor 的命令位元組，`cloudCapacityStorage.spec.ts:185-190` 要求量測結果與檔案完全相同（CI `ci.yml:198`）。
 
 ## 4. 設計裁決（Ruling）
 
@@ -62,6 +65,8 @@
 - **R8 舊文件沒有 `menuItems`。** 已存在的供應商文件是 10 個欄位。不做資料遷移：Rules 與所有 decoder 接受「10 欄、沒有 `menuItems`」或「11 欄、有合法 `menuItems`」兩種；decoder 把缺少視為 `[]`。新的 `SaveVendor`（建立、更新、恢復使用）一律寫入 `menuItems`，所以文件在第一次被儲存後就變成 11 欄。`RemoveVendor` 不改 `menuItems`（有就照舊、沒有就照舊沒有）。
 - **R9 `SaveVendor` payload 新增 `menuItems`。** 新命令一律帶 `menuItems`（Rules 要求 `exactMap(payload, [...6 keys])`、`vendorAfter.menuItems == payload.menuItems`）。舊命令沒有這個鍵：前端回執驗證、備份 payload 欄位表把它列為 optional；replay 時舊命令的 after 沒有 `menuItems` 也合法。
 - **R10 版面不大改。** 「菜單與開帳」頁已經是日期菜單卡與開帳現金卡在同一頁；本計畫只改日期菜單卡的表單內容，不搬卡片、不合併送出按鈕（兩者是不同 command，各自保留結果確認與復原）。
+- **R12 新舊形狀分兩個正規化入口。** `normalizeEnabledCommandInput` 只接受新形狀（RemoveVendor payload `{}`；SaveVendor payload 必帶 `menuItems`），所有新輸入照舊走它，舊形狀在交易前就回 `INVALID_INPUT`，不會送到 Rules 才被拒。新增 `normalizeStoredCommandInput`（或同一函式加只供內部使用的模式參數），額外接受舊形狀，只由讀已存命令的地方呼叫：`decodeEnabledCommandDoc`、`sameCommandSemantics`、`cloudCommandRepository.ts:426, 804`、`cloudBackup.ts:161`。舊形狀命令的 fingerprint 仍照它當時的 payload 計算，所以舊回執照常驗證。實作時以 `rg normalizeEnabledCommandInput` 再盤點一次，pending journal 讀回本機待確認命令的路徑若會遇到升級前留下的舊形狀，走 stored 模式只做查詢、不重送。
+- **R13 不為 `menuItems` 加索引豁免。** 設計上限 20 家 × 10 道，索引項目很少；`firestore.indexes.json` 不動，避免多一項要部署的設定。
 - **R11 清掉 `domain/menu.ts` 的死碼。** 該檔只剩測試在用，而且內容（停用後才能刪、catalog）與新規則衝突。P1 刪除 `domain/menu.ts` 與只測它的 `menu.test.ts`、`vendorMaintenance.test.ts`，`fixtures.ts` 中只為它存在的型別一併移除；若實作時發現有非測試引用，改為只刪不再成立的函式並在 PR 說明。
 
 ## 5. 資料與 Rules 契約（durable contract；P1、P2 同 PR 更新 backend spec §5 表格、§6.1 表格、§9 相關描述與 `menu-vendor-management-spec.md`）
@@ -72,7 +77,7 @@
 - `p07CommandEnvelope`（`firestore.rules:316-318`）：一律 `command.reason == null`（刪掉 `RemoveVendor` 的例外分支）；同步更新 `firestore.rules:847-849` 註解。
 - `validRemoveVendor`：`exactMap(command.payload, [])`（或 `command.payload == {}`，取 expression 較少者）；刪掉理由相關條件；`vendorBefore.status in ['active','inactive']`、`vendorBefore.deleted == false`；`vendorAfter.status == vendorBefore.status`、`vendorAfter.deleted == true`；其餘欄位比對照舊。
 - `vendorUpdateCommand` 的 RemoveVendor 分支：同上放寬 `before.status`、`after.status == before.status`、payload `{}`、`command.reason == null`；`affectedKeys().hasOnly(['deleted','revision','lastCommandId','updatedAt'])` 不變（所以 `menuItems` 不能被刪除命令改動）。
-- 前端：`cloudCommandSchema.ts` `normalizePayload('RemoveVendor')` 接受 `{}` 與舊的 `{reason}`；`RemoveVendor` 新輸入只產生 `{}`；回執驗證（`:1910-1951`）依 payload 形狀決定 `expectedReason`，`before.status` 接受 active／inactive、`after.status == before.status`。`cloudCommandRepository.ts` RemoveVendor 分支：條件改為未刪除即可、`status` 不變、`reason: null`。`cloudDayVendorRepository.ts` `RemoveVendorInput` 拿掉 `reason`。
+- 前端：`cloudCommandSchema.ts` 依 R12：新輸入的 RemoveVendor payload 只能是 `{}`，stored 模式另外接受舊的 `{reason}`。回執解碼 `:2174-2181` 把 RemoveVendor 從「reason 必為字串」清單移出，改為：payload 有 `reason` 時 `raw.reason` 必須等於它，payload 是 `{}` 時 `raw.reason` 必須是 null；`:2217-2221` 同步。回執驗證（`:1910-1951`）依 payload 形狀決定 `expectedReason`；`before.status` 接受 active／inactive、`after.status == before.status`；原本逐欄比對（`:1944-1949`）改為 `equalExcept(before, after, ['deleted','revision','lastCommandId','updatedAt'])` 加上兩邊鍵集合相同，讓之後新增的 `menuItems` 也被綁住。`cloudCommandRepository.ts` RemoveVendor 分支：條件改為未刪除即可、`status` 不變、`reason: null`。`cloudDayVendorRepository.ts` `RemoveVendorInput` 拿掉 `reason`。
 - 備份：`cloudBackup.ts:515` `RemoveVendor: { required: [], optional: ['reason'] }`；replay／decode 經同一個回執驗證，兩種形狀都過；竄改（例如新形狀卻 `command.reason` 非 null、舊形狀 reason 不一致、after 改了名稱）fail closed。
 
 ### 5.2 `menuItems`（P2）
@@ -81,9 +86,10 @@
   - 拆出 `validVendorCore(vendor, vendorId)`：現有 10 欄檢查，但改為接受 `exactMap(vendor, 10 keys)` 或 `exactMap(vendor, 11 keys) && vendor.menuItems is list && vendor.menuItems.size() <= 10`（不檢查每一項的內容）。
   - `validVendorMenuItems(items)`：`items is list && items.size() <= 10`，再以 `items.size() <= i || validVendorMenuItem(items[i])` 展開 i = 0..9；`validVendorMenuItem(item)`：`exactMap(item, ['name','price'])`、`name is string`、長度 1–100、`price is int`、1–1,000,000。
   - `validVendor` = core ＋（沒有 `menuItems` 或 `validVendorMenuItems`）。用在 `vendors` 的 `allow create` 與 `allow update` 的 after；`allow update` 的 before 與 `SetDayMenu` 兩條路徑改用 `validVendorCore`（before 已在寫入時驗過；`SetDayMenu` 只需要 status、deleted、name，避免每次設定菜單都付十道便當的 expression）。
-  - `validSaveVendorCommon`：`exactMap(command.payload, ['vendorId','name','phone','note','status','menuItems'])`、`validVendorMenuItems(command.payload.menuItems)`、`vendorAfter.menuItems == command.payload.menuItems`。
+  - `validSaveVendorCommon`：`exactMap(command.payload, ['vendorId','name','phone','note','status','menuItems'])`、`command.payload.menuItems is list`、`vendorAfter.menuItems == command.payload.menuItems`。不在命令規則逐項驗證：同一個原子提交裡 `vendors` 文件規則會完整驗證 `vendorAfter.menuItems`，兩者相等即證明 payload 合法，命令建立規則（所有 kind 共用的派送入口，`firestore.rules:1319` 起）不多付約 100 個 expression。
+  - 註解寫明：`exactMap` 只是 `hasOnly`（`firestore.rules:58-60`），不檢查鍵是否齊全；「10 欄或 11 欄」成立是靠後面逐欄存取在缺欄時拒絕。
   - `vendorUpdateCommand` SaveVendor 分支的 `affectedKeys().hasOnly([...])` 加 `'menuItems'`。
-  - Expression 預算：`vendors` 的 update 規則最多 core×1 ＋ full×1（約 10×12 ＋ 欄位檢查），command 規則多一次 `validVendorMenuItems`。P2 以 Emulator 實際提交「10 道、名稱各 100 字」的建立與更新證明沒有超限；`SetDayMenu`（P07 驗收、`cloudDayVendorRepository.spec.ts`）照舊通過。若超限，先降低展開項目數並回報 Owner，不得放寬其他檢查。
+  - Expression 預算：逐項驗證只出現在 `vendors` 文件規則的 after（約 10×12 個 expression）。`SetDayMenu` 兩條路徑改用 `validVendorCore`，但 core 多了「10 欄或 11 欄」的分支，而直接設定的 command-create 規則只剩 +10 個 `pad10`。P2 依 `docs/ops/p05-rules-budget.md` 的 probe 方法重新量測並更新該文件：SaveVendor 建立／更新（10 道、名稱各 100 字）的 vendor 與 command 規則、直接 `SetDayMenu` command-create、`P07.9a` 的 day 規則，後兩者使用 11 欄、10 道便當的供應商。任何一條降到 0 以下就先縮小 core 的分支（例如改成 `vendor.size() in [10, 11]` 加 `!('menuItems' in vendor) || vendor.menuItems is list`）或降低便當上限並回報 Owner，不得放寬其他檢查。
   - 存取次數不變（沒有新的 `get`）。
 - 前端型別與 decoder：`firestoreSchema.ts` `CloudVendorDoc` 加 `menuItems?: { name: string; price: number }[]`；`cloudCommandRepository.ts` `decodeVendor`、`cloudDayVendorRepository.ts` `decodeVendor`（`CloudVendorRecord` 加 `menuItems`，缺少時 `[]`）、`cloudCommandSchema.ts` `validateReceiptVendor` 都接受 10 或 11 欄並驗證每一項。`cloudCommandRepository.ts` SaveVendor 建立／更新寫入 `menuItems: payload.menuItems`。`cloudCommands.ts` `SaveVendor` payload 型別加 `menuItems`。`cloudCommandSchema.ts` `normalizePayload('SaveVendor')`：`menuItems` 在新輸入為必填；回執（`:1922-1940`）：payload 有 `menuItems` 時要求 `after.menuItems` 相等，沒有時要求 after 也沒有；`equalExcept` 的例外清單加 `menuItems`。
 - 備份：`cloudBackup.ts:515` `SaveVendor: { required: [...5 keys], optional: ['menuItems'] }`；vendor projection 檢查（`:218-223`）接受有或沒有 `menuItems`，有時須為合法清單；還原寫回的供應商文件照 after snapshot 原樣。`restoreReport.ts`、`restoreVerify.ts` 只算文件數，不需改；若 `restoreVerify` 有逐欄比對供應商，P2 同步。
@@ -91,7 +97,7 @@
 
 ## 6. Phase 規劃（1 phase = 1 PR）
 
-每個 PR：RED commit 只加會失敗的測試（經真正入口），GREEN commit 才放實作；PR body 依 `.github/PULL_REQUEST_TEMPLATE.md` 記錄 base／head SHA、RED／GREEN commit、實跑命令與輸出、CI run、未執行項目、未部署。指令都在 `frontend/` 下執行，Emulator 只用 `demo-easyorder`，測試資料一律合成。實作開始時以 `rg "RemoveVendor|SaveVendor|'inactive'|移除|停用" frontend/src frontend/e2e` 再盤點，PR 列出全部觸及點。
+每個 PR：RED commit 只加會失敗的測試（經真正入口），GREEN commit 才放實作；PR body 依 `.github/PULL_REQUEST_TEMPLATE.md` 記錄 base／head SHA、RED／GREEN commit、實跑命令與輸出、CI run、未執行項目、未部署。指令都在 `frontend/` 下執行，Emulator 只用 `demo-easyorder`，測試資料一律合成。實作開始時以 `rg "RemoveVendor|SaveVendor|'inactive'|移除|停用" frontend/src frontend/e2e docs/ops docs/superpowers/specs` 再盤點，PR 列出全部觸及點。
 
 ### P1　供應商直接刪除（不用理由）、拿掉停用
 
@@ -107,24 +113,27 @@
   - 說明（HelpTip）改寫，拿掉停用、移除、恢復的敘述。
   - 新增時撞到已刪除編號的錯誤訊息（R2）：repository 回 `INVALID_INPUT` 時，畫面若在已讀到的實體文件中找到該編號且已刪除，顯示專用訊息；否則照舊。若現有讀取不保留已刪除文件，改為只調整 repository 錯誤訊息文字，不額外讀取。
 - R11：刪除 `domain/menu.ts` 與相關測試。
-- spec：backend spec §6.1 表格 `SaveVendor／RemoveVendor` 列改為「revision、防整陣列覆寫；刪除不需先停用、不需理由（舊命令的理由保留相容）」；§5 表格 vendors 列不變（P2 才加欄）；`menu-vendor-management-spec.md` 更新刪除規則（取代「hard delete is blocked … offers deactivate instead」那段）。
+- 容量：`helpers/kindScenario.ts:96-98` 改新形狀後，RemoveVendor 命令位元組改變；重新產生 `docs/ops/p16-storage-footprints.json`，以 `capacityGate.test.ts:223-228` 核對 `docs/ops/p16-capacity-gate.json`，PR 附數字 diff。
+- spec：`2026-10-15-cloud-day-vendors-contract.md:89, 105, 111-112, 143`（RemoveVendorInput 拿掉 reason、envelope reason 為 null、可刪使用中、舊理由形狀保留相容）；backend spec §3.1 F4（`:44`）改為「逐筆建立、編輯、直接刪除；舊資料的停用供應商可恢復使用或刪除」；backend spec §6.1 表格 `SaveVendor／RemoveVendor` 列改為「revision、防整陣列覆寫；刪除不需先停用、不需理由（舊命令的理由保留相容）」；§5 表格 vendors 列不變（P2 才加欄）；`menu-vendor-management-spec.md` 更新刪除規則（取代「hard delete is blocked … offers deactivate instead」那段）。
 
 **驗收**
 
 1. 持有者對使用中、已停用的供應商各送新的 `RemoveVendor`（payload `{}`）成功：`deleted == true`、`status` 不變、其他欄位不變、seq 前進 1。
 2. 拒絕：payload 帶 `reason`、`command.reason` 非 null、已刪除的再刪、偽造 after（改名稱、改 status、`deleted` 仍 false）、非持有者／無租約／maintenance。
 3. 已刪除的供應商不能被 `SetDayMenu` 選用、不能被 `SaveVendor` 更新（照舊）；用到它的既有菜單日照常 `CreateOrder`（快照）。
-4. 回執與備份：舊形狀 `RemoveVendor`（有理由、刪除前已停用）的命令鏈與新形狀的命令鏈都能 decode／replay；竄改 fail closed。
-5. 畫面：供應商頁沒有「停用」「狀態」選單；使用中供應商可直接刪除（確認後送出、結果未知時顯示確認中不重送）；已停用供應商有「恢復使用」與「刪除」；編輯儲存不改 status。
+4. 回執與備份：舊形狀 `RemoveVendor`（有理由、刪除前已停用）的命令鏈與新形狀的命令鏈都能 decode／replay；竄改 fail closed（新形狀卻帶理由、舊形狀理由不一致、after 改了名稱或其他欄位）。
+5. 新輸入帶舊形狀（payload `{reason}`）在交易前回 `INVALID_INPUT`，Firestore 沒有寫入。
+6. 畫面：供應商頁沒有「停用」「狀態」選單；使用中供應商可直接刪除（確認後送出、結果未知時顯示確認中不重送）；已停用供應商有「恢復使用」與「刪除」；編輯儲存不改 status。
 
 **測試（RED → GREEN）**
 
 - `src/firebase/__tests__/cloudRulesMatrix.spec.ts`（`RemoveVendor` allow／deny；`rulesMatrix.ts`／`helpers/kindScenario.ts` 的場景改為新形狀）：驗收 1–3 的 Rules 部分。
-- `src/firebase/__tests__/cloudCommands.spec.ts`（既有 vendor 案例改新形狀，另加使用中直接刪除）：驗收 1、3 經 `commitCommand` 入口。
+- `src/firebase/__tests__/cloudCommands.spec.ts`（既有 vendor 案例改新形狀，另加使用中直接刪除）：驗收 1、3、5 經 `commitCommand` 入口。
+- 其他帶舊形狀、CI 會跑到的測試一起改：`cloudCommandRepository.failure.spec.ts:611, 622`、`faceOrderConsumer.spec.ts:2195`、`helpers/r02Scenario.ts:138`、`cloudCapacityHistory.spec.ts:164`、`cloudCapacity.spec.ts:391`、`cloudCapacityStorage.spec.ts`（足跡檔）。
 - `src/firebase/__tests__/cloudDayVendorRepository.recovery.test.ts` 與 `cloudDayVendorRepository.spec.ts`：`removeVendor` 入口、同 commandId 復原。
 - `src/domain/__tests__/cloudCommandSchema.dayVendor.test.ts`：兩種 payload 形狀、回執驗證。
 - `src/firebase/__tests__/cloudBackup.spec.ts`：驗收 4。
-- `src/components/cloud/CloudDayVendorsPage.test.tsx`、`CloudDayVendorForms.test.tsx`：驗收 5。
+- `src/components/cloud/CloudDayVendorsPage.test.tsx`、`CloudDayVendorForms.test.tsx`：驗收 6。
 - `e2e/cloud-day-vendors.spec.ts`（與其他用到停用／移除供應商的 e2e，例如 `scenarios.spec.ts`、`helpers/scenarios.ts`、`cloud-keyboard.spec.ts`，以 rg 盤點）：改為直接刪除流程。
 
 ### P2　供應商便當清單
@@ -141,10 +150,10 @@
 **驗收**
 
 1. 建立供應商時帶 0、1、10 道便當成功；更新清單（增、刪、改價）成功，`vendors` 文件 `menuItems` 與 payload 相同。
-2. 拒絕：11 道、名稱空白或 101 字、價格 0／1,000,001／小數／字串、項目多欄位、payload 缺 `menuItems`、after 與 payload 不同、`RemoveVendor` 改了 `menuItems`。
+2. 拒絕：11 道、名稱空白或 101 字、價格 0／1,000,001／小數／字串、項目多欄位、payload 缺 `menuItems`（新輸入在交易前就回 `INVALID_INPUT`；Rules 也拒）、after 與 payload 不同、`RemoveVendor` 改了 `menuItems`（Rules 與回執驗證都拒）。
 3. 舊的 10 欄供應商文件：照常被 `SetDayMenu` 選用、被讀取為 `menuItems: []`、被 `RemoveVendor` 刪除（仍為 10 欄）、被 `SaveVendor` 更新後變 11 欄。
 4. 備份：含舊形狀 `SaveVendor`（沒有 `menuItems`）與新形狀的命令鏈可匯出、decode、replay、還原驗證；竄改 fail closed。
-5. Expression 預算：10 道、名稱 100 字的建立與更新在 Emulator 提交成功；`SetDayMenu` 既有 Emulator 證明照舊通過。
+5. Expression 預算：10 道、名稱 100 字的建立與更新在 Emulator 提交成功；`P07.9a` 與直接 `SetDayMenu` 用 11 欄、10 道便當的供應商提交成功；`p05-rules-budget.md` 記錄新量測的餘裕。
 6. 畫面：可新增、修改、刪除便當列；超過上限、同名、價格不合法時有訊息且不送出。
 
 **測試（RED → GREEN）**
@@ -192,9 +201,10 @@ npm run build
 npx vitest run
 npm run test:cloud-rules-matrix
 npm run test:cloud-backup
-npm run test:cloud-restore      # P2
-npm run test:cloud-capacity     # P2
-npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_COMMANDS=true npx vitest run src/firebase/__tests__/cloudCommands.spec.ts --no-file-parallelism"
+npm run test:cloud-restore      # P1、P2
+npm run test:cloud-capacity     # P1、P2
+npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_COMMANDS=true npx vitest run src/firebase/__tests__/cloudCommands.spec.ts src/firebase/__tests__/cloudCommandRepository.failure.spec.ts src/firebase/__tests__/cloudPendingJournal.spec.ts --no-file-parallelism"
+npx firebase emulators:exec --project demo-easyorder --config ../firebase.json --only firestore "EASYORDER_REQUIRE_FACE_BRIDGE=true npx vitest run src/firebase/__tests__/faceBridgeRules.spec.ts src/firebase/__tests__/faceBridgeRepository.spec.ts src/firebase/__tests__/faceOrderConsumer.spec.ts --maxWorkers=1"
 npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_DAY_VENDORS=true npx vitest run src/firebase/__tests__/cloudDayVendorRepository.spec.ts --no-file-parallelism"
 npm run test:e2e                # 本機若無法完整執行，以 CI e2e 彙總為準並在 PR 註明
 ```
