@@ -48,19 +48,19 @@
       "SaveVendor": [
         {
           "collection": "commands",
-          "documentBytes": 1580,
+          "documentBytes": 1856,
           "indexBytes": 1571
         },
         {
           "collection": "vendors",
-          "documentBytes": 296,
-          "indexBytes": 2804
+          "documentBytes": 434,
+          "indexBytes": 3664
         }
       ],
       "RemoveVendor": [
         {
           "collection": "commands",
-          "documentBytes": 1746,
+          "documentBytes": 2022,
           "indexBytes": 1571
         }
       ],
@@ -333,19 +333,19 @@
       "SaveVendor": [
         {
           "collection": "commands",
-          "documentBytes": 1576,
+          "documentBytes": 8596,
           "indexBytes": 1571
         },
         {
           "collection": "vendors",
-          "documentBytes": 296,
-          "indexBytes": 2804
+          "documentBytes": 3806,
+          "indexBytes": 14732
         }
       ],
       "RemoveVendor": [
         {
           "collection": "commands",
-          "documentBytes": 1742,
+          "documentBytes": 8762,
           "indexBytes": 1571
         }
       ],
@@ -692,6 +692,7 @@
       "createdAt",
       "deleted",
       "lastCommandId",
+      "menuItems",
       "name",
       "note",
       "phone",

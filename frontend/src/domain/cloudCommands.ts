@@ -230,6 +230,8 @@ export type SaveVendorCommand = BaseCommand<
     phone: string;
     note: string;
     status: 'active' | 'inactive';
+    /** P2：便當清單（0–10 道 `{name, price}`），新命令必帶；只有 P2 之前的舊命令沒有這個鍵。 */
+    menuItems: Array<{ name: string; price: number }>;
   },
   { vendorId: string }
 >;

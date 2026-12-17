@@ -134,6 +134,8 @@ export interface CloudVendorDoc {
   phone: string;
   note: string;
   status: 'active' | 'inactive';
+  /** P2：0 至 10 道便當；舊供應商沒有這個欄位。 */
+  menuItems?: Array<{ name: string; price: number }>;
   deleted: boolean;
   createdAt: FirestoreTimestamp;
   revision: number;

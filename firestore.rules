@@ -201,8 +201,17 @@ service cloud.firestore {
         && (menu.inheritedFromDate == null || (menu.inheritedFromDate is string && validCalendarDate(menu.inheritedFromDate)));
     }
 
-    function validVendor(vendor, vendorId) {
-      return vendor is map && vendor.size() == 10
+    // P2 (plan §5.2): a vendor has the 10 older fields, or those plus `menuItems` (the bento list, 0 to 10 items).
+    // `exactMap` is only `hasOnly` (see above) and does not prove that every key is present, so the key set is fixed here
+    // by the size together with the field accesses below: each access of a missing field denies the request, so 10 fields
+    // that pass are exactly the 10 names, and 11 that pass are those plus `menuItems`. That is the plan's
+    // `exactMap(vendor, 10 keys) || exactMap(vendor, 11 keys)` for fewer expressions; a foreign 11th key is still denied
+    // because `vendor.menuItems` is then missing. The core does not look inside the items: it is what the `vendors`
+    // update's before and both SetDayMenu paths use (the before was fully checked when it was written; SetDayMenu needs
+    // only the status, deleted and name). `validVendor` below adds the item-by-item check for the `vendors` writes.
+    function validVendorCore(vendor, vendorId) {
+      return vendor is map
+        && (vendor.size() == 10 || (vendor.size() == 11 && vendor.menuItems is list && vendor.menuItems.size() <= 10))
         && validId(vendorId)
         && vendor.vendorId == vendorId
         && validDisplayName(vendor.name)
@@ -214,6 +223,34 @@ service cloud.firestore {
         && vendor.revision is int && vendor.revision >= 1
         && vendor.lastCommandId is string
         && vendor.updatedAt is timestamp;
+    }
+
+    // P2: one bento, exactly {name, price} (size 2 plus both accesses fix the keys, as in validVendorCore).
+    function validVendorMenuItem(item) {
+      return item is map && item.size() == 2
+        && item.name is string && item.name.size() >= 1 && item.name.size() <= 100
+        && item.price is int && item.price >= 1 && item.price <= 1000000;
+    }
+
+    // P2: Rules have no loops, so the at most 10 items are unrolled; an index past the end is skipped by the size test.
+    function validVendorMenuItems(items) {
+      return items is list && items.size() <= 10
+        && (items.size() <= 0 || validVendorMenuItem(items[0]))
+        && (items.size() <= 1 || validVendorMenuItem(items[1]))
+        && (items.size() <= 2 || validVendorMenuItem(items[2]))
+        && (items.size() <= 3 || validVendorMenuItem(items[3]))
+        && (items.size() <= 4 || validVendorMenuItem(items[4]))
+        && (items.size() <= 5 || validVendorMenuItem(items[5]))
+        && (items.size() <= 6 || validVendorMenuItem(items[6]))
+        && (items.size() <= 7 || validVendorMenuItem(items[7]))
+        && (items.size() <= 8 || validVendorMenuItem(items[8]))
+        && (items.size() <= 9 || validVendorMenuItem(items[9]));
+    }
+
+    // P2: the full check, only in the `vendors` create and the update's after (plan §5.2 Rules budget).
+    function validVendor(vendor, vendorId) {
+      return validVendorCore(vendor, vendorId)
+        && (vendor.size() == 10 || validVendorMenuItems(vendor.menuItems));
     }
 
     function validDay(day, dayId) {
@@ -630,6 +667,9 @@ service cloud.firestore {
         && validCashEffect(command.cashEffect, 0);
     }
 
+    // P2: a new SaveVendor always carries `menuItems` (accessing a missing one denies). The list is not checked item by
+    // item here: the same atomic commit writes the vendor, whose rule checks vendorAfter.menuItems in full, so equality
+    // proves the payload legal without paying for it again in the shared command-create rule.
     function validSaveVendorCommon(commandId, command, head, headAfter, vendorBefore, vendorAfter, createVendor) {
       let vendorId = command.targets.vendorId;
       return commandHolder(command.leaseEpoch)
@@ -638,8 +678,10 @@ service cloud.firestore {
         && exactMap(command.targets, ['vendorId'])
         && validId(vendorId)
         && exactMap(command.expectedRevisions, ['vendor'])
-        && exactMap(command.payload, ['vendorId', 'name', 'phone', 'note', 'status'])
+        && exactMap(command.payload, ['vendorId', 'name', 'phone', 'note', 'status', 'menuItems'])
         && command.payload.vendorId == vendorId
+        && command.payload.menuItems is list
+        && vendorAfter.menuItems == command.payload.menuItems
         && command.businessDate == null
         && command.studentId == null
         && command.reason == null
@@ -777,7 +819,7 @@ service cloud.firestore {
       let vendor = get(/databases/$(database)/documents/vendors/$(command.payload.vendorId)).data;
       return command.payload.inheritedFromDate == null
         && validSetDayMenuCommon(commandId, command, head, headAfter, dayBefore, dayAfter)
-        && validVendor(vendor, command.payload.vendorId)
+        && validVendorCore(vendor, command.payload.vendorId)
         && vendor.status == 'active'
         && vendor.deleted == false
         && command.payload.vendorNameSnapshot == vendor.name
@@ -816,7 +858,7 @@ service cloud.firestore {
         && command.payload.price == sourceMenu.price
         && command.payload.vendorId == sourceMenu.vendorId
         && command.payload.vendorNameSnapshot == sourceMenu.vendorNameSnapshot
-        && validVendor(vendor, command.payload.vendorId)
+        && validVendorCore(vendor, command.payload.vendorId)
         && vendor.status == 'active'
         && vendor.deleted == false
         && command.payload.vendorNameSnapshot == vendor.name
@@ -2239,7 +2281,7 @@ service cloud.firestore {
         && (command.kind == 'SaveVendor'
           ? before.deleted == false && after.deleted == false
             && after.diff(before).affectedKeys().hasOnly([
-              'name', 'phone', 'note', 'status', 'revision', 'lastCommandId', 'updatedAt'
+              'name', 'phone', 'note', 'status', 'menuItems', 'revision', 'lastCommandId', 'updatedAt'
             ])
           : before.deleted == false && before.status in ['active', 'inactive']
             && after.deleted == true && after.status == before.status
@@ -2785,7 +2827,7 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
       allow update: if request.resource.data.lastCommandId is string
         && vendorUpdateCommand(request.resource.data.lastCommandId, vendorId, resource.data, request.resource.data)
-        && validVendor(resource.data, vendorId)
+        && validVendorCore(resource.data, vendorId)
         && validVendor(request.resource.data, vendorId)
         && request.resource.data.revision == resource.data.revision + 1
         && request.resource.data.createdAt == resource.data.createdAt

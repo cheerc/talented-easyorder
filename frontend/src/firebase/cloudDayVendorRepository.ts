@@ -23,8 +23,10 @@ import {
 import type { CloudRecoveryReader } from './cloudRecoveryReader';
 import {
   InvalidCloudCommandInput,
+  isVendorMenuItems,
   normalizeEnabledCommandInput,
   type CanonicalEnabledInput,
+  type VendorMenuItem,
 } from '../domain/cloudCommandSchema';
 import { openingDifference, type PreviousClosedDay } from '../domain/ledgerAnomalies';
 import {
@@ -46,6 +48,8 @@ export interface CloudVendorRecord {
   phone: string;
   note: string;
   status: 'active' | 'inactive';
+  /** P2：供應商便當清單；舊資料沒有這個欄位時讀成空清單。 */
+  menuItems: VendorMenuItem[];
   deleted: boolean;
   createdAt: string;
   revision: number;
@@ -145,6 +149,8 @@ export interface SaveVendorInput {
   phone: string;
   note: string;
   status: 'active' | 'inactive';
+  /** P2：0 至 10 道便當；新指令一定帶這個欄位（空清單也要送）。 */
+  menuItems: VendorMenuItem[];
 }
 
 /** P1：直接刪除，不需理由；使用中或已停用的供應商都可以刪。 */
@@ -281,7 +287,10 @@ function buildDayVendorCommand(intent: CloudDayVendorCommandIntent): CanonicalEn
     return normalizeEnabledCommandInput({
     commandId: input.commandId, kind: 'SaveVendor', leaseEpoch: input.leaseEpoch,
     targets: { vendorId: input.vendorId }, expectedRevisions: { vendor: input.expectedRevision },
-    payload: { vendorId: input.vendorId, name: input.name, phone: input.phone, note: input.note, status: input.status },
+    payload: {
+      vendorId: input.vendorId, name: input.name, phone: input.phone, note: input.note, status: input.status,
+      menuItems: input.menuItems.map(item => ({ name: item.name, price: item.price })),
+    },
     });
   }
   if (intent.kind === 'remove-vendor') {
@@ -356,9 +365,12 @@ function decodeLease(value: unknown, uid: string): { selectionDate: string } {
 }
 
 function decodeVendor(id: string, value: unknown): CloudVendorRecord {
-  if (!validVendorId(id) || !hasExactKeys(value, [
-    'vendorId', 'name', 'phone', 'note', 'status', 'deleted', 'createdAt', 'revision', 'lastCommandId', 'updatedAt',
-  ]) || value.vendorId !== id
+  const keys = ['vendorId', 'name', 'phone', 'note', 'status', 'deleted', 'createdAt', 'revision', 'lastCommandId', 'updatedAt'];
+  // P2 (plan R8)：舊供應商只有 10 個欄位；存過便當清單的多一個合法的 menuItems，其他形狀一律拒絕。
+  const withList = isPlainRecord(value) && Object.hasOwn(value, 'menuItems');
+  if (!validVendorId(id) || !hasExactKeys(value, withList ? [...keys, 'menuItems'] : keys)
+    || (withList && !isVendorMenuItems(value.menuItems))
+    || value.vendorId !== id
     || typeof value.name !== 'string' || value.name.length < 1 || value.name.length > 100
     || typeof value.phone !== 'string' || value.phone.length > 100
     || typeof value.note !== 'string' || value.note.length > 500
@@ -371,7 +383,9 @@ function decodeVendor(id: string, value: unknown): CloudVendorRecord {
   if (!createdAt || !updatedAt) throw new CloudDayVendorRepositoryError('UNSUPPORTED_SCHEMA', '供應商資料格式異常，請停止操作並聯絡維護者');
   return {
     vendorId: id, name: value.name, phone: value.phone, note: value.note,
-    status: value.status, deleted: value.deleted, createdAt,
+    status: value.status,
+    menuItems: withList ? (value.menuItems as VendorMenuItem[]).map(item => ({ name: item.name, price: item.price })) : [],
+    deleted: value.deleted, createdAt,
     revision: value.revision, lastCommandId: value.lastCommandId, updatedAt,
   };
 }

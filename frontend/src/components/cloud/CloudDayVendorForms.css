@@ -180,3 +180,61 @@
   align-items: center;
   gap: var(--s2);
 }
+
+/* P2：供應商的便當清單（0 至 10 道）。 */
+.cloud-day-form__bentos {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+
+.cloud-day-form__bentos legend {
+  padding: 0 6px;
+  color: var(--ink);
+  font-size: var(--t-sm);
+  font-weight: 650;
+}
+
+.cloud-day-form__hint {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+  line-height: 1.55;
+}
+
+.cloud-day-form__bento-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cloud-day-form__bento-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.cloud-day-form__bento-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .cloud-day-form__bento-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .cloud-day-form__bento-remove {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}

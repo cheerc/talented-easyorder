@@ -55,7 +55,8 @@ export interface CommandPayloadByKind {
   EditStudent: { displayName?: string; aliases?: string[] };
   SetStudentStatus: { status: 'active' | 'inactive'; reason: string };
   CorrectOpening: { amount: number; note: string; reason: string };
-  SaveVendor: { vendorId: string; name: string; phone: string; note: string; status: 'active' | 'inactive' };
+  /** P2: new commands always carry `menuItems`; only a legacy stored command (before the bento list) lacks it. */
+  SaveVendor: { vendorId: string; name: string; phone: string; note: string; status: 'active' | 'inactive'; menuItems?: VendorMenuItem[] };
   /** P1: new commands send `{}`; `reason` exists only on legacy stored commands (before direct delete). */
   RemoveVendor: { reason?: string };
   EnsureDay: { businessDate: string };
@@ -223,6 +224,28 @@ function exactKeys(value: Record<string, unknown>, required: string[], optional:
   }
 }
 
+/** P2 (plan R6): one bento of a vendor's list, exactly `{name, price}`. */
+export interface VendorMenuItem { name: string; price: number }
+/** P2: the most bentos a vendor may list (the Rules unroll the per-item check this many times, see firestore.rules). */
+export const VENDOR_MENU_ITEM_LIMIT = 10;
+export const VENDOR_MENU_ITEM_NAME_MAX = 100;
+export const VENDOR_MENU_ITEM_PRICE_MAX = 1_000_000;
+
+/** P2: a list of 0–10 bentos, each exactly `{name, price}`: name 1–100 characters, price an integer 1–1,000,000. */
+export function isVendorMenuItems(value: unknown): value is VendorMenuItem[] {
+  if (!Array.isArray(value) || value.length > VENDOR_MENU_ITEM_LIMIT) return false;
+  return value.every(item => isPlainRecord(item)
+    && Object.keys(item).length === 2 && Object.hasOwn(item, 'name') && Object.hasOwn(item, 'price')
+    && typeof item.name === 'string' && item.name.length >= 1 && item.name.length <= VENDOR_MENU_ITEM_NAME_MAX
+    && typeof item.price === 'number' && Number.isSafeInteger(item.price)
+    && item.price >= 1 && item.price <= VENDOR_MENU_ITEM_PRICE_MAX);
+}
+
+function vendorMenuItemsValue(value: unknown): VendorMenuItem[] {
+  if (!isVendorMenuItems(value)) throw new InvalidCloudCommandInput('便當清單不合法');
+  return value.map(item => ({ name: item.name, price: item.price }));
+}
+
 function stringValue(value: unknown, label: string, max = 128): asserts value is string {
   if (typeof value !== 'string' || value.length < 1 || value.length > max || value.includes('/')) {
     throw new InvalidCloudCommandInput(`${label} 不合法`);
@@ -351,7 +374,10 @@ function normalizePayload(kind: EnabledCommandKind, value: unknown, mode: Normal
       sourceSeq: value.sourceSeq } as CommandPayloadByKind['RecordPrint'];
   }
   if (kind === 'SaveVendor') {
-    exactKeys(value, ['vendorId', 'name', 'phone', 'note', 'status']);
+    // P2 (plan R9, R12): a new command always carries menuItems; only a stored legacy command may lack it, and is then
+    // returned without one (stored mode widens what is accepted and never changes a value).
+    exactKeys(value, ['vendorId', 'name', 'phone', 'note', 'status', ...(mode === 'stored' ? [] : ['menuItems'])],
+      mode === 'stored' ? ['menuItems'] : []);
     vendorIdValue(value.vendorId, 'vendorId');
     if (typeof value.name !== 'string' || value.name.length < 1 || value.name.length > 100
       || typeof value.phone !== 'string' || value.phone.length > 100
@@ -362,6 +388,7 @@ function normalizePayload(kind: EnabledCommandKind, value: unknown, mode: Normal
     return {
       vendorId: value.vendorId, name: value.name, phone: value.phone,
       note: value.note, status: value.status,
+      ...(Object.hasOwn(value, 'menuItems') ? { menuItems: vendorMenuItemsValue(value.menuItems) } : {}),
     } as CommandPayloadByKind['SaveVendor'];
   }
   if (kind === 'RemoveVendor') {
@@ -1084,9 +1111,15 @@ function validateReceiptDay(value: unknown, dayId: string, label: string): Recor
 }
 
 function validateReceiptVendor(value: unknown, vendorId: string, label: string): Record<string, unknown> {
-  const vendor = receiptRecord(value, label, [
+  // P2 (plan R8): an older vendor has the 10 fields; one saved since the bento list also has a legal `menuItems`.
+  if (!isPlainRecord(value)) throw new InvalidCloudCommandInput(`${label} 必須是固定物件`);
+  exactKeys(value, [
     'vendorId', 'name', 'phone', 'note', 'status', 'deleted', 'createdAt', 'revision', 'lastCommandId', 'updatedAt',
-  ]);
+  ], ['menuItems']);
+  const vendor = value;
+  if (Object.hasOwn(vendor, 'menuItems') && !isVendorMenuItems(vendor.menuItems)) {
+    throw new InvalidCloudCommandInput(`${label}.menuItems 不合法`);
+  }
   if (vendor.vendorId !== vendorId || typeof vendor.name !== 'string' || vendor.name.length < 1 || vendor.name.length > 100
     || typeof vendor.phone !== 'string' || vendor.phone.length > 100
     || typeof vendor.note !== 'string' || vendor.note.length > 500
@@ -1959,6 +1992,14 @@ function validateReceiptSnapshots(
         || vendorAfter.note !== save.note || vendorAfter.status !== save.status || vendorAfter.deleted !== false) {
         throw new InvalidCloudCommandInput('SaveVendor receipt after 欄位不一致');
       }
+      // P2: a new command writes its list to the vendor; a legacy command (no list) wrote a vendor without one, over a
+      // vendor without one (older Rules allowed exactly 10 fields).
+      if (save.menuItems !== undefined
+        ? !Object.hasOwn(vendorAfter, 'menuItems') || canonicalJson(vendorAfter.menuItems) !== canonicalJson(save.menuItems)
+        : Object.hasOwn(vendorAfter, 'menuItems')
+          || (isPlainRecord(before.vendor) && Object.hasOwn(before.vendor, 'menuItems'))) {
+        throw new InvalidCloudCommandInput('SaveVendor receipt 便當清單不一致');
+      }
       if (normalized.expectedRevisions.vendor === 0) {
         if (before.vendor !== null || vendorAfter.revision !== 1 || !timestampMatches(vendorAfter.createdAt, committedAt)) {
           throw new InvalidCloudCommandInput('SaveVendor create receipt 不一致');
@@ -1968,7 +2009,7 @@ function validateReceiptSnapshots(
         if (vendorBefore.revision !== normalized.expectedRevisions.vendor || vendorBefore.deleted
           || vendorAfter.revision !== vendorBefore.revision + 1
           || !timestampMatches(vendorAfter.createdAt, vendorBefore.createdAt as Timestamp)
-          || !equalExcept(vendorBefore, vendorAfter, ['name', 'phone', 'note', 'status', 'revision', 'lastCommandId', 'updatedAt'])) {
+          || !equalExcept(vendorBefore, vendorAfter, ['name', 'phone', 'note', 'status', 'menuItems', 'revision', 'lastCommandId', 'updatedAt'])) {
           throw new InvalidCloudCommandInput('SaveVendor update receipt revisions/snapshot 不一致');
         }
       }
@@ -1983,7 +2024,9 @@ function validateReceiptSnapshots(
         || vendorAfter.revision !== vendorBefore.revision + 1
         || vendorAfter.deleted !== true || vendorAfter.status !== vendorBefore.status
         || !timestampMatches(vendorAfter.createdAt, vendorBefore.createdAt as Timestamp)
-        || !equalExcept(vendorBefore, vendorAfter, ['deleted', 'revision', 'lastCommandId', 'updatedAt'])) {
+        || !equalExcept(vendorBefore, vendorAfter, ['deleted', 'revision', 'lastCommandId', 'updatedAt'])
+        // P2: the bento list is neither added nor dropped (equalExcept only walks the keys of before).
+        || Object.keys(vendorBefore).length !== Object.keys(vendorAfter).length) {
         throw new InvalidCloudCommandInput('RemoveVendor receipt snapshot 不一致');
       }
     }

@@ -162,7 +162,41 @@ const freshVendorDraft = (): CloudDayVendorDraft => ({
   name: '',
   phone: '',
   note: '',
+  menuItems: [],
 });
+
+/** P2：表格裡一家供應商的便當，例如「雞腿便當 $90、排骨便當 $85」；沒有便當時回傳空字串。 */
+function bentoSummary(vendor: CloudVendorRecord): string {
+  return vendor.menuItems.map(item => `${item.name} $${item.price}`).join('、');
+}
+
+const BENTO_PRICE_MAX = 1_000_000;
+const BENTO_LIMIT = 10;
+
+/**
+ * P2：檢查並轉換便當草稿（名稱去頭尾空白、價格轉整數）。依序檢查名稱長度、價格、重複名稱、數量上限；
+ * 有錯時回傳第一個錯誤訊息。
+ */
+function preparedBentos(rows: CloudDayVendorDraft['menuItems']): { items: Array<{ name: string; price: number }> } | { error: string } {
+  const items: Array<{ name: string; price: number }> = [];
+  for (const [index, row] of rows.entries()) {
+    const name = row.name.trim();
+    if (name.length < 1 || name.length > 100) return { error: `第 ${index + 1} 道便當名稱必須為 1 至 100 個字元。` };
+    const priceText = row.priceText.trim();
+    const price = /^[0-9]+$/.test(priceText) ? Number(priceText) : Number.NaN;
+    if (!Number.isSafeInteger(price) || price < 1 || price > BENTO_PRICE_MAX) {
+      return { error: `第 ${index + 1} 道便當價格必須是 1 至 1,000,000 的整數。` };
+    }
+    items.push({ name, price });
+  }
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (seen.has(item.name)) return { error: `便當名稱「${item.name}」重複，同一家供應商的便當名稱不能相同。` };
+    seen.add(item.name);
+  }
+  if (items.length > BENTO_LIMIT) return { error: '最多 10 道便當。' };
+  return { items };
+}
 
 const freshMenuDraft = (): CloudDayMenuDraft => ({ itemName: '', priceText: '', vendorId: '' });
 
@@ -333,6 +367,7 @@ function intentFor(command: PreparedCommand, leaseEpoch: number): CloudDayVendor
       commandId: command.commandId, leaseEpoch, vendorId: command.vendorId,
       expectedRevision: command.expectedRevision, name: command.name, phone: command.phone,
       note: command.note, status: command.status,
+      menuItems: command.menuItems.map(item => ({ name: item.name, price: item.price })),
     },
   };
   if (command.kind === 'remove-vendor') return {
@@ -1102,6 +1137,7 @@ export function CloudDayVendorsPage({
       name: vendor.name,
       phone: vendor.phone,
       note: vendor.note,
+      menuItems: vendor.menuItems.map(item => ({ name: item.name, priceText: String(item.price) })),
     },
     actionError: '',
   }));
@@ -1120,6 +1156,11 @@ export function CloudDayVendorsPage({
     }
     if (draft.phone.length > 100 || draft.note.length > 500) {
       updatePage(previous => ({ ...previous, actionError: '電話最多 100 個字元，備註最多 500 個字元。' }));
+      return;
+    }
+    const bentos = preparedBentos(draft.menuItems);
+    if ('error' in bentos) {
+      updatePage(previous => ({ ...previous, actionError: bentos.error }));
       return;
     }
     if (isCreate && snapshot.vendors.some(vendor => vendor.vendorId === draft.vendorId)) {
@@ -1144,6 +1185,7 @@ export function CloudDayVendorsPage({
       note: draft.note,
       // P1：沒有停用；新增一律使用中，編輯保留原狀態（舊資料中已停用的仍是已停用，要用「恢復使用」）。
       status: current?.status ?? 'active',
+      menuItems: bentos.items,
     });
   };
 
@@ -1163,6 +1205,8 @@ export function CloudDayVendorsPage({
       phone: vendor.phone,
       note: vendor.note,
       status: 'active',
+      // P2：恢復使用不改便當清單；舊資料沒有清單時送空清單。
+      menuItems: vendor.menuItems.map(item => ({ name: item.name, price: item.price })),
     });
   };
 
@@ -1760,7 +1804,7 @@ export function CloudDayVendorsPage({
             ) : (
               <div className="cloud-day-vendors__table-wrap">
                 <table className="dt">
-                  <thead><tr><th>編號</th><th>名稱</th><th>電話</th><th>備註</th><th>操作</th></tr></thead>
+                  <thead><tr><th>編號</th><th>名稱</th><th>便當</th><th>電話</th><th>備註</th><th>操作</th></tr></thead>
                   <tbody>
                     {snapshot.vendors.map(vendor => (
                       <tr key={vendor.vendorId} data-testid={`cloud-vendor-row-${vendor.vendorId}`}>
@@ -1771,6 +1815,7 @@ export function CloudDayVendorsPage({
                             <> <StatusBadge variant="neutral" className="cloud-day-vendors__status">已停用</StatusBadge></>
                           )}
                         </td>
+                        <td className="cloud-day-vendors__bentos">{bentoSummary(vendor) || '—'}</td>
                         <td className="cloud-day-vendors__phone">{vendor.phone || '—'}</td>
                         <td>{vendor.note || '—'}</td>
                         <td>
