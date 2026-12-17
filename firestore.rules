@@ -249,7 +249,7 @@ service cloud.firestore {
         && (items.size() <= 9 || validVendorMenuItem(items[9]));
     }
 
-    // P2: the full check, only in the `vendors` create and the update's after (plan §5.2 Rules budget).
+    // P2: the full check, only in the `vendors` create (the update's after uses `validVendorUpdate` below; plan §5.2 Rules budget).
     function validVendor(vendor, vendorId) {
       return validVendorCore(vendor, vendorId)
         && (vendor.size() == 10 || validVendorMenuItems(vendor.menuItems));
@@ -261,6 +261,9 @@ service cloud.firestore {
     // after, and the update compares the before field by field (deleted, status, revision, createdAt) where it matters.
     // Measured in the Emulator: re-checking the before, or every item on every update, put RemoveVendor and a SaveVendor
     // with ten bentos over the 1,000-expression ceiling (docs/ops/p05-rules-budget.md, P2 appendix).
+    // Known limit of the shortcut: Rules equality treats 90 and 90.0 as equal, so a raw write by the lease holder could
+    // store a whole-number double price in an otherwise unchanged list. It has no cash effect: SetDayMenu checks its own
+    // `price is int`, and the app writes only integers.
     function validVendorUpdate(vendor, before, vendorId) {
       return validVendorCore(vendor, vendorId)
         && (vendor.size() == 10
