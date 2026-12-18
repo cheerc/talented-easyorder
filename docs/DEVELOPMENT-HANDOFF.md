@@ -11,7 +11,7 @@
 ## 目前接手點（2026-12-19）
 
 - main `6eb97ca`。`firebase-test` 目前是 `5495239`（2026-12-16 以 Deploy to Firebase 部署，[run 49799497514](https://github.com/cheerc/talented-easyorder/actions/runs/49799497514)，含 #774–#776）；之後合併的 #778、#779、#781 **尚未部署**。
-- 開啟中的 issue：#780（nightly e2e 2026-12-17 在 `99a99ca` 失敗，`cloud-production.spec.ts` A12 背景分頁 lease 重新證明時多掛一次 auth-gate）。同一 SHA 的 2026-12-18 nightly 通過；#778、#779 的 PR CI 也各失敗過一次同一個測試、重跑通過。這幾個 PR 沒有改 auth／lease 程式，但根因尚未查明，待分派調查。
+- 開啟中的 issue：#780（nightly e2e 2026-12-17 在 `99a99ca` 失敗，`cloud-production.spec.ts` A12 背景分頁 lease 重新證明時多掛一次 auth-gate）。同一 SHA 的 2026-12-18 nightly 通過；#778、#779 的 PR CI 也各有一次同一個測試失敗，之後的執行通過。這幾個 PR 沒有改 auth／lease 程式，但根因尚未查明，待分派調查。
 - **供應商直接刪除、便當清單、開帳先選供應商（2026-12-17 – 12-19，#778、#779、#781，plan `plan/vendor-menu`）：**
   - #778：供應商直接刪除，不填理由（`RemoveVendor` payload `{}`、`reason` null；舊收據的 `{reason}` 仍可讀）；不再停用，舊的已停用供應商可「恢復使用」或刪除；刪除後編號不重用；菜單用過的供應商不擋刪除。
   - #779：供應商文件可帶 `menuItems`（0–10 道 `{name 1–100 字, price 整數 1..1,000,000}`），舊的 10 欄供應商照常可讀、可用、可刪，第一次存檔時才加上清單。`vendors` 更新改用 `validVendorUpdate`（清單沒變不逐項重驗、不重驗 before），否則 10 道便當的刪除與儲存會超過 Rules 1,000 運算上限；量測與剩餘空間見 [Rules 預算 P2 段](ops/p05-rules-budget.md)。
