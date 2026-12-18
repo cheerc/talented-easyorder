@@ -697,6 +697,8 @@ describe('CloudDayVendorForms', () => {
     it('has no copy button when the page supplies no loader, and no read-only mode for the fields', () => {
       render(<MenuFormHarness onSubmit={vi.fn()} />);
       expect(screen.queryByRole('button', { name: '複製上週菜單' })).toBeNull();
+      // P3：名稱欄在選了供應商後就能輸入，沒有唯讀模式。
+      fireEvent.change(screen.getByRole('combobox', { name: '供應商' }), { target: { value: 'vendor-a' } });
       expect(screen.getByRole('textbox', { name: '菜單名稱' })).toBeEnabled();
     });
   });

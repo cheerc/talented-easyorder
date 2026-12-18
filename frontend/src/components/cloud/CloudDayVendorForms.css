@@ -238,3 +238,41 @@
     justify-self: start;
   }
 }
+
+/* P3：當天菜單先選供應商，再從這家的便當或「其他」挑一項（radio 群組）。 */
+.cloud-day-form__choices {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--s3) var(--s4) var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+
+.cloud-day-form__choices legend {
+  padding: 0 var(--s2);
+  color: var(--ink);
+  font-size: var(--t-sm);
+  font-weight: 650;
+}
+
+.cloud-day-form__choice-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+}
+
+.cloud-day-form label.cloud-day-form__choice {
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.cloud-day-form__choice input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cloud-day-form__choice input:disabled {
+  cursor: not-allowed;
+}
