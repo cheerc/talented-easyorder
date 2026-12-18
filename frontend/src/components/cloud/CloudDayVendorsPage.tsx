@@ -21,6 +21,7 @@ import {
   type CloudDayMenuDraft,
   type CloudDayVendorDraft,
 } from './CloudDayVendorForms';
+import { matchMenuChoice } from './dayMenuChoice';
 import { openingDifference } from '../../domain/ledgerAnomalies';
 import { openingPostCloseOffer, sameOpeningContext, type OpeningPostCloseOffer } from '../../domain/openingPostClose';
 import type { PostCloseDirection } from '../../domain/postCloseEntries';
@@ -198,7 +199,25 @@ function preparedBentos(rows: CloudDayVendorDraft['menuItems']): { items: Array<
   return { items };
 }
 
-const freshMenuDraft = (): CloudDayMenuDraft => ({ itemName: '', priceText: '', vendorId: '' });
+const freshMenuDraft = (): CloudDayMenuDraft => ({ vendorId: '', choice: null, itemName: '', priceText: '' });
+
+/** 菜單表單只列使用中、未刪除的供應商。 */
+function selectableVendors(vendors: CloudVendorRecord[]): CloudVendorRecord[] {
+  return vendors.filter(vendor => vendor.status === 'active' && !vendor.deleted);
+}
+
+/**
+ * P3：已存的菜單載回表單。供應商仍可選時選中它，名稱與價格等於清單中某道便當就選那道，否則選「其他」並帶入；
+ * 供應商已刪除或停用時不預選（表單會提示改選），名稱與價格也不帶入，因為換供應商本來就會清掉。
+ */
+function menuDraftFor(snapshot: CloudDayVendorSnapshot): CloudDayMenuDraft {
+  const menu = snapshot.day?.menu;
+  if (!menu) return freshMenuDraft();
+  const vendor = selectableVendors(snapshot.vendors).find(item => item.vendorId === menu.vendorId);
+  if (!vendor) return freshMenuDraft();
+  const priceText = String(menu.price);
+  return { vendorId: vendor.vendorId, choice: matchMenuChoice(vendor.menuItems, menu.itemName, priceText), itemName: menu.itemName, priceText };
+}
 
 type FormDrafts = Pick<PageState,
   'createVendorOpen' | 'vendorDraft' | 'editingVendorId' | 'menuDraft' | 'openingCashText'
@@ -209,13 +228,7 @@ function formDraftsFor(snapshot: CloudDayVendorSnapshot): FormDrafts {
     createVendorOpen: false,
     vendorDraft: freshVendorDraft(),
     editingVendorId: null,
-    menuDraft: snapshot.day?.menu
-      ? {
-        itemName: snapshot.day.menu.itemName,
-        priceText: String(snapshot.day.menu.price),
-        vendorId: snapshot.day.menu.vendorId,
-      }
-      : freshMenuDraft(),
+    menuDraft: menuDraftFor(snapshot),
     openingCashText: snapshot.day?.openingCash === null || snapshot.day?.openingCash === undefined
       ? ''
       : String(snapshot.day.openingCash),
@@ -1530,7 +1543,11 @@ export function CloudDayVendorsPage({
     previousViewRef.current = view;
     if (idleReadDayIdRef.current !== null) void loadSnapshot(idleReadDayIdRef.current);
   }, [view, loadSnapshot]);
-  const activeVendors = snapshot?.vendors.filter(vendor => vendor.status === 'active' && !vendor.deleted) ?? [];
+  const activeVendors = snapshot ? selectableVendors(snapshot.vendors) : [];
+  const savedMenu = snapshot?.day?.menu ?? null;
+  const unavailableMenuVendorName = savedMenu && !activeVendors.some(vendor => vendor.vendorId === savedMenu.vendorId)
+    ? savedMenu.vendorNameSnapshot
+    : null;
   const canMutateDay = snapshot?.day !== null && snapshot?.day !== undefined && snapshot.day.status !== 'closed';
   const canSetOpeningCash = !!snapshot
     && snapshot.dayId === snapshot.selectionDate
@@ -1685,7 +1702,8 @@ export function CloudDayVendorsPage({
                   <CloudDayMenuForm
                     businessDate={snapshot.dayId}
                     value={page.menuDraft}
-                    vendors={activeVendors.map(vendor => ({ vendorId: vendor.vendorId, name: vendor.name }))}
+                    vendors={activeVendors.map(vendor => ({ vendorId: vendor.vendorId, name: vendor.name, menuItems: vendor.menuItems }))}
+                    unavailableVendorName={unavailableMenuVendorName}
                     onChange={updateMenuDraft}
                     onSubmit={submitMenu}
                     disabled={busy || !canMutateDay}

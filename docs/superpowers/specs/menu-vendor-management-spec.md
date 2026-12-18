@@ -43,6 +43,34 @@ Given at least one transaction already exists for the business date
 When an admin changes today's menu name, price, or vendor
 Then the UI warns that existing transactions keep their original snapshots and the change applies only to future transactions.
 
+#### 開帳時先選供應商，再選便當或「其他」（P3，2026-12-18）
+
+「菜單與開帳」頁的日期菜單表單依序是：供應商下拉（只列使用中、未刪除）→「今日便當」單選群組（這家每道便當「名稱 · $價格」，最後是「其他」）→ 菜單名稱、價格。當天仍只有一道菜單，學生不選餐，大家吃一樣的；便當清單只幫忙填表，送出的仍是 `SetDayMenu`（名稱、價格、供應商與供應商目前名稱），Rules 不檢查菜名是否在清單裡。
+
+Given no vendor is chosen yet
+When the menu form is shown
+Then there is no bento group, the name and price fields are disabled, and the hint says 「先選供應商，就會列出這家的便當。」.
+
+Given an admin chooses a vendor
+When the vendor has bentos
+Then only that vendor's bentos and 「其他」 are listed with none picked; picking a bento fills its name and price, which stay editable; editing either value afterwards marks 「其他」 instead (the edited values are kept); picking 「其他」 clears the name and price for a temporary menu; typing without a pick also counts as 「其他」.
+
+Given an admin chooses a vendor without bentos
+When the bento group is shown
+Then 「其他」 is its only option and is already picked.
+
+Given an admin changes the vendor
+When the previous vendor's bento or typed values are in the form
+Then the pick, the name and the price are cleared, so one vendor's menu is never saved under another.
+
+Given a day that already has a menu
+When the form loads
+Then its vendor is chosen and the matching bento (same name and price) is picked, otherwise 「其他」 with the saved name and price; when that vendor is deleted or inactive, no vendor is chosen, the name and price stay empty, and a warning says 「原供應商「{菜單上的店名}」已無法選用，請改選」, so the old vendor cannot be saved again.
+
+Given an admin picks a day in 「複製上週菜單」
+When the form is filled
+Then that vendor is chosen and the bento with the same name and price is picked, otherwise 「其他」 with the copied name and price.
+
 ### Vendor Management
 
 Given an admin creates a vendor with name and phone

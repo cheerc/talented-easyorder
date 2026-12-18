@@ -143,7 +143,8 @@ test.describe('P07 Cloud day vendors', () => {
     await resetDemoP07Data('global-empty');
   });
 
-  test('operator creates today, an active vendor, a menu, and an explicitly confirmed zero opening', async ({ authedPage }) => {
+  test('operator creates today, a vendor with bentos, picks a bento or 「其他」 for the menu, and confirms a zero opening', async ({ authedPage }) => {
+    test.setTimeout(60_000);
     const page = authedPage;
     await settings(page, '菜單與開帳');
 
@@ -178,17 +179,54 @@ test.describe('P07 Cloud day vendors', () => {
     });
     await settings(page, '菜單與開帳');
 
-    await menuForm.getByLabel('菜單名稱').fill('P07 測試餐盒');
-    await menuForm.getByLabel('價格（新臺幣整數）').fill('135');
+    // P3：先選供應商，再從這家的便當挑一道；名稱與價格自動帶入。
+    const nameField = menuForm.getByLabel('菜單名稱');
+    await expect(nameField).toBeDisabled();
     await menuForm.getByLabel('供應商').selectOption('p07-ui-vendor-e2e');
+    const bentoGroup = menuForm.getByRole('group', { name: '今日便當' });
+    await expect(bentoGroup.getByRole('radio')).toHaveCount(3);
+    await bentoGroup.getByRole('radio', { name: '排骨便當 · $85' }).check();
+    await expect(nameField).toHaveValue('排骨便當');
+    await expect(menuForm.getByLabel('價格（新臺幣整數）')).toHaveValue('85');
     await menuForm.getByRole('button', { name: '儲存菜單' }).click();
-    await expect(main.getByText('P07 測試餐盒')).toBeVisible();
+    await expect(main.getByText('排骨便當', { exact: true })).toBeVisible();
+    expect((await readAdminDocument('days', businessDate))?.menu).toMatchObject({
+      itemName: '排骨便當', price: 85, vendorId: 'p07-ui-vendor-e2e', vendorNameSnapshot: 'P07 測試供應商', inheritedFromDate: null,
+    });
+    // The saved day comes back with the same bento picked.
+    await expect(bentoGroup.getByRole('radio', { name: '排骨便當 · $85' })).toBeChecked();
 
     const openingForm = main.getByRole('form', { name: `${businessDate} 開帳現金` });
     await openingForm.getByLabel(/開帳現金/).fill('0');
     await openingForm.getByRole('button', { name: '確認開帳金額' }).click();
     await expect(openingForm.getByText(/伺服器已確認開帳現金 NT\$ 0/)).toBeVisible();
     await expect(main.getByText(/已確認 確認 .* 開帳現金 完成/)).toBeVisible();
+
+    const counter = async () => {
+      await page.getByRole('navigation', { name: '主要導覽' }).getByRole('button', { name: '櫃台', exact: true }).click();
+      await expect(page.getByTestId('cloud-orders-page')).toBeVisible();
+      await expect(page.getByTestId('cloud-orders-loading')).toHaveCount(0);
+    };
+    await counter();
+    await expect(page.getByTestId('cloud-topbar-bento')).toContainText('今日餐點・排骨便當');
+    await expect(page.locator('.cloud-orders__menu-summary')).toContainText('排骨便當');
+    await expect(page.locator('.cloud-orders__menu-summary')).toContainText('$85');
+
+    // 「其他」：清單裡沒有的，自己輸入臨時菜單。
+    await settings(page, '菜單與開帳');
+    await bentoGroup.getByRole('radio', { name: '其他' }).check();
+    await expect(nameField).toHaveValue('');
+    await nameField.fill('P07 臨時咖哩飯');
+    await menuForm.getByLabel('價格（新臺幣整數）').fill('70');
+    await menuForm.getByRole('button', { name: '儲存菜單' }).click();
+    await expect(main.getByText('P07 臨時咖哩飯', { exact: true })).toBeVisible();
+    await expect(bentoGroup.getByRole('radio', { name: '其他' })).toBeChecked();
+    expect((await readAdminDocument('days', businessDate))?.menu).toMatchObject({
+      itemName: 'P07 臨時咖哩飯', price: 70, vendorId: 'p07-ui-vendor-e2e', vendorNameSnapshot: 'P07 測試供應商',
+    });
+    await counter();
+    await expect(page.getByTestId('cloud-topbar-bento')).toContainText('今日餐點・P07 臨時咖哩飯');
+    await expect(page.locator('.cloud-orders__menu-summary')).toContainText('$70');
   });
 
   test('D02: copies a last-week menu as a direct set, preserves earlier menu snapshots through vendor removal and supports a future direct menu', async ({ authedPage }) => {
@@ -224,9 +262,11 @@ test.describe('P07 Cloud day vendors', () => {
     await settings(page, '菜單與開帳');
 
     const previousMenuForm = main.getByRole('form', { name: `${previousDate} 菜單` });
+    // P3：先選供應商（沒有便當清單，「其他」已預選），再輸入名稱與價格。
+    await previousMenuForm.getByLabel('供應商').selectOption(oldVendorId);
+    await expect(previousMenuForm.getByRole('radio', { name: '其他' })).toBeChecked();
     await previousMenuForm.getByLabel('菜單名稱').fill('昨日菜單快照');
     await previousMenuForm.getByLabel('價格（新臺幣整數）').fill('125');
-    await previousMenuForm.getByLabel('供應商').selectOption(oldVendorId);
     await previousMenuForm.getByRole('button', { name: '儲存菜單' }).click();
     await expect(main.getByText('昨日菜單快照', { exact: true })).toBeVisible();
     const earlierDayBeforeLaterChanges = await readAdminDocument('days', previousDate);
@@ -307,6 +347,9 @@ test.describe('P07 Cloud day vendors', () => {
     await deleteDialog.getByRole('button', { name: '刪除供應商' }).click();
     await expect(page.getByTestId(`cloud-vendor-row-${oldVendorId}`)).toHaveCount(0);
     await settings(page, '菜單與開帳');
+    // P3：今天菜單的供應商已刪除，表單不預選供應商，並提示改選。
+    await expect(todayMenuForm.getByText('原供應商「昨日供應商快照」已無法選用，請改選')).toBeVisible();
+    await expect(todayMenuForm.getByLabel('供應商')).toHaveValue('');
 
     await dateField.fill(futureDate);
     await expect(main.getByRole('heading', { name: `${withWeekday(futureDate)} 營業日` })).toBeVisible();
@@ -324,9 +367,9 @@ test.describe('P07 Cloud day vendors', () => {
     await futureVendorForm.getByRole('button', { name: '建立供應商' }).click();
     await expect(page.getByTestId(`cloud-vendor-row-${newVendorId}`)).toContainText('未來供應商');
     await settings(page, '菜單與開帳');
+    await futureMenuForm.getByLabel('供應商').selectOption(newVendorId);
     await futureMenuForm.getByLabel('菜單名稱').fill('未來直接菜單');
     await futureMenuForm.getByLabel('價格（新臺幣整數）').fill('210');
-    await futureMenuForm.getByLabel('供應商').selectOption(newVendorId);
     await futureMenuForm.getByRole('button', { name: '儲存菜單' }).click();
     await expect(main.getByText('未來直接菜單')).toBeVisible();
     await expect(main.getByRole('form', { name: `${futureDate} 開帳現金` })).toHaveCount(0);

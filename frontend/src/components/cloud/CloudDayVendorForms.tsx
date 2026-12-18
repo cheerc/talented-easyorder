@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { effectiveCashOf, openingDifference, type PreviousClosedDay } from '../../domain/ledgerAnomalies';
 import type { OpeningPostCloseOffer } from '../../domain/openingPostClose';
 import type { CloudLastWeekMenuItem } from '../../firebase/cloudDayVendorRepository';
@@ -6,6 +6,7 @@ import { businessWeekday, formatBusinessDate } from '../../utils/businessDate';
 import { Callout } from '../ui/Callout';
 import { HelpTip } from '../ui/HelpTip';
 import { Modal } from '../ui/Modal';
+import { matchMenuChoice, type DayMenuBento } from './dayMenuChoice';
 import './CloudDayVendorForms.css';
 
 /** P2：便當清單的一列草稿；價格保留原始文字，由頁面送出前驗證並轉成整數。 */
@@ -26,15 +27,34 @@ export interface CloudDayVendorDraft {
   menuItems: CloudDayVendorMenuItemDraft[];
 }
 
+/**
+ * P3：當天菜單表單選的是哪一項。數字是這家供應商便當清單中的位置；'other' 是「其他」（自己輸入）；
+ * null 是還沒選（尚未選供應商，或這家有便當但還沒挑）。只是幫忙填表，送出的仍是名稱、價格與供應商。
+ */
+export type CloudDayMenuChoice = number | 'other' | null;
+
 export interface CloudDayMenuDraft {
+  vendorId: string;
+  choice: CloudDayMenuChoice;
   itemName: string;
   priceText: string;
-  vendorId: string;
 }
 
 export interface CloudDayVendorChoice {
   vendorId: string;
   name: string;
+  menuItems: DayMenuBento[];
+}
+
+/** 換到某家供應商時的草稿：清掉前一家的選擇與名稱、價格；這家沒有便當時直接選「其他」。 */
+function menuDraftForVendor(vendorId: string, vendors: readonly CloudDayVendorChoice[]): CloudDayMenuDraft {
+  const vendor = vendors.find(item => item.vendorId === vendorId);
+  return {
+    vendorId,
+    choice: vendor && vendor.menuItems.length === 0 ? 'other' : null,
+    itemName: '',
+    priceText: '',
+  };
 }
 
 interface CloudDayVendorFormProps {
@@ -189,6 +209,8 @@ interface CloudDayMenuFormProps {
   disabled?: boolean;
   /** #686: reads last week's menus on demand. Without it the 「複製上週菜單」 button is not offered. */
   loadLastWeekMenus?: () => Promise<CloudLastWeekMenuItem[]>;
+  /** P3：這天已存的菜單用的供應商已刪除或停用時，它在菜單上的店名；表單會提示改選。 */
+  unavailableVendorName?: string | null;
 }
 
 type LastWeekState =
@@ -209,8 +231,10 @@ export function CloudDayMenuForm({
   onSubmit,
   disabled = false,
   loadLastWeekMenus,
+  unavailableVendorName = null,
 }: CloudDayMenuFormProps) {
   const nameRef = useRef<HTMLInputElement>(null);
+  const choiceGroupName = useId();
   const [copyOpen, setCopyOpen] = useState(false);
   const [lastWeek, setLastWeek] = useState<LastWeekState>({ status: 'loading' });
   const focusNameAfterCloseRef = useRef(false);
@@ -230,8 +254,31 @@ export function CloudDayMenuForm({
     onSubmit(value);
   };
 
-  const update = <K extends keyof CloudDayMenuDraft>(field: K, nextValue: CloudDayMenuDraft[K]) => {
-    onChange({ ...value, [field]: nextValue });
+  const selectedVendor = vendors.find(vendor => vendor.vendorId === value.vendorId) ?? null;
+  const bentos = selectedVendor?.menuItems ?? [];
+
+  const changeVendor = (vendorId: string) => {
+    if (vendorId === value.vendorId) return;
+    // 換供應商一律清掉名稱與價格（自己打的也清），避免把 A 家的菜存成 B 家。
+    onChange(menuDraftForVendor(vendorId, vendors));
+  };
+
+  const pickBento = (index: number) => {
+    const item = bentos[index];
+    if (!item) return;
+    onChange({ ...value, choice: index, itemName: item.name, priceText: String(item.price) });
+  };
+
+  const pickOther = () => {
+    onChange({ ...value, choice: 'other', itemName: '', priceText: '' });
+  };
+
+  // 改了帶入的名稱或價格就不再是那道便當，視同「其他」；改回一模一樣時仍算那道。
+  const editField = (field: 'itemName' | 'priceText', nextValue: string) => {
+    const next = { ...value, [field]: nextValue };
+    const picked = typeof value.choice === 'number' ? bentos[value.choice] : undefined;
+    const stillPicked = picked !== undefined && picked.name === next.itemName && String(picked.price) === next.priceText;
+    onChange({ ...next, choice: stillPicked ? value.choice : 'other' });
   };
 
   const readLastWeek = () => {
@@ -258,7 +305,10 @@ export function CloudDayMenuForm({
   };
 
   const pick = (item: CloudLastWeekMenuItem) => {
-    onChange({ itemName: item.itemName, priceText: String(item.price), vendorId: item.vendorId });
+    // R7：選中那家供應商；名稱與價格剛好是清單中的某道便當就選那道，否則選「其他」並帶入。
+    const priceText = String(item.price);
+    const items = vendors.find(vendor => vendor.vendorId === item.vendorId)?.menuItems ?? [];
+    onChange({ vendorId: item.vendorId, choice: matchMenuChoice(items, item.itemName, priceText), itemName: item.itemName, priceText });
     focusNameAfterCloseRef.current = true;
     closeCopy();
   };
@@ -268,13 +318,66 @@ export function CloudDayMenuForm({
       <form className="cloud-day-form" aria-label={`${businessDate} 菜單`} onSubmit={handleSubmit}>
         <div className="cloud-day-form__title-row">
           <h3>{formatBusinessDate(businessDate)} 菜單</h3>
-          <HelpTip label="菜單說明">僅可選擇使用中的供應商。{'\n'}可用「複製上週菜單」帶入上週一～五的菜單，帶入後仍可修改。</HelpTip>
+          <HelpTip label="菜單說明">
+            先選供應商，再選今天的便當；清單裡沒有的就選『其他』自己輸入。今天的菜單只有一道，大家吃一樣的。{'\n'}可用「複製上週菜單」帶入上週一～五的菜單，帶入後仍可修改。
+          </HelpTip>
           {loadLastWeekMenus && (
             <button type="button" className="cloud-day-form__secondary" onClick={openCopy} disabled={disabled}>
               複製上週菜單
             </button>
           )}
         </div>
+        {unavailableVendorName && value.vendorId === '' && (
+          <Callout variant="warn">原供應商「{unavailableVendorName}」已無法選用，請改選</Callout>
+        )}
+        <label>
+          供應商
+          <select
+            className="cloud-day-form__input"
+            value={value.vendorId}
+            onChange={event => changeVendor(event.target.value)}
+            disabled={disabled || vendors.length === 0}
+            required
+          >
+            <option value="">請選擇供應商</option>
+            {vendors.map(vendor => (
+              <option key={vendor.vendorId} value={vendor.vendorId}>{vendor.name}</option>
+            ))}
+          </select>
+        </label>
+        {selectedVendor ? (
+          <fieldset className="cloud-day-form__choices">
+            <legend>今日便當</legend>
+            <div className="cloud-day-form__choice-list">
+              {bentos.map((item, index) => (
+                <label key={`${index}:${item.name}`} className="cloud-day-form__check cloud-day-form__choice">
+                  <input
+                    type="radio"
+                    name={choiceGroupName}
+                    value={String(index)}
+                    checked={value.choice === index}
+                    onChange={() => pickBento(index)}
+                    disabled={disabled}
+                  />
+                  {`${item.name} · $${item.price}`}
+                </label>
+              ))}
+              <label className="cloud-day-form__check cloud-day-form__choice">
+                <input
+                  type="radio"
+                  name={choiceGroupName}
+                  value="other"
+                  checked={value.choice === 'other'}
+                  onChange={pickOther}
+                  disabled={disabled}
+                />
+                其他
+              </label>
+            </div>
+          </fieldset>
+        ) : (
+          vendors.length > 0 && <p className="cloud-day-form__hint">先選供應商，就會列出這家的便當。</p>
+        )}
         <div className="cloud-day-form__grid">
           <label>
             菜單名稱
@@ -282,8 +385,8 @@ export function CloudDayMenuForm({
               ref={nameRef}
               className="cloud-day-form__input"
               value={value.itemName}
-              onChange={event => update('itemName', event.target.value)}
-              disabled={disabled}
+              onChange={event => editField('itemName', event.target.value)}
+              disabled={disabled || !selectedVendor}
               required
               autoComplete="off"
             />
@@ -295,25 +398,10 @@ export function CloudDayMenuForm({
               type="text"
               inputMode="numeric"
               value={value.priceText}
-              onChange={event => update('priceText', event.target.value)}
-              disabled={disabled}
+              onChange={event => editField('priceText', event.target.value)}
+              disabled={disabled || !selectedVendor}
               required
             />
-          </label>
-          <label>
-            供應商
-            <select
-              className="cloud-day-form__input"
-              value={value.vendorId}
-              onChange={event => update('vendorId', event.target.value)}
-              disabled={disabled || vendors.length === 0}
-              required
-            >
-              <option value="">請選擇供應商</option>
-              {vendors.map(vendor => (
-                <option key={vendor.vendorId} value={vendor.vendorId}>{vendor.name}</option>
-              ))}
-            </select>
           </label>
         </div>
         {vendors.length === 0 && <p className="cloud-day-form__empty">目前沒有可選供應商，請先新增或恢復供應商。</p>}

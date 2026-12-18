@@ -238,9 +238,10 @@ describe('CloudDayVendorsPage', () => {
     expect(within(vendorSelect).queryByRole('option', { name: '名稱 inactive-vendor' })).not.toBeInTheDocument();
     expect(screen.queryByRole('form', { name: `${future} 開帳現金` })).not.toBeInTheDocument();
 
+    // P3：先選供應商（這家沒有便當，「其他」已預選），再輸入名稱與價格。
+    fireEvent.change(vendorSelect, { target: { value: 'active-vendor' } });
     fireEvent.change(screen.getByLabelText('菜單名稱'), { target: { value: '預排餐盒' } });
     fireEvent.change(screen.getByLabelText('價格（新臺幣整數）'), { target: { value: '180' } });
-    fireEvent.change(vendorSelect, { target: { value: 'active-vendor' } });
     fireEvent.click(screen.getByRole('button', { name: '儲存菜單' }));
 
     await waitFor(() => expect(repository.setDayMenu).toHaveBeenCalledWith({
@@ -331,6 +332,158 @@ describe('CloudDayVendorsPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByRole('textbox', { name: '菜單名稱' })).toHaveValue('既有菜單');
     expect(repository.setDayMenu).not.toHaveBeenCalled();
+  });
+
+  describe('P3 開帳先選供應商，再選便當或「其他」', () => {
+    const bentoVendor = vendor('vendor-bento', {
+      name: '便當甲', menuItems: [{ name: '雞腿便當', price: 90 }, { name: '排骨便當', price: 85 }],
+    });
+    const plainVendor = vendor('vendor-plain', { name: '無清單乙' });
+    const menuOf = (itemName: string, price: number, vendorId: string, vendorNameSnapshot: string) => ({
+      businessDate: today, itemName, price, vendorId, vendorNameSnapshot,
+      updatedAt: '2026-10-15T00:00:00.000Z', revision: 1, inheritedFromDate: null,
+    });
+    const group = () => screen.getByRole('group', { name: '今日便當' });
+    const radioNames = () => within(group()).getAllByRole('radio').map(radio => radio.closest('label')?.textContent);
+
+    it('驗收 1：選供應商後只列這家的便當與「其他」，選便當帶入並送出正確的 SetDayMenu', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot({
+        vendors: [bentoVendor, plainVendor], seq: 40, day: { ...snapshot().day!, revision: 6 },
+      }));
+      renderPage();
+      await screen.findByRole('heading', { name: `${withWeekday(today)} 菜單` });
+      expect(screen.queryByRole('group', { name: '今日便當' })).not.toBeInTheDocument();
+
+      fireEvent.change(screen.getByRole('combobox', { name: '供應商' }), { target: { value: 'vendor-bento' } });
+      expect(radioNames()).toEqual(['雞腿便當 · $90', '排骨便當 · $85', '其他']);
+      fireEvent.click(within(group()).getByRole('radio', { name: '雞腿便當 · $90' }));
+      expect(screen.getByRole('textbox', { name: '菜單名稱' })).toHaveValue('雞腿便當');
+      expect(screen.getByRole('textbox', { name: '價格（新臺幣整數）' })).toHaveValue('90');
+      fireEvent.click(screen.getByRole('button', { name: '儲存菜單' }));
+
+      await waitFor(() => expect(repository.setDayMenu).toHaveBeenCalledWith({
+        commandId: '00000000-0000-4000-8000-000000000007',
+        leaseEpoch: 4,
+        dayId: today,
+        selectionDate: today,
+        expectedRevision: 6,
+        expectedHeadSeq: 40,
+        itemName: '雞腿便當',
+        price: 90,
+        vendorId: 'vendor-bento',
+        vendorNameSnapshot: '便當甲',
+        inheritedFromDate: null,
+      }));
+    });
+
+    it('驗收 1：選「其他」可自行輸入臨時菜單', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [bentoVendor] }));
+      renderPage();
+      await screen.findByRole('heading', { name: `${withWeekday(today)} 菜單` });
+      fireEvent.change(screen.getByRole('combobox', { name: '供應商' }), { target: { value: 'vendor-bento' } });
+      fireEvent.click(within(group()).getByRole('radio', { name: '其他' }));
+      fireEvent.change(screen.getByRole('textbox', { name: '菜單名稱' }), { target: { value: '臨時炒飯' } });
+      fireEvent.change(screen.getByRole('textbox', { name: '價格（新臺幣整數）' }), { target: { value: '75' } });
+      fireEvent.click(screen.getByRole('button', { name: '儲存菜單' }));
+
+      await waitFor(() => expect(repository.setDayMenu).toHaveBeenCalledWith(expect.objectContaining({
+        itemName: '臨時炒飯', price: 75, vendorId: 'vendor-bento', vendorNameSnapshot: '便當甲', inheritedFromDate: null,
+      })));
+    });
+
+    it('驗收 2：換供應商會清掉前一家的菜；沒有便當的供應商只有「其他」並預選', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [bentoVendor, plainVendor] }));
+      renderPage();
+      await screen.findByRole('heading', { name: `${withWeekday(today)} 菜單` });
+      const select = screen.getByRole('combobox', { name: '供應商' });
+      fireEvent.change(select, { target: { value: 'vendor-bento' } });
+      fireEvent.click(within(group()).getByRole('radio', { name: '雞腿便當 · $90' }));
+      fireEvent.change(select, { target: { value: 'vendor-plain' } });
+
+      expect(radioNames()).toEqual(['其他']);
+      expect(within(group()).getByRole('radio', { name: '其他' })).toBeChecked();
+      expect(screen.getByRole('textbox', { name: '菜單名稱' })).toHaveValue('');
+      expect(screen.getByRole('textbox', { name: '價格（新臺幣整數）' })).toHaveValue('');
+      // A's bento is never saved under B.
+      fireEvent.click(screen.getByRole('button', { name: '儲存菜單' }));
+      expect(repository.setDayMenu).not.toHaveBeenCalled();
+    });
+
+    it('驗收 3：已設定菜單的日期還原所選便當，沒改動時改日期不詢問', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot({
+        vendors: [bentoVendor, plainVendor],
+        day: { ...snapshot().day!, menu: menuOf('排骨便當', 85, 'vendor-bento', '便當甲') },
+      }));
+      renderPage();
+      await screen.findByRole('heading', { name: `${withWeekday(today)} 菜單` });
+      expect(screen.getByRole('combobox', { name: '供應商' })).toHaveValue('vendor-bento');
+      expect(within(group()).getByRole('radio', { name: '排骨便當 · $85' })).toBeChecked();
+      expect(screen.getByRole('textbox', { name: '菜單名稱' })).toHaveValue('排骨便當');
+
+      repository.loadSnapshot.mockResolvedValueOnce(snapshot({ dayId: '2026-10-16', day: { ...snapshot().day!, dayId: '2026-10-16' } }));
+      fireEvent.change(screen.getByLabelText('營業日'), { target: { value: '2026-10-16' } });
+      await screen.findByRole('heading', { name: `${withWeekday('2026-10-16')} 營業日` });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('驗收 3：已設定的菜單不在清單裡時選「其他」並帶入', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot({
+        vendors: [bentoVendor],
+        day: { ...snapshot().day!, menu: menuOf('排骨便當', 99, 'vendor-bento', '便當甲') },
+      }));
+      renderPage();
+      await screen.findByRole('heading', { name: `${withWeekday(today)} 菜單` });
+      expect(within(group()).getByRole('radio', { name: '其他' })).toBeChecked();
+      expect(screen.getByRole('textbox', { name: '菜單名稱' })).toHaveValue('排骨便當');
+      expect(screen.getByRole('textbox', { name: '價格（新臺幣整數）' })).toHaveValue('99');
+    });
+
+    it.each([
+      ['已刪除', vendor('vendor-gone', { name: '現名丙', deleted: true })],
+      ['已停用', vendor('vendor-gone', { name: '現名丙', status: 'inactive' })],
+    ])('驗收 3：原供應商%s時不預選、顯示提示，不能直接儲存舊供應商', async (_label, gone) => {
+      repository.loadSnapshot.mockResolvedValue(snapshot({
+        vendors: [gone, plainVendor],
+        day: { ...snapshot().day!, menu: menuOf('舊菜', 70, 'vendor-gone', '舊店名丙') },
+      }));
+      renderPage();
+      await screen.findByRole('heading', { name: `${withWeekday(today)} 菜單` });
+      expect(screen.getByText('原供應商「舊店名丙」已無法選用，請改選')).toBeInTheDocument();
+      expect(screen.getByRole('combobox', { name: '供應商' })).toHaveValue('');
+      expect(within(screen.getByRole('combobox', { name: '供應商' })).queryByRole('option', { name: '現名丙' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '儲存菜單' }));
+      expect(repository.setDayMenu).not.toHaveBeenCalled();
+
+      // Picking another vendor removes the prompt.
+      fireEvent.change(screen.getByRole('combobox', { name: '供應商' }), { target: { value: 'vendor-plain' } });
+      expect(screen.queryByText(/已無法選用/)).not.toBeInTheDocument();
+    });
+
+    it('驗收 4：複製上週菜單時，符合清單的選中那道，不符合的選「其他」並帶入', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [bentoVendor] }));
+      repository.readLastWeekMenus.mockResolvedValue([
+        { dayId: '2026-10-05', itemName: '排骨便當', price: 85, vendorId: 'vendor-bento', vendorName: '便當甲' },
+        { dayId: '2026-10-06', itemName: '牛肉麵', price: 120, vendorId: 'vendor-bento', vendorName: '便當甲' },
+      ]);
+      renderPage();
+      await screen.findByRole('heading', { name: `${withWeekday(today)} 菜單` });
+
+      fireEvent.click(screen.getByRole('button', { name: '複製上週菜單' }));
+      fireEvent.click(await screen.findByRole('button', { name: '10/05（一）· 排骨便當 · $85 · 便當甲' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(screen.getByRole('combobox', { name: '供應商' })).toHaveValue('vendor-bento');
+      expect(within(group()).getByRole('radio', { name: '排骨便當 · $85' })).toBeChecked();
+
+      fireEvent.click(screen.getByRole('button', { name: '複製上週菜單' }));
+      fireEvent.click(await screen.findByRole('button', { name: '10/06（二）· 牛肉麵 · $120 · 便當甲' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(within(group()).getByRole('radio', { name: '其他' })).toBeChecked();
+      expect(screen.getByRole('textbox', { name: '菜單名稱' })).toHaveValue('牛肉麵');
+      fireEvent.click(screen.getByRole('button', { name: '儲存菜單' }));
+      await waitFor(() => expect(repository.setDayMenu).toHaveBeenCalledWith(expect.objectContaining({
+        itemName: '牛肉麵', price: 120, vendorId: 'vendor-bento', vendorNameSnapshot: '便當甲', inheritedFromDate: null,
+      })));
+    });
   });
 
   it('#707 shows the weekday on the page, menu and opening headings while the forms keep their plain-date names', async () => {
@@ -1106,9 +1259,9 @@ describe('CloudDayVendorsPage', () => {
     repository.confirmPendingIntent.mockRejectedValueOnce({ code: 'INVALID_INPUT', message: 'existing command input differs' });
     renderPage();
     await screen.findByRole('heading', { name: `${withWeekday(future)} 菜單` });
+    fireEvent.change(screen.getByRole('combobox', { name: '供應商' }), { target: { value: activeVendor.vendorId } });
     fireEvent.change(screen.getByLabelText('菜單名稱'), { target: { value: '午夜前已凍結菜單' } });
     fireEvent.change(screen.getByLabelText('價格（新臺幣整數）'), { target: { value: '120' } });
-    fireEvent.change(screen.getByRole('combobox', { name: '供應商' }), { target: { value: activeVendor.vendorId } });
     fireEvent.click(screen.getByRole('button', { name: '儲存菜單' }));
     await screen.findByText('結果確認中，請勿重複操作。');
     fireEvent.click(screen.getByRole('button', { name: '查詢原命令結果' }));
@@ -1186,9 +1339,11 @@ describe('CloudDayVendorsPage', () => {
     });
 
     it('asks before discarding an unsent draft: cancel keeps the draft and date, confirm loads', async () => {
+      repository.loadSnapshot.mockResolvedValue(snapshot({ vendors: [vendor('draft-vendor')] }));
       renderPage();
       await screen.findByRole('heading', { name: `${withWeekday(today)} 營業日` });
       repository.loadSnapshot.mockClear();
+      fireEvent.change(screen.getByRole('combobox', { name: '供應商' }), { target: { value: 'draft-vendor' } });
       fireEvent.change(screen.getByLabelText('菜單名稱'), { target: { value: '未送出的菜單' } });
 
       fireEvent.change(dateField(), { target: { value: nextDay } });

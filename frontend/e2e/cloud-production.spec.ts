@@ -860,9 +860,10 @@ test.describe('P08 Cloud Orders', () => {
       await settings(page, '菜單與開帳');
 
       // 設定今日菜單
+      // P3：先選供應商（沒有便當清單，「其他」已預選），再輸入名稱與價格。
+      await menuForm.getByLabel('供應商').selectOption('p08-vendor-1');
       await menuForm.getByLabel('菜單名稱').fill('排骨便當');
       await menuForm.getByLabel('價格（新臺幣整數）').fill('90');
-      await menuForm.getByLabel('供應商').selectOption('p08-vendor-1');
       await menuForm.getByRole('button', { name: '儲存菜單' }).click();
       await expect(mainVendors.getByText(/已確認 設定 .* 菜單 完成/)).toBeVisible();
 

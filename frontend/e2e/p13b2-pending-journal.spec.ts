@@ -1869,9 +1869,9 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
       const main = page.getByRole('main', { name: '雲端日期設定與供應商管理' });
       const menuForm = main.getByRole('form', { name: `${today} 菜單` });
       await expect(menuForm).toBeVisible();
+      await menuForm.getByLabel('供應商').selectOption(vendorId);
       await menuForm.getByLabel('菜單名稱').fill('P13b2b2b Dataset A 菜單');
       await menuForm.getByLabel('價格（新臺幣整數）').fill('165');
-      await menuForm.getByLabel('供應商').selectOption(vendorId);
       activeWriteGate = writeGate;
       await menuForm.getByRole('button', { name: '儲存菜單' }).click();
 
