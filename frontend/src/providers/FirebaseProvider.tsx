@@ -686,6 +686,11 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       if (!isCurrentAccess()) return { status: 'lost', message: '帳號或登入狀態已變更，請重新確認' };
       publishLease(latest.isKnown ? latest : { ...latest, error: result.message });
       await clearSensitiveDataSafely();
+      // #780: masked and cleared first. If the server shows this account's own lease (the commit went through but its
+      // read-back did not show it), the listener snapshot of it may have been skipped while the acquire was in flight, so
+      // hand it to the observation path, which proves it with the server exactly as a snapshot would.
+      const observeLease = observeLeaseRef.current;
+      if (isCurrentAccess() && latest.isKnown && latest.holderUid === uid && observeLease) observeLease(latest);
     }
     return result;
   };
