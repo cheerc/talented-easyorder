@@ -25,6 +25,7 @@ import {
   renewLease,
   subscribeLease,
   startLeaseHeartbeat,
+  LEASE_COMMIT_READBACK_RETRY_MS,
   LEASE_DURATION_MS,
   LEASE_HEARTBEAT_INTERVAL_MS,
 } from '../activeAccountLease';
@@ -561,5 +562,101 @@ describe('activeAccountLease: a heartbeat rides out a short connection loss (平
     expect(lost).toHaveBeenCalledTimes(1);
     expect(mocks.runTransaction).toHaveBeenCalledTimes(1);
     stop();
+  });
+});
+
+describe('activeAccountLease: a read-back right after an epoch change waits until the commit shows (#780)', () => {
+  // The lease listener (subscribeLease) shares its watch target with getDocFromServer, so a read-back can return the listener's
+  // last view, from before the commit, or fail while the listen stream reconnects. Epochs only grow: a lower epoch only means
+  // "not seen yet". A later epoch or another holder is a real change and is decided at once.
+  const timestamp = Object.assign(new Timestamp(1, 0), { toDate: () => new Date(1_700_000_000_000) });
+  const leaseDoc = (holderUid: string | null, epoch: number) => ({ holderUid, epoch, updatedAt: timestamp });
+  const found = (lease: ReturnType<typeof leaseDoc>) => ({ exists: () => true, data: () => lease });
+  const commitOn = (lease: ReturnType<typeof leaseDoc>) => {
+    const tx = { get: vi.fn(async () => found(lease)), update: vi.fn(), set: vi.fn() };
+    mocks.runTransaction.mockImplementation(async (_db: unknown, callback: (value: typeof tx) => Promise<unknown>) => callback(tx));
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    mocks.getDocFromServer.mockReset();
+    mocks.runTransaction.mockReset();
+    mocks.serverTimestamp.mockReset();
+    mocks.doc.mockImplementation(((_db: unknown, ...segments: string[]) => ({ path: segments.join('/') })) as never);
+    mocks.serverTimestamp.mockReturnValue('SERVER_TIME');
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function settle<T>(pending: Promise<T>): Promise<T> {
+    await vi.runAllTimersAsync();
+    return pending;
+  }
+
+  it('acquire: the read-back still shows the lease from before the commit → asks again and confirms the committed epoch', async () => {
+    commitOn(leaseDoc(null, 3));
+    mocks.getDocFromServer
+      .mockResolvedValueOnce(found(leaseDoc(null, 3)))
+      .mockResolvedValueOnce(found(leaseDoc('operator-a', 4)));
+
+    const result = await settle(acquireLease({} as Firestore, 'operator-a', 3, 'a@example.test'));
+
+    expect(result).toMatchObject({ status: 'acquired', holderUid: 'operator-a', epoch: 4 });
+    expect(mocks.getDocFromServer).toHaveBeenCalledTimes(2);
+  });
+
+  it('acquire: the read-back cannot reach the server once (listen stream reconnecting) → asks again and confirms', async () => {
+    commitOn(leaseDoc('operator-a', 7));
+    mocks.getDocFromServer
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValueOnce(found(leaseDoc('operator-a', 8)));
+
+    const result = await settle(acquireLease({} as Firestore, 'operator-a', 7, 'a@example.test'));
+
+    expect(result).toMatchObject({ status: 'acquired', holderUid: 'operator-a', epoch: 8 });
+    expect(mocks.getDocFromServer).toHaveBeenCalledTimes(2);
+  });
+
+  it('release: the read-back still shows our own lease from before the commit → asks again and confirms the release', async () => {
+    commitOn(leaseDoc('operator-a', 4));
+    mocks.getDocFromServer
+      .mockResolvedValueOnce(found(leaseDoc('operator-a', 4)))
+      .mockResolvedValueOnce(found(leaseDoc(null, 5)));
+
+    await expect(settle(releaseLease({} as Firestore, 'operator-a', 4, 'a@example.test'))).resolves.toBe(true);
+    expect(mocks.getDocFromServer).toHaveBeenCalledTimes(2);
+  });
+
+  it('a read-back that shows a later epoch or another holder is decided at once, without asking again', async () => {
+    commitOn(leaseDoc(null, 3));
+    mocks.getDocFromServer.mockResolvedValueOnce(found(leaseDoc('operator-b', 5)));
+    expect(await settle(acquireLease({} as Firestore, 'operator-a', 3, 'a@example.test'))).toMatchObject({ status: 'lost' });
+    expect(mocks.getDocFromServer).toHaveBeenCalledTimes(1);
+
+    mocks.getDocFromServer.mockReset();
+    mocks.getDocFromServer.mockResolvedValueOnce(found(leaseDoc('operator-b', 4)));
+    expect(await settle(acquireLease({} as Firestore, 'operator-a', 3, 'a@example.test'))).toMatchObject({ status: 'lost' });
+    expect(mocks.getDocFromServer).toHaveBeenCalledTimes(1);
+
+    commitOn(leaseDoc('operator-a', 4));
+    mocks.getDocFromServer.mockReset();
+    mocks.getDocFromServer.mockResolvedValueOnce(found(leaseDoc('operator-b', 6)));
+    expect(await settle(releaseLease({} as Firestore, 'operator-a', 4, 'a@example.test'))).toBe(false);
+    expect(mocks.getDocFromServer).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again only a bounded number of times: a read-back that never shows the commit ends as before', async () => {
+    commitOn(leaseDoc(null, 3));
+    mocks.getDocFromServer.mockResolvedValue(found(leaseDoc(null, 3)));
+
+    const result = await settle(acquireLease({} as Firestore, 'operator-a', 3, 'a@example.test'));
+
+    expect(result).toMatchObject({ status: 'lost' });
+    expect(result.status === 'lost' ? result.message : '').toMatch(/登入狀態在確認前已改變/);
+    expect(mocks.getDocFromServer).toHaveBeenCalledTimes(1 + LEASE_COMMIT_READBACK_RETRY_MS.length);
+    expect(LEASE_COMMIT_READBACK_RETRY_MS.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(5_000);
   });
 });

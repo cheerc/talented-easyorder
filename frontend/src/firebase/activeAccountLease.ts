@@ -41,6 +41,14 @@ export const LEASE_RECHECK_THROTTLE_MS = 15 * 1000;
 /** 已確認持有的分頁隱藏超過此時間，恢復可見時在背景續約證明一次（#586）。本機時間只決定是否詢問伺服器。 */
 export const TAB_RETURN_RECHECK_AFTER_MS = 60 * 1000;
 
+/**
+ * 取得或釋放（epoch 前進）提交後，回讀尚未看到新 epoch 時，再等多久各讀一次（#780）：共 4 次、最多約 3.75 秒。
+ * `getDocFromServer` 與租約監聽共用同一個 watch target（spec §8，#587 段），監聽還沒收到提交、或 listen stream
+ * 正在重連時，回讀會拿到提交前的租約或讀不到。epoch 只會增加，較低的 epoch 只代表「還沒看到」；較新的 epoch 或他人
+ * 持有立即判定，不再等。只等讀取，不重送任何寫入。
+ */
+export const LEASE_COMMIT_READBACK_RETRY_MS = [250, 500, 1000, 2000] as const;
+
 const LEASE_HEARTBEAT_LOCK_NAME = 'easyorder:system-access-lease-heartbeat';
 
 export interface AccessLeaseDoc {
@@ -165,6 +173,34 @@ async function readServerLease(db: Firestore): Promise<{ data: AccessLeaseDoc; u
   return readLeaseData(snapshot.data());
 }
 
+function waitMs(ms: number): Promise<void> {
+  return new Promise(resolve => { setTimeout(resolve, ms); });
+}
+
+/**
+ * #780: read the lease back after a commit that moved it to `epoch`. Returns the first read that shows `epoch` or later.
+ * A lower epoch, a missing document or a read that fails is asked again after {@link LEASE_COMMIT_READBACK_RETRY_MS};
+ * after the last delay the last result is returned (or its error thrown), so callers decide exactly as before.
+ */
+async function readLeaseBackAfterEpochChange(
+  db: Firestore,
+  epoch: number,
+): Promise<{ data: AccessLeaseDoc; updatedAt: Date } | null> {
+  for (let attempt = 0; ; attempt += 1) {
+    const isLastAttempt = attempt >= LEASE_COMMIT_READBACK_RETRY_MS.length;
+    let lease: { data: AccessLeaseDoc; updatedAt: Date } | null;
+    try {
+      lease = await readServerLease(db);
+    } catch (error) {
+      if (isLastAttempt) throw error;
+      await waitMs(LEASE_COMMIT_READBACK_RETRY_MS[attempt]!);
+      continue;
+    }
+    if (isLastAttempt || (lease !== null && lease.data.epoch >= epoch)) return lease;
+    await waitMs(LEASE_COMMIT_READBACK_RETRY_MS[attempt]!);
+  }
+}
+
 function lost(message: string, offline = false): LeaseResult {
   return offline ? { status: 'lost', message, offline: true } : { status: 'lost', message };
 }
@@ -199,9 +235,12 @@ async function confirmCommittedLease(
   db: Firestore,
   uid: string,
   epoch: number,
+  options: { epochAdvanced?: boolean } = {},
 ): Promise<LeaseResult> {
   try {
-    const serverLease = await readServerLease(db);
+    const serverLease = options.epochAdvanced
+      ? await readLeaseBackAfterEpochChange(db, epoch)
+      : await readServerLease(db);
     if (!serverLease) return lost('無法從伺服器確認登入結果，請重新整理頁面確認。', true);
     const { data, updatedAt } = serverLease;
     if (data.holderUid !== uid || data.epoch !== epoch) {
@@ -296,7 +335,7 @@ export async function acquireLease(
     });
 
     if (result.status !== 'pending') return result;
-    return confirmCommittedLease(db, uid, result.epoch);
+    return confirmCommittedLease(db, uid, result.epoch, { epochAdvanced: true });
   } catch {
     return classifyAcquireFailure(db, expectedEpoch);
   }
@@ -385,7 +424,7 @@ export async function releaseLease(
     });
     if (result.status !== 'pending') return false;
 
-    const serverLease = await readServerLease(db);
+    const serverLease = await readLeaseBackAfterEpochChange(db, result.epoch);
     return Boolean(
       serverLease &&
       serverLease.data.holderUid === null &&
