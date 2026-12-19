@@ -101,6 +101,9 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
   const stopHeartbeatRef = useRef<(() => void) | null>(null);
   // Set by the lease effect; the heartbeat effect's onLost uses it (#586 P2).
   const reacquireOwnExpiredLeaseRef = useRef<((lostEpoch: number) => Promise<boolean>) | null>(null);
+  // #780: while this tab's explicit acquire is in flight, the epoch it started from. The listener reports the committed
+  // epoch+1 before the acquire returns; that snapshot is not an unconfirmed lease to prove with a second (renew) write.
+  const acquiringFromEpochRef = useRef<{ uid: string; fromEpoch: number } | null>(null);
   const startLeaseRecoveryRef = useRef<((lostEpoch: number) => void) | null>(null);
   const cleanupPromiseRef = useRef<Promise<void> | null>(null);
 
@@ -199,8 +202,12 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
 
     const setObservedLease = (observed: ActiveLeaseState) => {
       if (!isCurrentGeneration()) return;
-      if (reacquiringFromEpoch !== null && observed.isKnown && observed.holderUid === currentUid
-        && observed.epoch === reacquiringFromEpoch + 1) return;
+      // An own acquire in flight (re-acquire #586 P2, or an explicit acquire #780) owns its committed epoch+1 snapshot.
+      const explicitAcquire = acquiringFromEpochRef.current;
+      const ownAcquireFromEpoch = reacquiringFromEpoch
+        ?? (explicitAcquire !== null && explicitAcquire.uid === currentUid ? explicitAcquire.fromEpoch : null);
+      if (ownAcquireFromEpoch !== null && observed.isKnown && observed.holderUid === currentUid
+        && observed.epoch === ownAcquireFromEpoch + 1) return;
       const previous = leaseRef.current;
       const stillOurEpoch = observed.isKnown && observed.holderUid === currentUid;
       if (!stillOurEpoch || confirmedEpochRef.current !== observed.epoch) {
@@ -634,7 +641,14 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    const result = await apiAcquireLease(fb.db, uid, observed.epoch, startingAccess.profile.email);
+    const inFlight = { uid, fromEpoch: observed.epoch };
+    acquiringFromEpochRef.current = inFlight;
+    let result: LeaseResult;
+    try {
+      result = await apiAcquireLease(fb.db, uid, observed.epoch, startingAccess.profile.email);
+    } finally {
+      if (acquiringFromEpochRef.current === inFlight) acquiringFromEpochRef.current = null;
+    }
     if (!isCurrentAccess()) return { status: 'lost', message: '帳號或登入狀態已變更，請重新確認' };
     if (result.status === 'acquired') {
       confirmedEpochRef.current = result.epoch;
