@@ -1092,3 +1092,84 @@ describe('#691 P9 — fixed eight hours after login, local timer only takes acce
     expect(hook.result.current.autoSignedOut).toBe(false);
   });
 });
+
+describe('#780 — entering writes the lease once: no second, redundant renew', () => {
+  const services = {
+    app: {} as Record<string, unknown>,
+    auth: { currentUser: null } as Record<string, unknown>,
+    db: {} as Record<string, unknown>,
+  };
+  const vacant = { holderUid: null, epoch: 0, updatedAt: new Date(), isKnown: true, isHolder: false, isExpired: false };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockIsConfigured.mockReturnValue(true);
+    leaseMocks.acquireLease.mockReset();
+    leaseMocks.getLeaseStatus.mockReset().mockResolvedValue(vacant);
+    leaseMocks.releaseLease.mockReset().mockResolvedValue(false);
+    leaseMocks.renewLease.mockReset().mockResolvedValue({ status: 'acquired', holderUid: 'op-1', epoch: 1, updatedAt: new Date() });
+    leaseMocks.subscribeLease.mockReset().mockReturnValue(vi.fn());
+    leaseMocks.startLeaseHeartbeat.mockReset().mockReturnValue(vi.fn());
+  });
+
+  async function signedInOnVacantLease() {
+    mockEnsure.mockResolvedValue(services as unknown as ReturnType<typeof ensureFirebaseInitialized> extends Promise<infer T> ? T : never);
+    let accessCallback: ((access: OperatorAccess) => void) | null = null;
+    mockSubscribe.mockImplementation((_auth, _db, callback) => { accessCallback = callback; return vi.fn(); });
+    let leaseCallback: ((state: ActiveLeaseState) => void) | null = null;
+    leaseMocks.subscribeLease.mockImplementation((_db, _uid, callback) => { leaseCallback = callback; return vi.fn(); });
+    const hook = renderHook(() => useFirebase(), { wrapper });
+    await waitFor(() => expect(accessCallback).not.toBeNull());
+    await act(async () => {
+      accessCallback!({ ok: true, profile: { uid: 'op-1', email: 'op-1@example.com', displayName: 'Operator 1' } });
+    });
+    await waitFor(() => expect(leaseCallback).not.toBeNull());
+    await act(async () => { leaseCallback!(vacant); });
+    return { hook, leaseCallback: () => leaseCallback! };
+  }
+
+  it('E1: the listener reports the committed lease before the acquire returns → confirmed holder, and no renew is written', async () => {
+    const { hook, leaseCallback } = await signedInOnVacantLease();
+    leaseMocks.acquireLease.mockImplementationOnce(async () => {
+      // The SDK raises the listener for the new epoch before the acquire's post-commit read resolves.
+      leaseCallback()({ holderUid: 'op-1', epoch: 1, updatedAt: new Date(), isKnown: true, isHolder: false, isExpired: false });
+      return { status: 'acquired', holderUid: 'op-1', epoch: 1, updatedAt: new Date() };
+    });
+
+    await act(async () => { await hook.result.current.acquireLease(); });
+
+    await waitFor(() => expect(hook.result.current.lease).toMatchObject({ holderUid: 'op-1', epoch: 1, isHolder: true }));
+    expect(leaseMocks.acquireLease).toHaveBeenCalledTimes(1);
+    expect(leaseMocks.renewLease).not.toHaveBeenCalled();
+  });
+
+  it('E2: only our own next epoch is skipped while acquiring: another operator who wins that epoch is still shown', async () => {
+    const { hook, leaseCallback } = await signedInOnVacantLease();
+    leaseMocks.acquireLease.mockImplementationOnce(async () => {
+      leaseCallback()({ holderUid: 'op-2', epoch: 1, updatedAt: new Date(), isKnown: true, isHolder: false, isExpired: false });
+      return { status: 'stale_epoch', expectedEpoch: 0, actualEpoch: 1 };
+    });
+    leaseMocks.getLeaseStatus
+      .mockResolvedValueOnce(vacant)
+      .mockResolvedValueOnce({ holderUid: 'op-2', epoch: 1, updatedAt: new Date(), isKnown: true, isHolder: false, isExpired: false });
+
+    await act(async () => { await hook.result.current.acquireLease(); });
+
+    await waitFor(() => expect(hook.result.current.lease).toMatchObject({ holderUid: 'op-2', epoch: 1, isHolder: false }));
+    expect(leaseMocks.renewLease).not.toHaveBeenCalled();
+  });
+
+  it('E3: after the acquire, a later snapshot of our own lease at a new epoch is still proved by the server', async () => {
+    const { hook, leaseCallback } = await signedInOnVacantLease();
+    leaseMocks.acquireLease.mockResolvedValueOnce({ status: 'acquired', holderUid: 'op-1', epoch: 1, updatedAt: new Date() });
+    await act(async () => { await hook.result.current.acquireLease(); });
+    await waitFor(() => expect(hook.result.current.lease.isHolder).toBe(true));
+
+    leaseMocks.renewLease.mockResolvedValueOnce({ status: 'acquired', holderUid: 'op-1', epoch: 3, updatedAt: new Date() });
+    await act(async () => {
+      leaseCallback()({ holderUid: 'op-1', epoch: 3, updatedAt: new Date(), isKnown: true, isHolder: false, isExpired: false });
+    });
+
+    await waitFor(() => expect(leaseMocks.renewLease).toHaveBeenCalledWith(services.db, 'op-1', 3));
+  });
+});
