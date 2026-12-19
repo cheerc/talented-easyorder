@@ -1159,6 +1159,22 @@ describe('#780 — entering writes the lease once: no second, redundant renew', 
     expect(leaseMocks.renewLease).not.toHaveBeenCalled();
   });
 
+  it('E4: another tab of the same account wins the epoch first (both auto-enter) → this tab still proves that lease by itself', async () => {
+    const { hook, leaseCallback } = await signedInOnVacantLease();
+    const ownAtOne = { holderUid: 'op-1', epoch: 1, updatedAt: new Date(), isKnown: true, isHolder: false, isExpired: false };
+    leaseMocks.acquireLease.mockImplementationOnce(async () => {
+      // The other tab's commit reaches this tab's listener while this tab's own acquire is still in flight.
+      leaseCallback()(ownAtOne);
+      return { status: 'stale_epoch', expectedEpoch: 0, actualEpoch: 1 };
+    });
+    leaseMocks.getLeaseStatus.mockResolvedValueOnce(vacant).mockResolvedValueOnce(ownAtOne);
+
+    await act(async () => { await hook.result.current.acquireLease(); });
+
+    await waitFor(() => expect(leaseMocks.renewLease).toHaveBeenCalledWith(services.db, 'op-1', 1));
+    await waitFor(() => expect(hook.result.current.lease).toMatchObject({ holderUid: 'op-1', epoch: 1, isHolder: true }));
+  });
+
   it('E3: after the acquire, a later snapshot of our own lease at a new epoch is still proved by the server', async () => {
     const { hook, leaseCallback } = await signedInOnVacantLease();
     leaseMocks.acquireLease.mockResolvedValueOnce({ status: 'acquired', holderUid: 'op-1', epoch: 1, updatedAt: new Date() });
