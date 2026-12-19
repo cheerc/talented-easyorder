@@ -1175,6 +1175,23 @@ describe('#780 — entering writes the lease once: no second, redundant renew', 
     await waitFor(() => expect(hook.result.current.lease).toMatchObject({ holderUid: 'op-1', epoch: 1, isHolder: true }));
   });
 
+  it('E5: the acquire committed but its read-back never showed it (lost) → masked and cleared first, then the own lease is proved by the server', async () => {
+    const { hook, leaseCallback } = await signedInOnVacantLease();
+    const ownAtOne = { holderUid: 'op-1', epoch: 1, updatedAt: new Date(), isKnown: true, isHolder: false, isExpired: false };
+    leaseMocks.acquireLease.mockImplementationOnce(async () => {
+      leaseCallback()(ownAtOne);
+      return { status: 'lost', message: '登入已送出，但回讀失敗，暫不顯示資料。請重新整理頁面確認。', offline: true };
+    });
+    leaseMocks.getLeaseStatus.mockResolvedValueOnce(vacant).mockResolvedValueOnce(ownAtOne);
+
+    await act(async () => { await hook.result.current.acquireLease(); });
+
+    expect(mockClearSensitivePosData).toHaveBeenCalled();
+    await waitFor(() => expect(leaseMocks.renewLease).toHaveBeenCalledWith(services.db, 'op-1', 1));
+    await waitFor(() => expect(hook.result.current.lease).toMatchObject({ holderUid: 'op-1', epoch: 1, isHolder: true }));
+    expect(mockClearSensitivePosData.mock.invocationCallOrder[0]!).toBeLessThan(leaseMocks.renewLease.mock.invocationCallOrder[0]!);
+  });
+
   it('E3: after the acquire, a later snapshot of our own lease at a new epoch is still proved by the server', async () => {
     const { hook, leaseCallback } = await signedInOnVacantLease();
     leaseMocks.acquireLease.mockResolvedValueOnce({ status: 'acquired', holderUid: 'op-1', epoch: 1, updatedAt: new Date() });
