@@ -4,7 +4,7 @@ import type { DocumentData, Transaction } from 'firebase/firestore';
  * P16d read / write meter (plan R8). It wraps the real Firestore modules (`firebase/firestore` and `firebase/firestore/lite`)
  * at the SDK boundary, so the production repositories run unchanged and every document they ask Firestore for is counted.
  *
- * Metering rules (the same text is in `docs/ops/free-production-evidence.md`):
+ * Metering rules:
  * - `getDoc*` is 1 read, also when the document does not exist; a query (`getDocs*`) is max(1, documents returned); a request
  *   that the Rules refuse (the call rejects) is 1 read.
  * - every `tx.get` is 1 read; a transaction that is retried counts the `tx.get` calls of every attempt.

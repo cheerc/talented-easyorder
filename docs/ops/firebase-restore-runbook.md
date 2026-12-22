@@ -1,6 +1,6 @@
 # EasyOrder 備份還原 Runbook
 
-> **狀態（2026-10-27）：** 獨立 Spark 空庫已以合成備份完成還原、對帳、登入與合成繳費；完整用量與正式 RTO 尚未驗證。步驟與限制見 [P17 live evidence](free-production-evidence.md#p17-user-authorized-live-verification-2026-10-27)。備份檔本身不是「還原已被測試」的證據。
+> **狀態（2026-10-27）：** 獨立 Spark 空庫已以合成備份完成還原、對帳、登入與合成繳費；完整用量與正式 RTO 尚未驗證。執行紀錄見[固定版本](https://github.com/cheerc/talented-easyorder/blob/999169a5f4e2e2a07fed1a1e8cdb6704f0f1b89d/docs/ops/free-production-evidence.md#p17-user-authorized-live-verification-2026-10-27)，RTO 延後的決定見[決策紀錄](../decisions.md#p17-結案時延後的驗收2026-10-28)。備份檔本身不是「還原已被測試」的證據。
 
 本文件是 [備份 runbook](firebase-backup-runbook.md) 的還原篇。契約來源是 [後端 spec §9.3](../superpowers/specs/2026-10-13-free-production-backend-spec.md)，CLI 的設計裁決在 [P15 計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md) 的 P15 段。
 
@@ -123,7 +123,7 @@ PW | node scripts/easyorder-data-maintenance.mjs resume  $P --manifest $CH --exe
 
 6. 把本機前端指向 drill 專案（`frontend/.env.example` 列出需要的 `VITE_FIREBASE_*` 變數，`VITE_FIREBASE_USE_EMULATOR=false`，`VITE_FIRESTORE_ENDPOINT=https://firestore.googleapis.com`，網域限制 `VITE_ALLOWED_EMAIL_DOMAIN` 依自己的帳號調整）。登入、取得使用權，確認看得到還原的學生與日結，送一筆測試繳費成功。登入失敗時請連同錯誤畫面文字（不含 token）回報。
 7. 在 Firebase console 的 Usage 看當日寫入／讀取量。
-8. 回報（匿名）：H、文件數、寫入數、console 寫入／讀取量、RTO（開始到能登入收款）、各階段秒數、任何錯誤訊息。之後可刪除 drill 專案。回報後由後續 PR 記入 evidence。
+8. 回報（匿名）：H、文件數、寫入數、console 寫入／讀取量、RTO（開始到能登入收款）、各階段秒數、任何錯誤訊息。之後可刪除 drill 專案。回報後由後續 PR 更新本頁狀態。
 
 ## 5. 真實事故流程（spec §9.3 順序）
 

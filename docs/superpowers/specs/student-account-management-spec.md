@@ -1,6 +1,6 @@
 # Student Account Management Spec
 
-> **2026-09-29 範圍更新：** 本檔保留為既有設計／實作基線。本輪目標見 [Frontend prototype workflow spec](frontend-prototype-workflow-spec.md)。本輪手動名單建檔、獨立期初與停用行為以新 spec 為準；領域型別或 Firebase CRUD 存在不代表管理 UI 已完成。
+> **2026-09-29 範圍更新：** 本檔保留為既有設計／實作基線。當時目標見 [Frontend prototype workflow spec](https://github.com/cheerc/talented-easyorder/blob/999169a5f4e2e2a07fed1a1e8cdb6704f0f1b89d/docs/superpowers/specs/frontend-prototype-workflow-spec.md)（已移除，僅供追溯）；現行行為以[後端 spec](2026-10-13-free-production-backend-spec.md) 為準。本輪手動名單建檔、獨立期初與停用行為以後端 spec 為準；領域型別或 Firebase CRUD 存在不代表管理 UI 已完成。
 
 > **P3 簡化（學生刪除計畫第三階段）：** 雲端學生頁新增學生只填學員編號（預填最小未使用號碼，已刪除帳號的號碼可再用）與姓名，期初一律 `{ amount: 0, asOfDate: goLiveDate, note: '' }`；要讓學生從非 0 的金額開始，到櫃台記收款、訂餐或退款。畫面不再有「停用」、期初欄位、「更正期初」與缺號列。舊資料中已停用的帳戶仍顯示「已停用」，可「恢復使用」（`SetStudentStatus` → `active`，需原因）或「刪除帳號」。`SetStudentStatus` 與 `CorrectOpening` 命令、Rules 與命令種類都保留，以相容既有資料與回執恢復。
 
@@ -140,9 +140,9 @@ export interface StudentSnapshot {
 ### 輸入
 
 - Manual account creation on the cloud student page (code and name; opening 0 on the go-live date).
-- Balance-changing events from `pc-pos-order-flow-spec` and `order-ledger-cash-close-spec`.
+- Balance-changing events from [訂餐契約](2026-10-16-cloud-orders-contract.md) and [日結契約](2026-10-17-cloud-day-close-contract.md).
 - Sync status updates from Firebase (`firebase/studentRepository.ts`, deleted in P13d3).
-- [PLANNED] Face enrollment link/unlink events from `ipad-face-auth-handoff-spec`.
+- Face enrollment link/unlink: the original iPad plan was replaced; see [刷臉契約](faceorder-handoff-spec.md).
 
 ### 輸出
 
@@ -152,14 +152,14 @@ export interface StudentSnapshot {
 
 ### 依賴關係
 
-- `pc-pos-order-flow-spec` depends on active-student search and current balance display.
-- `order-ledger-cash-close-spec` depends on stable ids and name snapshots for historical reporting.
+- [訂餐契約](2026-10-16-cloud-orders-contract.md) depends on active-student search and current balance display.
+- [日結契約](2026-10-17-cloud-day-close-contract.md) depends on stable ids and name snapshots for historical reporting.
 - Firebase layer depends on flat serializable student rows and stable revision/update fields.
-- [PLANNED] `ipad-face-auth-handoff-spec` depends on one-to-one active student/profile linkage.
+- Face binding rules (including shared accounts) are defined only in [刷臉契約](faceorder-handoff-spec.md).
 
 ## 不在本模組範圍
 
-- Transaction creation UI and keyboard flow; covered by `pc-pos-order-flow-spec`.
-- Settlement and closeout approval; covered by `order-ledger-cash-close-spec`.
+- Transaction creation UI and keyboard flow; covered by [訂餐契約](2026-10-16-cloud-orders-contract.md).
+- Settlement and closeout approval; covered by [日結契約](2026-10-17-cloud-day-close-contract.md).
 - Firebase transport, retry, and conflict handling.
-- Camera capture and face matching implementation; covered by `ipad-face-auth-handoff-spec`.
+- Camera capture and face matching implementation; covered by [刷臉契約](faceorder-handoff-spec.md).

@@ -10,7 +10,7 @@
 
 使用者要求：唯一公司內部使用；服務實際支出為零；學生建檔、訂餐整個流程、帳務統計全部可正式使用；沿用 Google 登入與既有 `*.talented.com.tw` 網域。**最新修正：可有多個獲准的 Google 帳號，所有帳號權限相同，同一時間只能有一個 Google 帳號使用系統，不做 RBAC。** Android 另寫 spec，本輪僅留接點。
 
-證據基線：本機程式 `8cbf5f9df763b9dfe9efd3bc5bc1521149082fc5`；#469 已合併為 `4415bbd4eee74517e8912ad1bcbc826a844a66f0`，其新增 [BACKEND-HANDOFF固定版本](https://github.com/cheerc/talented-easyorder/blob/4415bbd4eee74517e8912ad1bcbc826a844a66f0/docs/BACKEND-HANDOFF.md) 從 GitHub 讀取，本機起點尚未包含該文件。#469 是現況盤點；[prototype workflow spec](frontend-prototype-workflow-spec.md) §5–§6 是已驗收帳務行為來源。舊 Firebase schema、ops 指引不能取代本文的新雲端契約。
+證據基線：本機程式 `8cbf5f9df763b9dfe9efd3bc5bc1521149082fc5`；#469 已合併為 `4415bbd4eee74517e8912ad1bcbc826a844a66f0`，其新增 [BACKEND-HANDOFF固定版本](https://github.com/cheerc/talented-easyorder/blob/4415bbd4eee74517e8912ad1bcbc826a844a66f0/docs/BACKEND-HANDOFF.md) 從 GitHub 讀取，本機起點尚未包含該文件。#469 是現況盤點；[prototype workflow spec](https://github.com/cheerc/talented-easyorder/blob/999169a5f4e2e2a07fed1a1e8cdb6704f0f1b89d/docs/superpowers/specs/frontend-prototype-workflow-spec.md) §5–§6 是已驗收帳務行為來源。舊 Firebase schema、ops 指引不能取代本文的新雲端契約。
 
 完成意義：在正式網域用獲准帳號登入，建立真實名單與期初、設定晚餐與現金、訂餐／繳費／取消／更正、核現金、關帳、跨日查詢與統計；登出、換電腦、重啟後資料仍在；備份可驗證還原；無帳務寫入繞過規則；沒有付費雲端依賴。必須完成所有 P00–P18 與本人試營運，不以「已有 repository」或 CI 綠燈代替。
 

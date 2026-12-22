@@ -1,6 +1,6 @@
 # Project Status — Talented EasyOrder
 
-> **最後檢視：2026-12-19，main `6eb97ca`。** 本文只記錄整體進度與里程碑；當前接手點與授權以 [DEVELOPMENT-HANDOFF](DEVELOPMENT-HANDOFF.md) 為準，驗證證據以 [ops evidence](ops/free-production-evidence.md) 為準。2026-10-28 以前的逐批 checkpoint 見本檔的 git 歷史。
+> **最後檢視：2026-12-19，main `6eb97ca`。** 本文只記錄整體進度與里程碑；當前接手點與授權以 [DEVELOPMENT-HANDOFF](DEVELOPMENT-HANDOFF.md) 為準，決策理由與重評條件以[決策紀錄](decisions.md)為準。2026-10-28 以前的逐批 checkpoint 見本檔的 git 歷史。
 
 ## 1. 產品與範圍
 
@@ -27,9 +27,9 @@ PC 晚餐櫃台雲端正式版：鍵盤為主、滑鼠為輔，每天一餐（�
 
 - **待做：** FaceOrder 契約 v3 實體平板驗收。EasyOrder 端已部署 `firebase-test`；驗收前確認平板是 FO-1 P5 之後的建置，再由櫃台重綁既有註冊。部署順序見[串接契約 §3.11](superpowers/specs/faceorder-handoff-spec.md#311-v3-部署順序硬性-gate)，FaceOrder 端契約見其 `docs/SPEC.md`；驗收清單由 Owner 自行執行，不放在 repo。
 - **未啟動：** `firebase-production` 設定、部署與 P18 真實資料營運簽收。
-- **暫緩（2026-12-10 Owner 決定）：** FaceOrder P8 終態事件清理、P9 平板備份／還原；重評條件見 handoff。
+- **暫緩（2026-12-10 Owner 決定）：** FaceOrder P8 終態事件清理、P9 平板備份／還原；重評條件見[決策紀錄](decisions.md#1-未啟動與暫緩)。
 
 ## 4. 維護方式
 
 - 每批交付或里程碑改變時更新本檔的檢視日期、main commit 與里程碑表；不複製測試數字或逐 PR 細節。
-- 新的產品決策寫入對應 spec；`main` 只保留 spec 與現行文件，執行計畫只放在 `plan/*` 分支，完成後刪除。
+- 新的行為寫入對應 spec，決策理由寫入[決策紀錄](decisions.md)；`main` 只保留 spec 與現行文件，執行計畫只放在 `plan/*` 分支，完成後刪除。

@@ -26,7 +26,7 @@ review 結果先寫一行結論（有無 🔴 Important），再逐條列 findin
 8. **Secrets、個資與正式環境**：提交 credentials、service account、正式 Firebase config／project id、真實姓名、餘額、紙本或截圖資料；測試、script 或 CI 預設連到 `demo-easyorder` 以外的 project；新增會在 agent／CI 端執行正式 bootstrap 或 production smoke 的路徑；正式 deploy 只能經 `.github/workflows/deploy.yml`（手動觸發、只限 main、GitHub Environment 核准、Workload Identity Federation、action 釘 SHA）或本機 `deploy.sh`，放寬其中任一項或新增其他會自動部署的 workflow 都算。例外（使用者 2026-11-04 授權）：`firebase-test` 的 workflow 觸發與 Environment 核准可由 agent 執行；`firebase-production` 不適用。
 9. **CI gate 被削弱**：`.github/workflows/**` 或 `scripts/**` 中跳過、刪除、`continue-on-error`、放寬 docs-only 分類、讓 e2e 彙總在分組缺少／取消／失敗時仍通過，或讓 Emulator-required suite 在未設定時以 skip 代替失敗。不得以 skip／disable／quarantine 測試換取綠燈。
 10. **測試沒有驗到真正入口**：帳務、command、Rules、lease、備份／復原的行為變更，沒有驅動實際 production 入口（repository／command 或 UI flow）的測試，只對內部 helper 餵合成資料；或 Rules／command 證明只在一般 Vitest 下會 skip、沒有加進 CI 的 Emulator 步驟。
-11. **虛假驗證宣稱**：diff 內的文件（handoff、plan receipt、ops evidence、CHANGELOG）或 PR 描述把 pending／skipped／未執行寫成通過、宣稱已部署或已經使用者實機驗收、docs-only PR 宣稱跑過 app tests，或宣稱的 commit SHA／測試檔與 diff 不符。PR 描述的問題列在結論後的 finding 中，不需行號。
+11. **虛假驗證宣稱**：diff 內的文件（handoff、決策紀錄、操作手冊）或 PR 描述把 pending／skipped／未執行寫成通過、宣稱已部署或已經使用者實機驗收、docs-only PR 宣稱跑過 app tests，或宣稱的 commit SHA／測試檔與 diff 不符。PR 描述的問題列在結論後的 finding 中，不需行號。
 12. **違反 `CLAUDE.md` 的安全與操作邊界**：碰 payroll、billing／Blaze、契約範圍外的 Android 工作，或自行推進 handoff 未授權的下一 phase（diff 實作了 plan 中後續 phase 的範圍且 PR 未說明授權來源）。
 
 ## 🟡 Nit
@@ -45,8 +45,8 @@ review 結果先寫一行結論（有無 🔴 Important），再逐條列 findin
 - 沒有具體失敗情境的主觀風格、命名、檔案拆分或重構建議。
 - 純 UI 文案、樣式或版面調整缺少單元測試。
 - Commit message 是否加 `docs:`、`fix:` 等前綴（`CONTRIBUTING.md` 不強制）。
-- `frontend/package-lock.json` 的內容細節、`docs/ui_sample/**`、PDF 等二進位或範例素材。
-- 歷史紀錄文件中已過時的內容：`docs/retro/**`、`docs/superpowers/**/archive/**`、舊的 dispatch／receipt／review 紀錄、handoff 中較早日期的接手段落。只有本 PR 新寫入的錯誤宣稱才回報。
+- `frontend/package-lock.json` 的內容細節、PDF 等二進位或範例素材。
+- 歷史紀錄中已過時的內容：handoff 中較早日期的接手段落。只有本 PR 新寫入的錯誤宣稱才回報。
 
 ## 依變更區域必查
 
