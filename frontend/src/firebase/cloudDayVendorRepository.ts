@@ -554,7 +554,7 @@ export function createCloudDayVendorRepository(
     if (openingDifference(previous, input.openingCash) !== null && !reason) {
       return {
         ok: false,
-        error: { code: 'INVALID_INPUT', message: '開帳現金與上次關帳實點不同，必須填寫差額原因（1–500 字）' },
+        error: { code: 'INVALID_INPUT', message: '開帳現金與上次有效關帳現金不同，必須填寫差額原因（1–500 字）' },
       };
     }
     return commitTypedIntent({

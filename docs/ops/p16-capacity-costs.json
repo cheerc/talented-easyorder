@@ -13916,9 +13916,9 @@
       "source": "p05 EnsureDay 11/20"
     },
     "SetDayMenu": {
-      "commitAccessCalls": 17,
+      "commitAccessCalls": 18,
       "commitDistinctDocuments": 5,
-      "source": "p05 P07 inherited menu 17/20 (direct vendor 14/20)"
+      "source": "p05 P07 inherited menu 18/20 (direct vendor 14/20)"
     },
     "SetOpeningCash": {
       "commitAccessCalls": 11,
@@ -13971,19 +13971,19 @@
       "source": "p05 P10a student row 19/20 (counter-cash row 15/20)"
     },
     "CloseDay": {
-      "commitAccessCalls": 16,
+      "commitAccessCalls": 17,
       "commitDistinctDocuments": 6,
-      "source": "p05 P11c3 marked day with dated alignment 16/20 (ordinary day 15/20)"
+      "source": "p05 P11c3 marked day with dated alignment 17/20 (ordinary day 16/20)"
     },
     "ReopenDay": {
-      "commitAccessCalls": 16,
+      "commitAccessCalls": 17,
       "commitDistinctDocuments": 6,
-      "source": "p05 P11c3 same shape as CloseDay, 16/20 as the upper bound"
+      "source": "p05 P11c3 same shape as CloseDay, 17/20 as the upper bound"
     },
     "BackfillOpeningCash": {
-      "commitAccessCalls": 10,
+      "commitAccessCalls": 11,
       "commitDistinctDocuments": 5,
-      "source": "p05 P11b 10/20"
+      "source": "p05 P11b 11/20"
     },
     "StartBackfill": {
       "commitAccessCalls": 20,

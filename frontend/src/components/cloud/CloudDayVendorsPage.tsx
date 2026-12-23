@@ -1489,7 +1489,7 @@ export function CloudDayVendorsPage({
       if (openingDifference(previousLookup.context.previous, openingCash) !== null) {
         reason = page.openingReasonText.trim();
         if (reason.length < 1 || reason.length > 500) {
-          updatePage(previous => ({ ...previous, actionError: '開帳現金與上次關帳實點不同，必須填寫 1 至 500 字的差額原因。' }));
+          updatePage(previous => ({ ...previous, actionError: '開帳現金與上次有效關帳現金不同，必須填寫 1 至 500 字的差額原因。' }));
           return;
         }
       }

@@ -137,7 +137,7 @@ function fixedOperation(name: string, measured: Measured, extra: Partial<Operati
  */
 const P05_COMMIT_ACCESS_CALLS: Record<BusinessCommandKind, { calls: number; source: string }> = {
   EnsureDay: { calls: 11, source: 'p05 EnsureDay 11/20' },
-  SetDayMenu: { calls: 17, source: 'p05 P07 inherited menu 17/20 (direct vendor 14/20)' },
+  SetDayMenu: { calls: 18, source: 'p05 P07 inherited menu 18/20 (direct vendor 14/20)' },
   SetOpeningCash: { calls: 11, source: 'p05 P07 11/20' },
   SaveVendor: { calls: 11, source: 'p05 P07 11/20' },
   RemoveVendor: { calls: 11, source: 'p05 P07 11/20' },
@@ -155,9 +155,9 @@ const P05_COMMIT_ACCESS_CALLS: Record<BusinessCommandKind, { calls: number; sour
   CancelKeepDeposit: { calls: 19, source: 'p05 P10a student row 19/20' },
   CancelRefund: { calls: 19, source: 'p05 P10a student row 19/20' },
   Undo: { calls: 19, source: 'p05 P10a student row 19/20 (counter-cash row 15/20)' },
-  CloseDay: { calls: 16, source: 'p05 P11c3 marked day with dated alignment 16/20 (ordinary day 15/20)' },
-  ReopenDay: { calls: 16, source: 'p05 P11c3 same shape as CloseDay, 16/20 as the upper bound' },
-  BackfillOpeningCash: { calls: 10, source: 'p05 P11b 10/20' },
+  CloseDay: { calls: 17, source: 'p05 P11c3 marked day with dated alignment 17/20 (ordinary day 16/20)' },
+  ReopenDay: { calls: 17, source: 'p05 P11c3 same shape as CloseDay, 17/20 as the upper bound' },
+  BackfillOpeningCash: { calls: 11, source: 'p05 P11b 11/20' },
   StartBackfill: { calls: 20, source: 'platform cap 20/20: p05 has no per-kind figure' },
   RecordPostCloseEntry: { calls: 11, source: 'p05 P11c4a 11/20' },
   RecordExport: { calls: 7, source: 'p05 P12b 7/20' },
