@@ -441,7 +441,7 @@ describe('CloudDayVendorForms', () => {
 
     it('shows a difference warning and a required reason field when the amount differs, and still allows submitting', () => {
       const { onSubmit, onReasonTextChange } = renderForm({ amountText: '800', previousClosed });
-      expect(screen.getByRole('alert')).toHaveTextContent('比上次關帳實點少了 NT$ 70');
+      expect(screen.getByRole('alert')).toHaveTextContent('比上次有效關帳現金少了 NT$ 70');
       fireEvent.change(screen.getByLabelText(/差額原因/), { target: { value: '漏記' } });
       expect(onReasonTextChange).toHaveBeenCalledWith('漏記');
       fireEvent.click(screen.getByRole('button', { name: '確認開帳金額' }));
@@ -581,11 +581,11 @@ describe('CloudDayVendorForms', () => {
         /尚未確認開帳。請輸入實際金額；輸入 0 才代表已確認為零元。/,
         /上一個已關帳日 2026-10-14 的實點現金為 NT\$ 870/,
         /無法確認上一個已關帳日的實點現金（離線），暫時不能開帳。/,
-        /開帳現金比上次關帳實點少了 NT\$ 70/,
+        /開帳現金比上次有效關帳現金少了 NT\$ 70/,
       ]) {
         expect(screen.getByText(pattern).closest('.callout-ui')).not.toBeNull();
       }
-      expect(screen.getByText(/比上次關帳實點少了/).closest('.callout-warn')).not.toBeNull();
+      expect(screen.getByText(/比上次有效關帳現金少了/).closest('.callout-warn')).not.toBeNull();
       expect(screen.queryByRole('button', { name: /說明/ })).not.toBeInTheDocument();
     });
 

@@ -100,7 +100,7 @@ export function CloudLedgerAnomaliesPage({ ledger, onReload, onOpenDayClose, onO
         <div className="cloud-ledger-anomalies__title">
           <h1>帳務異常</h1>
           <HelpTip label="異常判定與處理原則">
-            {'這裡列出伺服器上的帳務異常：過去沒有關帳的日子，以及開帳現金和上一個已關帳日實點不同的日子。\n異常不會擋住當天作業，但請儘速處理，避免帳務核對越來越困難。'}
+            {'這裡列出伺服器上的帳務異常：過去沒有關帳的日子，以及開帳現金和上一個已關帳日的有效關帳現金不同的日子。\n異常不會擋住當天作業，但請儘速處理，避免帳務核對越來越困難。'}
           </HelpTip>
         </div>
         <Button type="button" variant="secondary" onClick={onReload} disabled={ledger.status === 'loading'}>
@@ -112,7 +112,7 @@ export function CloudLedgerAnomaliesPage({ ledger, onReload, onOpenDayClose, onO
       {ledger.status === 'ready' && (
         <>
           <p role="status" className="cloud-ledger-anomalies__range">
-            檢查範圍：{ledger.snapshot.goLiveDate} 至 {ledger.snapshot.today}，共 {ledger.snapshot.anomalies.length} 筆異常。
+            檢查範圍：最近 60 天，加上所有未關帳的日子，共 {ledger.snapshot.anomalies.length} 筆異常。
           </p>
           {ledger.snapshot.anomalies.length === 0 ? (
             <div className="cloud-ledger-anomalies__card">

@@ -947,7 +947,7 @@ describe('CloudDayClosePage: backfill (contract §13)', () => {
     expect(within(form).getByRole('textbox', { name: /差額原因/ })).toBeInTheDocument();
     expect(within(form).getByText(/少 NT\$ 70/)).toBeInTheDocument();
     fireEvent.submit(form);
-    expect(await screen.findByText('開帳現金與上次關帳實點不同，必須填寫 1 至 500 字的差額原因。')).toBeInTheDocument();
+    expect(await screen.findByText('開帳現金與上次有效關帳現金不同，必須填寫 1 至 500 字的差額原因。')).toBeInTheDocument();
     expect(repository.ensureDay).not.toHaveBeenCalled();
 
     // Back to the default amount: no difference reason is asked for any more.

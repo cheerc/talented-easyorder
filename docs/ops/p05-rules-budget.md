@@ -91,9 +91,9 @@
 | `SaveVendor`／`RemoveVendor` | 6 | 4 | 1 | **11/20** | 6/10 | 7 |
 | `SetOpeningCash` | 6 | 4 | 1 | **11/20** | 6/10 | 7 |
 | `SetDayMenu` 直接指定供應商 | 7 | 4 | 3 | **14/20** | 7/10 | 9 |
-| `SetDayMenu` 沿用前一日 | 6 | 6 或 7 | 5 | **17 或 18/20** | 6/10 | 11 |
+| `SetDayMenu` 沿用前一日 | 6 | 7 | 5 | **18/20** | 6/10 | 11 |
 
-沿用路徑的兩個數字：容量模型記 17；把來源日完整 schema 檢查移到 `dataHead` 規則（`headInheritedMenuSourceDay`）後的盤點是 head 規則多讀一次來源日，即 18。兩者都在上限內，尚未對齊。
+沿用路徑的投影規則含 `dataHead` 規則讀一次來源日（`headInheritedMenuSourceDay`）。
 
 移動的原因：同一條 day 規則放不下目標日、完整來源日與供應商三項檢查（超過 1,000 expression）。`dataHead` 是每個命令 commit 必寫的文件，三個寫入同屬一個原子 commit，任一拒絕整筆就拒絕。Rules 無法證明引用的來源日是最新的可用菜單，這由 repository 分頁與 `expectedRevisions.headSeq` 負責。
 
@@ -157,11 +157,11 @@ Mutant（`cloudTransactionMutation.spec.ts`）：`cashEffect`、reason 一致、
 
 [契約](../superpowers/specs/2026-10-17-cloud-day-close-contract.md)。
 
-| 命令 | 中央命令規則 | 投影規則 | 整筆 | 單一寫入最多 |
-|---|---:|---:|---:|---:|
-| `CloseDay`／`ReopenDay`（`dataHead`、day、settlement n；n > 1 多讀 n−1） | 8 | 6 | **14/20** | 8/10 |
+| 命令 | 中央命令規則 | 投影規則 | `VerifyMutation` | 整筆 | 單一寫入最多 |
+|---|---:|---:|---:|---:|---:|
+| `CloseDay`／`ReopenDay`（`dataHead`、day、settlement n；n > 1 多讀 n−1） | 8 | 6 | 1 | **15/20** | 8/10 |
 
-本節與下兩節關帳、補開帳的「整筆」**不含**租約 `VerifyMutation` 的 +1（其他節有含）；容量模型沿用不含的數字。`CloseDay` 加了補登日檢查後的次數見 [P11c3](#p11c3--aligned-close-of-a-back-filled-day--budget-and-probe-receipt)。
+本節與下兩節關帳、補開帳的 `VerifyMutation` 只計租約那份；transaction 讀了但沒寫的其他文件（前一版日結、補登標記、對齊日）沒有盤點。`CloseDay` 加了補登日檢查後的次數見 [P11c3](#p11c3--aligned-close-of-a-back-filled-day--budget-and-probe-receipt)。
 
 - 命令分支**巢狀在 `validCommandCreate` 最後一個 operand 內**，不新增頂層 `||`：頂層多一個 operand，之前的每種命令都少 1 個單位。不要改成三元式，格式錯誤的命令會變成可重試錯誤而不是拒絕。
 - day 檢查用獨立的 `allow update`（`dayCloseCommand`）；settlement 版本只能建立（`settlementCreateCommand`，整份文件等於推導出的 map），不可改刪。
@@ -172,9 +172,9 @@ Mutant（`cloudTransactionMutation.spec.ts`）：`cashEffect`、reason 一致、
 
 `BackfillOpeningCash`（容量模型稱 P11b）。[契約 §10](../superpowers/specs/2026-10-17-cloud-day-close-contract.md#10-補開帳backfillopeningcash)。
 
-| 命令 | 中央命令規則 | 投影規則 | 整筆（不含 `VerifyMutation`） | 單一寫入最多 |
-|---|---:|---:|---:|---:|
-| `BackfillOpeningCash`（`dataHead`、day） | 6 | 4 | **10/20** | 6/10 |
+| 命令 | 中央命令規則 | 投影規則 | `VerifyMutation` | 整筆 | 單一寫入最多 |
+|---|---:|---:|---:|---:|---:|
+| `BackfillOpeningCash`（`dataHead`、day） | 6 | 4 | 1 | **11/20** | 6/10 |
 
 - day 檢查是第三個獨立的 `allow update`（`dayBackfillOpeningCommand`）；「早於台北今天」寫成 `dayId 00:00Z + 24h <= request.time + 8h`。
 - 最大 payload（`P11.17`）餘裕：命令 +70、`dataHead` +95、day +96。
@@ -203,10 +203,12 @@ Mutant（`cloudTransactionMutation.spec.ts`）：`cashEffect`、reason 一致、
 
 [契約 §14](../superpowers/specs/2026-10-17-cloud-day-close-contract.md#14-p11c3-回填日關帳對齊)。補登日的 `CloseDay` 必須帶 `alignWithDayId` 且沒有差額。
 
-| 情況（settlement n > 1） | 中央命令規則 | 投影規則 | 整筆（不含 `VerifyMutation`） | 單一寫入最多 |
-|---|---:|---:|---:|---:|
-| 一般日 | 8 | 7（day 規則多查一次補登標記） | **15/20** | 8/10 |
-| 補登日且指定對齊日 | 9（多讀對齊日） | 7 | **16/20** | 9/10 |
+| 情況（settlement n > 1） | 中央命令規則 | 投影規則 | `VerifyMutation` | 整筆 | 單一寫入最多 |
+|---|---:|---:|---:|---:|---:|
+| 一般日 | 8 | 7（day 規則多查一次補登標記） | 1 | **16/20** | 8/10 |
+| 補登日且指定對齊日 | 9（多讀對齊日） | 7 | 1 | **17/20** | 9/10 |
+
+`ReopenDay` 不查補登標記也不讀對齊日，靜態次數是 15；容量模型沿用 `CloseDay` 的 17 當上界。
 
 - 標記與 payload 形狀的連動放在 day 規則（`dayCloseCommand`），不放命令規則：放命令規則多花 3 個單位。
 - Rules 無法證明沒有更近的開帳日，`null` 是否屬實也查不到；由寫入端掃描與異常頁把關。

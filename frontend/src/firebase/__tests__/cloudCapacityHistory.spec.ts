@@ -187,7 +187,7 @@ describeWithEmulator('P16e history scale: the table against the full size', () =
     const unclosed = 1;
     const closedDays = DAYS;
     // the first scan of a page that has just started (a Firestore instance of its own: nothing cached), then the same page again
-    // P16f2 S3: the scan reads the last 62 days and the days still open, so of the 730 closed days it counts the 62 of the window
+    // P16f2 S3: the scan reads the last 60 days and the days still open, so of the 730 closed days it counts the 60 of the window
     const scanned = Math.min(closedDays, LEDGER_WINDOW_DAYS);
     await measure('load.ledgerScanCold', { closedDay: scanned, openDay: unclosed }, () => createCloudLedgerReader(dbFor(OP), current).read(), false, ['load.ledgerLookup']);
     const warm = createCloudLedgerReader(app, current);

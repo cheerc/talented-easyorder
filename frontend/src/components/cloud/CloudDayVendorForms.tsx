@@ -521,7 +521,7 @@ export function CloudDayOpeningCashForm({
       {previousClosed && difference !== null && (
         <>
           <Callout variant="warn" role="alert">
-            開帳現金比上次關帳實點{difference > 0 ? '多' : '少'}了 {formatMoney(Math.abs(difference))}。仍可照輸入的金額開帳，
+            開帳現金比上次有效關帳現金{difference > 0 ? '多' : '少'}了 {formatMoney(Math.abs(difference))}。仍可照輸入的金額開帳，
             但會記成帳務異常，請填寫原因。
           </Callout>
           <label>

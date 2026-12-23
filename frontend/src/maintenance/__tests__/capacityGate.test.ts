@@ -127,11 +127,11 @@ describe('P16f2 S9: the usage the workload states', () => {
     expect(perDay(DESIGN, 'lease.listenerSnapshot')).toBe(600);
   });
 
-  it('scans at most the 62 days of the window, which is what the repository reads', () => {
+  it('scans at most the 60 days of the window, which is what the repository reads', () => {
     const source = readFileSync(`${process.cwd()}/src/firebase/cloudDayCloseRepository.ts`, 'utf8') as string;
     expect(Number(/const LEDGER_WINDOW_DAYS = (\d+);/.exec(source)![1])).toBe(LEDGER_WINDOW_DAYS);
     for (const operation of ['load.ledgerScanCold', 'load.ledgerScan']) {
-      expect(workloadOf(DESIGN).find(line => line.operation === operation)!.units!.closedDay).toBe(62);
+      expect(workloadOf(DESIGN).find(line => line.operation === operation)!.units!.closedDay).toBe(60);
       expect(workloadOf({ ...DESIGN, closedDays: 20 }).find(line => line.operation === operation)!.units!.closedDay).toBe(20);
     }
   });

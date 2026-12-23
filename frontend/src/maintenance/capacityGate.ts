@@ -35,7 +35,7 @@ export const THRESHOLDS = {
 } as const;
 
 /** The days of the anomaly scan's window (`LEDGER_WINDOW_DAYS` in cloudDayCloseRepository.ts; `capacityGate.test.ts` checks they agree). */
-export const LEDGER_WINDOW_DAYS = 62;
+export const LEDGER_WINDOW_DAYS = 60;
 
 /**
  * The ranges of an account query, by the page's range choice: it opens on today (the default), the week and the month (31 days) are the
@@ -133,8 +133,8 @@ function commandLines(a: Assumptions): WorkloadLine[] {
  *   (#587) an idle counter page that follows a command of another page of the account from the data head
  *   (`load.ordersExternalRefresh`, `EXTERNAL_COMMAND_SHARE` of the commands), on top of the data head listener's snapshot per command
  *   on every page (`listener.dataHeadSnapshot`);
- * - ledger scan (S3: the last 62 days and the days still open): when each page starts (cold: nothing is cached yet), after opening or
- *   closing a day (2) and when the anomalies page is opened (1); a closed day of the window is at most 62;
+ * - ledger scan (S3: the last 60 days and the days still open): when each page starts (cold: nothing is cached yet), after opening or
+ *   closing a day (2) and when the anomalies page is opened (1); a closed day of the window is at most 60;
  * - day pages: the vendors page is opened 4 times and reloads after each of its 3 commands (#686: it reads the vendors only, the open days no longer cost a read; last week's menus are read when the copy button is pressed, at most 5 day documents, and are not counted here), the day-close
  *   page 3 times, the students page 4 times;
  * - reports: 6 of today, 1 of a week, one of a month every 5 days (0.2 a day), after a summary at the page start (2 opens, S13: day
@@ -164,7 +164,7 @@ function loadLines(a: Assumptions): WorkloadLine[] {
   const RANGE_DAYS = 31;
   const studentRangeTransactions = Math.round(txPerStudentDay * RANGE_DAYS);
   const studentRangeCommands = Math.round(commandsPerStudentDay * RANGE_DAYS);
-  // the closed days that the anomaly scan reads: the window of 62 days at most (cloudDayCloseRepository LEDGER_WINDOW_DAYS)
+  // the closed days that the anomaly scan reads: the window of 60 days at most (cloudDayCloseRepository LEDGER_WINDOW_DAYS)
   const scannedClosedDays = Math.min(a.closedDays, LEDGER_WINDOW_DAYS);
   /**
    * The units of a report over `days` days. The report reads the transactions of the range and the roster; the accounts of the

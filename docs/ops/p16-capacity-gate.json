@@ -25,7 +25,7 @@
       "days": 730
     },
     "reads": {
-      "conservative": 37254,
+      "conservative": 37256,
       "deduped": 34894,
       "limit": 25000,
       "verdict": "FAIL",
@@ -127,7 +127,7 @@
       "days": 730
     },
     "reads": {
-      "conservative": 23654,
+      "conservative": 23657,
       "deduped": 22482,
       "limit": 25000,
       "verdict": "PASS",
@@ -229,7 +229,7 @@
       "days": 730
     },
     "reads": {
-      "conservative": 21652,
+      "conservative": 21654,
       "deduped": 20480,
       "limit": 25000,
       "verdict": "PASS",
@@ -294,7 +294,7 @@
       {
         "operation": "load.ledgerScanCold",
         "perDay": 2,
-        "reads": 616
+        "reads": 604
       }
     ],
     "storage": {
@@ -331,7 +331,7 @@
       "days": 730
     },
     "reads": {
-      "conservative": 43346,
+      "conservative": 43348,
       "deduped": 40986,
       "limit": 25000,
       "verdict": "FAIL",
@@ -433,7 +433,7 @@
       "days": 730
     },
     "reads": {
-      "conservative": 41970,
+      "conservative": 42170,
       "deduped": 39958,
       "limit": 25000,
       "verdict": "FAIL",
@@ -453,7 +453,7 @@
       {
         "operation": "command.CloseDay",
         "perDay": 200,
-        "reads": 16200
+        "reads": 16400
       },
       {
         "operation": "load.report",
@@ -522,20 +522,20 @@
   "whatIf": [
     {
       "label": "the design ceiling as measured",
-      "reads": 37254
+      "reads": 37256
     },
     {
       "label": "the orders page reloads fully after every command, as before P16f2 S4",
-      "reads": 99450
+      "reads": 99452
     },
     {
       "label": "the history loads read each transaction or command once instead of twice (needs CheerC: the second read is an integrity check)",
-      "reads": 34414
+      "reads": 34416
     }
   ],
   "floor": {
     "label": "small shop floor: commands, one orders refresh per command, the lease",
-    "reads": 11785,
+    "reads": 11787,
     "limit": 25000,
     "verdict": "PASS"
   },

@@ -22,7 +22,7 @@ describe('CloudLedgerAnomaliesPage', () => {
     renderPage(ready([]));
     const emptyTitle = screen.getByText('沒有帳務異常');
     expect(emptyTitle.closest('.empty-title')).not.toBeNull();
-    expect(screen.getByText(/檢查範圍：2026-10-01 至 2026-10-17，共 0 筆異常/)).toBeInTheDocument();
+    expect(screen.getByText(/檢查範圍：最近 60 天，加上所有未關帳的日子，共 0 筆異常/)).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: '帳務異常清單' })).not.toBeInTheDocument();
   });
 

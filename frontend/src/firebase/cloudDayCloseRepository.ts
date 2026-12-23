@@ -45,8 +45,8 @@ const LEDGER_PAGE_SIZE = 200;
 const MAX_SCANNED_DAYS = 20_000;
 /** Calendar days per query when walking back to the previous closed day (contract §11.2). */
 const PREVIOUS_CLOSED_SEGMENT_DAYS = 31;
-/** P16f2 S3: the anomaly scan reads the last 62 days and every open or reopened day; an older closed day only changes by being reopened. */
-const LEDGER_WINDOW_DAYS = 62;
+/** P16f2 S3: the anomaly scan reads the last 60 days and every open or reopened day; an older closed day only changes by being reopened. */
+const LEDGER_WINDOW_DAYS = 60;
 /** Fail-closed ceiling for all post-close entries one scan reads (contract §15.3); entries are rare manual fixes. */
 const MAX_POST_CLOSE_ENTRIES = 20_000;
 /** `in` queries accept at most 30 values; the overview looks up backfill markers in chunks. */
@@ -678,7 +678,7 @@ export interface CloudLedgerReaderTuning {
   pageSize?: number;
   /** Calendar days per previous-closed-day segment (default 31). */
   segmentDays?: number;
-  /** Calendar days back from today that the anomaly scan covers besides the days that are still open (default 62). */
+  /** Calendar days back from today that the anomaly scan covers besides the days that are still open (default 60). */
   windowDays?: number;
 }
 

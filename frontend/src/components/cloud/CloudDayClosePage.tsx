@@ -1557,7 +1557,7 @@ export function CloudDayClosePage({
       if (startDifference !== null) {
         openingReason = page.startOpeningReason.trim();
         if (openingReason.length < 1 || openingReason.length > 500) {
-          updatePage(previous => ({ ...previous, actionError: '開帳現金與上次關帳實點不同，必須填寫 1 至 500 字的差額原因。' }));
+          updatePage(previous => ({ ...previous, actionError: '開帳現金與上次有效關帳現金不同，必須填寫 1 至 500 字的差額原因。' }));
           return;
         }
       }
@@ -1880,7 +1880,7 @@ export function CloudDayClosePage({
                       )}
                       {startDifference !== null && (
                         <label>
-                          開帳現金與上次關帳實點不同（{formatDifference(startDifference)}），差額原因（必填，最多 500 字）
+                          開帳現金與上次有效關帳現金不同（{formatDifference(startDifference)}），差額原因（必填，最多 500 字）
                           <textarea
                             className="cloud-day-close__input"
                             rows={2}

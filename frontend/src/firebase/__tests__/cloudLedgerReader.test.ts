@@ -158,15 +158,15 @@ describe('createCloudLedgerReader.read', () => {
     expect(settlementReads().map(([ref]) => ref.path)).toEqual(['days/2026-10-01/settlements/2']);
   });
 
-  describe('P16f2 S3: the scan covers the last 62 days and every open or reopened day', () => {
+  describe('P16f2 S3: the scan covers the last 60 days and every open or reopened day', () => {
     const today = '2026-10-05';
     const closedOf = (dayId: string) => [dayId, dayDoc({ status: 'closed', openingCash: 100, lastSettlementRevision: 1, totals: totals(1) })] as [string, Data];
     const settlementsOf = (ids: string[]) => Object.fromEntries(ids.map(id => [`days/${id}/settlements/1`, settlementDoc(id, 1)]));
     const goLive = '2026-01-01';
 
-    it('reads the days of the last 62 days only (and their settlements), with one query for the days that are still open', async () => {
+    it('reads the days of the last 60 days only (and their settlements), with one query for the days that are still open', async () => {
       const old = Array.from({ length: 100 }, (_, index) => dateAt(index, Date.UTC(2026, 0, 1)));      // 2026-01-01 .. 2026-04-10, long closed
-      const recent = ['2026-08-10', '2026-08-11', '2026-10-04'];                                          // 2026-08-04 is the window start
+      const recent = ['2026-08-10', '2026-08-11', '2026-10-04'];                                          // 2026-08-06 is the window start
       setup({
         days: [...old, ...recent].map(closedOf),
         settlements: settlementsOf([...old, ...recent]),
@@ -179,7 +179,7 @@ describe('createCloudLedgerReader.read', () => {
       const queries = dayQueries();
       expect(queries.length).toBeGreaterThanOrEqual(2);
       expect(queries[0]).toEqual([
-        { type: 'where', field: '__name__', op: '>=', value: '2026-08-04' },
+        { type: 'where', field: '__name__', op: '>=', value: '2026-08-06' },
         { type: 'where', field: '__name__', op: '<=', value: today },
         { type: 'orderBy', field: '__name__', direction: undefined },
         { type: 'limit', count: 200 },
@@ -205,14 +205,14 @@ describe('createCloudLedgerReader.read', () => {
     });
 
     it('keeps the opening-mismatch row of the first day of the window by looking up the closed day before it', async () => {
-      // closed on 2026-06-01 with 100 counted; the window starts on 2026-08-04 and its first day opens with 130
+      // closed on 2026-06-01 with 100 counted; the window starts on 2026-08-06 and its first day opens with 130
       setup({
-        days: [closedOf('2026-06-01'), ['2026-08-04', dayDoc({ status: 'closed', openingCash: 130, lastSettlementRevision: 1, totals: totals(1) })]],
-        settlements: settlementsOf(['2026-06-01', '2026-08-04']),
+        days: [closedOf('2026-06-01'), ['2026-08-06', dayDoc({ status: 'closed', openingCash: 130, lastSettlementRevision: 1, totals: totals(1) })]],
+        settlements: settlementsOf(['2026-06-01', '2026-08-06']),
         heads: [head({ goLiveDate: goLive })],
       });
       const snapshot = await reader().read();
-      expect(snapshot.anomalies).toMatchObject([{ kind: 'opening-mismatch', dayId: '2026-08-04', previousClosedDayId: '2026-06-01', difference: 30 }]);
+      expect(snapshot.anomalies).toMatchObject([{ kind: 'opening-mismatch', dayId: '2026-08-06', previousClosedDayId: '2026-06-01', difference: 30 }]);
     });
 
     it('does not read a day twice when an open day is inside the window, and skips the second query when the window reaches the go-live date', async () => {
