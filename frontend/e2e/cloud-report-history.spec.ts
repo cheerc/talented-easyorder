@@ -201,7 +201,7 @@ function exportedTransactionIds(rows: string[][]): string[] {
 }
 
 test.describe('P12c cloud report and account history acceptance', () => {
-  test.setTimeout(300_000);
+  test.setTimeout(240_000);
 
   test.beforeEach(async () => {
     await seedAccessLease(LEASE_VACANT);

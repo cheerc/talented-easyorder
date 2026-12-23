@@ -375,7 +375,7 @@ describeWithEmulator('P12a complete cloud report reads and rules', () => {
       leaseEpoch: 7,
     });
     expect(history).toMatchObject({ complete: true, currentBalance: 630, openingBalance: 1_000, sourceSeq: 205 });
-    // the history carries the range days and the student's status and revision, so the page reads no second report (P16f2 S11)
+    // the history carries the range days and the student's status, so the page reads no second report (P16f2 S11)
     expect(history.days.map(day => day.businessDate)).toEqual([today]);
     expect(history).toMatchObject({ studentStatus: 'active', settlements: [], postCloseEntries: [] });
     expect(history.transactions).toHaveLength(199);

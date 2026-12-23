@@ -51,7 +51,7 @@ const days = [{ businessDate: date, exists: true, status: 'open', revision: 3, o
 const account = {
   datasetId: 'dataset-a', sourceSeq: 11, goLiveDate: '2026-10-01', leaseToday: '2026-10-19', leaseEpoch: 4,
   range, scope: { studentId }, complete: true, student: { studentId, studentCode: '001', displayName: '林小明', aliases: ['小明'] },
-  studentStatus: 'active', studentRevision: 8,
+  studentStatus: 'active',
   openingBalance: 1_000, currentBalance: 965, days, settlements: [], postCloseEntries: [], transactions: [transaction],
 } as unknown as CloudAccountHistory;
 const audit = {
