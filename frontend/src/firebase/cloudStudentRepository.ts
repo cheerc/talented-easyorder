@@ -28,7 +28,6 @@ type Data = Record<string, unknown>;
 type CurrentUser = Pick<User, 'uid' | 'email' | 'emailVerified' | 'providerData'>;
 
 const STUDENT_PAGE_SIZE = 200;
-const MAX_STUDENTS = 500;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export interface CloudStudentRecord {
@@ -410,24 +409,13 @@ export async function listCloudStudents(db: Firestore, options: CloudStudentRepo
     let hasMore = true;
 
     while (hasMore) {
-      const remainingProbeCount = MAX_STUDENTS + 1 - students.length;
-      const pageLimit = Math.min(STUDENT_PAGE_SIZE, remainingProbeCount);
-      if (pageLimit <= 0) {
-        throw new CloudStudentRepositoryError('INCOMPLETE_SNAPSHOT', '學生名單超過 500 人，需使用分頁畫面');
-      }
-      const constraints = [orderBy(documentId()), ...(cursor ? [startAfter(cursor)] : []), limit(pageLimit)];
+      const constraints = [orderBy(documentId()), ...(cursor ? [startAfter(cursor)] : []), limit(STUDENT_PAGE_SIZE)];
       const page = await getDocsFromServer(query(studentsCollection, ...constraints));
       assertServerConfirmed(page);
       for (const snapshot of page.docs) assertServerConfirmed(snapshot);
-      if (students.length + page.size > MAX_STUDENTS) {
-        throw new CloudStudentRepositoryError('INCOMPLETE_SNAPSHOT', '學生名單超過 500 人，未載入不完整名單');
-      }
       for (const snapshot of page.docs) students.push(decodeCloudStudentRecord(snapshot.id, snapshot.data()));
-      hasMore = page.size === pageLimit;
+      hasMore = page.size === STUDENT_PAGE_SIZE;
       cursor = page.docs.at(-1);
-      if (students.length > MAX_STUDENTS) {
-        throw new CloudStudentRepositoryError('INCOMPLETE_SNAPSHOT', '學生名單超過 500 人，未載入不完整名單');
-      }
     }
 
     const after = await readHead(db);

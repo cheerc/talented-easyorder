@@ -1636,7 +1636,6 @@ test.describe('P2 Cloud Student Delete', () => {
       await expect(page.getByText(new RegExp(`已確認 刪除帳號 ${DELETE_CODE} 完成`))).toBeVisible({ timeout: 30_000 });
       await expect(dialog).toHaveCount(0);
       await expect(page.getByTestId(`cloud-student-row-${DELETE_CODE}`)).toHaveCount(0);
-      await expect(page.getByText(/學生文件 \d+／500（含已刪除 [1-9]\d*）/)).toBeVisible();
 
       // 5. 伺服器文件：退款 150 記在今天、帳戶 0 且已刪除、索引已刪、綁定 removed
       const after = (await readAdminDocument('days', today))!;

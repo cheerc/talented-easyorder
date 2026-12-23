@@ -33,7 +33,7 @@ type CurrentUser = Pick<User, 'uid' | 'email' | 'emailVerified' | 'providerData'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PAGE_SIZE = 200;
-/** One dinner day for at most 500 students; anything larger fails closed instead of showing a partial day. */
+/** The complete-read bound of one business day; anything larger fails closed instead of showing a partial day. */
 const MAX_DAY_TRANSACTIONS = 2_000;
 
 export interface CloudOrderTransactionRecord {

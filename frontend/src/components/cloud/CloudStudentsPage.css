@@ -176,12 +176,6 @@
   white-space: nowrap;
 }
 
-.cloud-students__documents {
-  margin: -8px 0 12px;
-  color: var(--ink-hint);
-  font-size: var(--t-xs);
-}
-
 /* P2 刪除帳號 dialog: same panel width rules as the create dialog, narrower. */
 .cloud-students__delete-modal.modal-panel {
   width: min(560px, calc(100vw - 32px));

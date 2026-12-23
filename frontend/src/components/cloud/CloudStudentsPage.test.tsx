@@ -1169,7 +1169,6 @@ describe('CloudStudentsPage', () => {
       expect(await screen.findByText(/已確認 刪除帳號 001 完成/)).toBeInTheDocument();
       await waitFor(() => expect(screen.queryByRole('dialog', { name: '刪除帳號 001' })).not.toBeInTheDocument());
       expect(screen.queryByTestId('cloud-student-row-001')).not.toBeInTheDocument();
-      expect(screen.getByText('學生文件 1／500（含已刪除 1）')).toBeInTheDocument();
       fireEvent.change(screen.getByLabelText('搜尋編號、姓名或別名'), { target: { value: '合成甲' } });
       expect(screen.getByText('找不到符合「合成甲」的學生。')).toBeInTheDocument();
       fireEvent.change(screen.getByLabelText('搜尋編號、姓名或別名'), { target: { value: '' } });
@@ -1484,7 +1483,7 @@ describe('CloudStudentsPage', () => {
       expect(repository.deleteStudent.mock.calls[0][0]).toMatchObject({ studentId: 'uuid-1', expectedRevision: 4 });
     });
 
-    it('hides deleted accounts from the list, suggests their codes for new accounts, and counts all student documents', async () => {
+    it('hides deleted accounts from the list, suggests their codes for new accounts, and counts only live accounts', async () => {
       serverStudents = [
         student('uuid-a', { studentCode: '001', displayName: '合成一' }),
         student('uuid-b', { studentCode: '002', displayName: '合成已刪', status: 'deleted' }),
@@ -1496,27 +1495,9 @@ describe('CloudStudentsPage', () => {
       expect(screen.getByTestId('cloud-student-row-003')).toBeInTheDocument();
       expect(screen.queryByText(/學生文件/)).not.toBeInTheDocument();
       expect(screen.getByText('2 / 2 位')).toBeInTheDocument();
-      expect(screen.queryByText(/接近 500 上限/)).not.toBeInTheDocument();
       expect(screen.queryByText('合成已刪')).not.toBeInTheDocument();
       openCreateForm();
       expect(screen.getByLabelText('學員編號')).toHaveValue('002');
-    });
-
-    it('warns once the student documents, deleted ones included, reach 450', async () => {
-      const many = (active: number, deleted: number) => [
-        ...Array.from({ length: active }, (_, index) => student(`uuid-a${index}`, { studentCode: String(index + 1).padStart(3, '0') })),
-        ...Array.from({ length: deleted }, (_, index) => student(`uuid-d${index}`, { studentCode: String(index + 1).padStart(3, '0'), status: 'deleted' })),
-      ];
-      serverStudents = many(49, 400);
-      const first = renderPage();
-      expect(await screen.findByText('學生文件 449／500（含已刪除 400）')).toBeInTheDocument();
-      expect(screen.queryByText(/接近 500 上限/)).not.toBeInTheDocument();
-      first.unmount();
-
-      serverStudents = many(50, 400);
-      renderPage();
-      expect(await screen.findByText('學生文件 450／500（含已刪除 400）')).toBeInTheDocument();
-      expect(screen.getByText(/接近 500 上限/).closest('.callout-ui')).not.toBeNull();
     });
   });
 });
