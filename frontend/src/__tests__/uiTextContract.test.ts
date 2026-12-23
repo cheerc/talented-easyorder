@@ -59,11 +59,11 @@ describe('P5 UI 文字：雲端前綴、F 鍵誤導與工程用語', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('櫃台頁與報表頁標題為「櫃台點餐」「報表」「查帳與歷史更正」', () => {
+  it('櫃台頁與報表頁標題為「櫃台點餐」「報表」「查帳」', () => {
     const read = (name: string) => readFileSync(join(CLOUD, name), 'utf8') as string;
     expect(read('CloudOrdersPage.tsx')).toContain('<h2>櫃台點餐</h2>');
     expect(read('CloudReportPage.tsx')).toContain('<h2>報表</h2>');
-    expect(read('CloudAccountHistoryPage.tsx')).toContain('<h2>查帳與歷史更正</h2>');
+    expect(read('CloudAccountHistoryPage.tsx')).toContain('<h2>查帳</h2>');
   });
 
   it('櫃台頁名稱不使用「前綴」「快照原則」等工程用語', () => {

@@ -194,7 +194,7 @@ day.totals 固定包含 activeTransactionCount、bentoCount、otherMealCount、m
 
 更正過去日期可改變之後的重算餘額（包括已結帳日的交易後餘額）；不改之後日期的交易或現金日結。結帳保存的是當時 cash totals、sourceSeq 與實點，不保存「永遠不變的所有學員歷史餘額」。F5 標明「依目前更正後資料重算」及其sourceSeq，與「當時結帳版本」分開；後日 openingCash 是本人輸入，不因更正自動連鎖修改。
 
-F5 的歷史學生交易更正入口只對早於 leaseToday、狀態為 `open` 且 `lastSettlementRevision == 0` 的日期提供；今日交易仍走當日流程，F5 今日列唯讀；已關帳或曾關帳後 `reopened` 的學生交易也在此 UI 入口唯讀。這是查帳 UI 的操作政策，不是本規格新增或收緊 Rules：後端既有 `reopened` 日期寫入權限維持原契約。L07 驗收使用一個未曾關帳的歷史日更正，確認後日已關帳交易餘額依完整前綴更新，而該日既有 settlement 文件與現金快照不變；不以「重開後可改學生交易」作為 UI 驗收。
+F5 只查帳，不送出任何更正或作廢。早於 leaseToday、狀態為 `open` 且 `lastSettlementRevision == 0` 的有效學生交易，要先在日結頁開始補登，再從訂餐頁的補登日視圖更正或作廢；F5 在該列顯示「要更正請到日結頁補登這一天」。開始補登後那一天有補登標記，之後每次關帳都依[日結契約 §14](2026-10-17-cloud-day-close-contract.md#14-補登日的關帳對齊)，不能帶差額。今日、已刪除帳戶、已關帳或曾關帳後 `reopened` 的列在 F5 沒有這行提示。這是畫面的操作政策，不是本規格新增或收緊 Rules：後端既有 `reopened` 日期寫入權限維持原契約。L07 驗收從補登日視圖更正一個未曾關帳的歷史日，確認後日已關帳交易餘額依完整前綴更新，而該日既有 settlement 文件與現金快照不變；不以「重開後可改學生交易」作為 UI 驗收。
 
 F2／F5 的區間稽核對 `businessDate` 非 null 的命令按營業日歸屬；對 `businessDate == null` 的命令按 `committedAt` 換算 Asia/Taipei 記錄日歸屬。全帳戶 null-date 查詢必須由日期範圍轉成有界 `committedAt` 查詢並按 Timestamp 與 document ID 分頁；不得掃描整個 null-date partition。沒有 `committedAt` 的 null-date 文件不能由此有界索引查出，因此本保證只涵蓋查詢實際返回的 raw rows、固定 snapshot context 及相符範圍，不宣稱偵測全庫所有壞文件。
 
@@ -294,7 +294,7 @@ Hosting 使用 HTTPS、SPA rewrites、CSP／安全header承接 `vercel.json` 的
 | L04 | 重置匿名fixture，餐90收100後取消退款 | 餘額0、active筆數0、有效收現0；稽核保留收100及退100，不二扣現金 |
 | L05 | 開帳1000，L01/L02那組收200，櫃台收入50、支出80 | 應有1170；點1160差−10，空理由不能關帳；填理由可關 |
 | L06 | L05關帳與另一訂單同時送出，後續直接SDK更正 | 序列結果一致；closed日全部寫入拒絕；重開新版本才可更正 |
-| L07 | 同毫秒但不同 nanoseconds／ID、未曾關帳歷史日更正、跨已結帳後日 | 完整 Timestamp 排序、完全同時才以 ID 決勝；open 且 `lastSettlementRevision == 0` 才有 UI 更正入口；後日餘額更新、既有 settlement 與現金快照不變；曾關帳後重開的學生交易在查帳 UI 唯讀，Rules 權限不因此變更 |
+| L07 | 同毫秒但不同 nanoseconds／ID、未曾關帳歷史日更正、跨已結帳後日 | 完整 Timestamp 排序、完全同時才以 ID 決勝；F5 唯讀，open 且 `lastSettlementRevision == 0` 的歷史日從訂餐頁的補登日視圖更正；後日餘額更新、既有 settlement 與現金快照不變；曾關帳後重開的學生交易在 F5 沒有補登提示，Rules 權限不因此變更 |
 | L08 | 送出斷線／回應丟失／重送10次／刷新頁面 | 只一command、一筆交易與一次餘額影響；未確認不能聲稱失敗 |
 | L09 | 不帶command改balance、漏day／student、造audit、batch夾帶額外row、重放舊cmd | 全部拒絕且沒有部分寫入 |
 | L10 | 負數、小數、超界、零元payment、不同帳戶／日期改單 | rules拒絕；負學生餘額本身允許 |

@@ -2300,7 +2300,11 @@ describe('CloudOrdersPage: backfill view (contract §13)', () => {
       fireEvent.change(screen.getByLabelText(/修改理由/), { target: { value: '補寫' } });
       fireEvent.click(screen.getByTestId('submit-edit-button'));
       await waitFor(() => expect(repositoryMock.mutateTransaction).toHaveBeenCalledTimes(1));
-      expect(repositoryMock.mutateTransaction.mock.calls[0][0]).toMatchObject({ kind: 'CorrectTransaction', payload: { note: '改備註' } });
+      // The backfill view is the only way to correct a past row, so it must send that day and its revisions.
+      expect(repositoryMock.mutateTransaction.mock.calls[0][0]).toMatchObject({
+        kind: 'CorrectTransaction', dayId: GAP, payload: { note: '改備註' },
+        expectedTransactionRevision: 1, expectedStudentRevision: 3, expectedDayRevision: 5,
+      });
     });
 
     it('has no paper number field today either; the note is sent exactly as typed', async () => {

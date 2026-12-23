@@ -54,7 +54,6 @@ function declaredTokens(block: string): string[] {
 
 const MENU_CSS = [
   { file: 'CloudStudentsPage.css', menu: '.cloud-students__more-menu', wrap: '.cloud-students__table-wrap' },
-  { file: 'CloudAccountHistoryPage.css', menu: '.cloud-account-history__more-menu', wrap: '.cloud-account-history__table-wrap' },
 ];
 
 function readCss(name: string): string {

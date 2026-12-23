@@ -100,7 +100,7 @@ vi.mock('../components/cloud/CloudReportPage', () => ({
   CloudReportPage: () => <section aria-label="mock cloud report page"><form className="cloud-report__controls"><label>報表日期<input /></label></form></section>,
 }));
 vi.mock('../components/cloud/CloudAccountHistoryPage', () => ({
-  CloudAccountHistoryPage: () => <section aria-label="mock cloud account history page"><form className="cloud-account-history__date-form"><label>查帳日期<input /></label></form><form className="cloud-account-history__mutation"><label>更正理由<input /></label></form></section>,
+  CloudAccountHistoryPage: () => <section aria-label="mock cloud account history page"><form className="cloud-account-history__date-form"><label>查帳日期<input /></label></form></section>,
 }));
 
 import App from '../App';
@@ -441,7 +441,7 @@ describe('cloud navigation contract', () => {
     expect(screen.getByRole('region', { name: 'mock orders page' })).toBeVisible();
   });
 
-  it('allows navigation after report and history filters but protects a history correction draft', () => {
+  it('allows navigation after report and history filters', () => {
     appMocks.cloudModeValid = true;
     render(<App />);
     fireEvent.keyDown(window, { key: 'F2' });
@@ -452,10 +452,6 @@ describe('cloud navigation contract', () => {
     fireEvent.change(screen.getByLabelText('查帳日期'), { target: { value: '2026-10-26' } });
     fireEvent.keyDown(window, { key: 'F1' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    fireEvent.keyDown(window, { key: 'F5' });
-    fireEvent.change(screen.getByLabelText('更正理由'), { target: { value: '更正' } });
-    fireEvent.keyDown(window, { key: 'F1' });
-    expect(screen.getByRole('dialog', { name: '離開並捨棄草稿？' })).toBeVisible();
   });
 
   describe('#710: the brand is one button that returns to the counter and reloads the whole app', () => {

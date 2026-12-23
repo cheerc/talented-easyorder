@@ -187,96 +187,6 @@ function parseCsv(source: string): string[][] {
   return rows;
 }
 
-function hasStudentTransactionsListenTarget(postData: string | null, studentId: string): boolean {
-  if (!postData) return false;
-  for (const [name, value] of new URLSearchParams(postData)) {
-    if (!/^req\d+___data__$/.test(name)) continue;
-    let rpc: { addTarget?: { query?: { structuredQuery?: { from?: Array<{ collectionId?: unknown }>; where?: unknown } } } };
-    try {
-      rpc = JSON.parse(value) as typeof rpc;
-    } catch {
-      continue;
-    }
-    const query = rpc.addTarget?.query?.structuredQuery;
-    if (!query?.from?.some(source => source.collectionId === 'transactions')) continue;
-
-    const hasStudentFilter = (where: unknown): boolean => {
-      if (!where || typeof where !== 'object') return false;
-      const filter = where as Record<string, unknown>;
-      const fieldFilter = filter.fieldFilter;
-      if (fieldFilter && typeof fieldFilter === 'object') {
-        const condition = fieldFilter as Record<string, unknown>;
-        const field = condition.field as Record<string, unknown> | undefined;
-        const expected = condition.value as Record<string, unknown> | undefined;
-        if (field?.fieldPath === 'studentId' && expected?.stringValue === studentId) return true;
-      }
-      const compositeFilter = filter.compositeFilter as { filters?: unknown[] } | undefined;
-      return compositeFilter?.filters?.some(hasStudentFilter) ?? false;
-    };
-
-    if (hasStudentFilter(query.where)) return true;
-  }
-  return false;
-}
-
-function summarizeFirestoreListenBody(postData: string | null): Array<Record<string, unknown>> {
-  if (!postData) return [];
-  const summary: Array<Record<string, unknown>> = [];
-  for (const [name, value] of new URLSearchParams(postData)) {
-    if (!/^req\d+___data__$/.test(name)) continue;
-    try {
-      const rpc = JSON.parse(value) as Record<string, unknown>;
-      const addTarget = rpc.addTarget as Record<string, unknown> | undefined;
-      const removeTarget = rpc.removeTarget as Record<string, unknown> | undefined;
-      if (addTarget) {
-        const query = addTarget.query as Record<string, unknown> | undefined;
-        const structuredQuery = query?.structuredQuery as Record<string, unknown> | undefined;
-        const from = Array.isArray(structuredQuery?.from) ? structuredQuery.from : [];
-        const collections = from.flatMap(source => {
-          if (!source || typeof source !== 'object') return [];
-          const collectionId = (source as Record<string, unknown>).collectionId;
-          return typeof collectionId === 'string' ? [collectionId] : [];
-        });
-        const studentIds = new Set<string>();
-        const visitFilter = (filter: unknown) => {
-          if (!filter || typeof filter !== 'object') return;
-          const record = filter as Record<string, unknown>;
-          const fieldFilter = record.fieldFilter as Record<string, unknown> | undefined;
-          const field = fieldFilter?.field as Record<string, unknown> | undefined;
-          const valueObject = fieldFilter?.value as Record<string, unknown> | undefined;
-          if (field?.fieldPath === 'studentId' && typeof valueObject?.stringValue === 'string') {
-            studentIds.add(valueObject.stringValue);
-          }
-          const composite = record.compositeFilter as Record<string, unknown> | undefined;
-          if (Array.isArray(composite?.filters)) composite.filters.forEach(visitFilter);
-        };
-        visitFilter(structuredQuery?.where);
-        summary.push({
-          operation: 'addTarget',
-          targetId: addTarget.targetId,
-          collections,
-          studentIds: [...studentIds],
-          documentTarget: addTarget.documents ?? null,
-        });
-      } else if (removeTarget) {
-        summary.push({ operation: 'removeTarget', targetId: removeTarget.targetId });
-      }
-    } catch {
-      summary.push({ operation: 'unparsed' });
-    }
-  }
-  return summary;
-}
-
-function summarizeFirestoreListenUrl(url: string): Record<string, string | null> {
-  const parsed = new URL(url);
-  return {
-    rid: parsed.searchParams.get('RID'),
-    aid: parsed.searchParams.get('AID'),
-    type: parsed.searchParams.get('TYPE'),
-  };
-}
-
 function exportedTransactionIds(rows: string[][]): string[] {
   const header = rows[0] ?? [];
   const index = header.indexOf('source_transaction_ids');
@@ -291,81 +201,13 @@ function exportedTransactionIds(rows: string[][]): string[] {
 }
 
 test.describe('P12c cloud report and account history acceptance', () => {
-  test.setTimeout(240_000);
+  test.setTimeout(300_000);
 
   test.beforeEach(async () => {
     await seedAccessLease(LEASE_VACANT);
   });
 
-  test('R01/L07: full F2 output and F5 open-history correction preserve the later cash settlement', async ({ authedPage: page }, testInfo) => {
-    const runtimeDiagnostics: Array<Record<string, unknown>> = [];
-    const diagnosticStartedAt = Date.now();
-    let captureFirestoreNetwork = false;
-    const recordDiagnostic = (event: string, detail: Record<string, unknown> = {}) => {
-      if (runtimeDiagnostics.length >= 2_000) return;
-      runtimeDiagnostics.push({ event, elapsedMs: Date.now() - diagnosticStartedAt, ...detail });
-    };
-    const isFirestoreListen = (url: string) => url.includes('/google.firestore.v1.Firestore/Listen/channel');
-    page.on('request', request => {
-      if (!captureFirestoreNetwork || !isFirestoreListen(request.url())) return;
-      recordDiagnostic('listen-request', {
-        method: request.method(),
-        ...summarizeFirestoreListenUrl(request.url()),
-        operations: summarizeFirestoreListenBody(request.postData()),
-      });
-    });
-    page.on('response', response => {
-      const request = response.request();
-      if (!captureFirestoreNetwork || !isFirestoreListen(request.url())) return;
-      recordDiagnostic('listen-response', {
-        method: request.method(),
-        ...summarizeFirestoreListenUrl(request.url()),
-        status: response.status(),
-        contentType: response.headers()['content-type'] ?? null,
-      });
-    });
-    page.on('requestfinished', request => {
-      if (!captureFirestoreNetwork || !isFirestoreListen(request.url())) return;
-      recordDiagnostic('listen-request-finished', {
-        method: request.method(), ...summarizeFirestoreListenUrl(request.url()),
-      });
-    });
-    page.on('requestfailed', request => {
-      if (!captureFirestoreNetwork || !isFirestoreListen(request.url())) return;
-      recordDiagnostic('listen-request-failed', {
-        method: request.method(),
-        ...summarizeFirestoreListenUrl(request.url()),
-        failure: request.failure()?.errorText ?? null,
-      });
-    });
-    page.on('pageerror', error => {
-      if (captureFirestoreNetwork) recordDiagnostic('page-error', { message: error.message });
-    });
-    const capturePageState = async (label: string) => {
-      try {
-        const state = await page.evaluate(() => {
-          const account = document.querySelector('main[aria-label="雲端查帳"]');
-          const pending = [...document.querySelectorAll('[role="region"]')]
-            .find(region => region.getAttribute('aria-label') === '待核對命令');
-          const ready = document.querySelector('[data-testid="account-history-ready"]');
-          return {
-            performanceNow: performance.now(),
-            userAgent: navigator.userAgent,
-            url: location.href,
-            accountReadyText: ready?.textContent?.trim() ?? null,
-            accountStatuses: account ? [...account.querySelectorAll('[role="status"]')]
-              .map(element => element.textContent?.trim() ?? '') : [],
-            pendingRecoveryText: pending?.textContent?.trim() ?? null,
-            disabledAccountControls: account ? [...account.querySelectorAll('input, select, button')]
-              .filter(element => element.hasAttribute('disabled'))
-              .map(element => ({ tag: element.tagName, label: element.getAttribute('aria-label'), text: element.textContent?.trim() ?? '' })) : [],
-          };
-        });
-        recordDiagnostic('page-state', { label, state });
-      } catch (error) {
-        recordDiagnostic('page-state-error', { label, message: error instanceof Error ? error.message : String(error) });
-      }
-    };
+  test('R01/L07: full F2 output, read-only F5 and a backfill-view correction preserve the later cash settlement', async ({ authedPage: page }, testInfo) => {
     const originalHeadRaw = await readRawAdminDocument('system', 'dataHead');
     const originalHead = originalHeadRaw ? decodeAdminFields(originalHeadRaw.fields) : null;
     if (!originalHeadRaw || !originalHead || typeof originalHead.seq !== 'number' || typeof originalHead.goLiveDate !== 'string') {
@@ -509,7 +351,7 @@ test.describe('P12c cloud report and account history acceptance', () => {
         expectedDayRevision: d1State.revision, expectedSettlementRevision: d1State.lastSettlementRevision,
         direction: 'expense', amount: 3, reason: 'P12c current revision adjustment' }), 'RecordPostCloseEntry current');
 
-      // D2 remains genuinely open and historical so F5 can correct its active account payment.
+      // D2 remains genuinely open and historical so its active account payment can be corrected from the backfill view.
       currentStudent = (await students.list()).students.find(value => value.studentId === STUDENT_ID)!;
       const d2State = await ensureBackfillAndOpen(d2, (await closing.read(d1)).effectiveCash ?? 1_000);
       let d2Revision = d2State.revision;
@@ -823,113 +665,36 @@ test.describe('P12c cloud report and account history acceptance', () => {
       const laterSettlementBefore = await readRawAdminDocument(settlementCollection, '1');
       expect(JSON.stringify(laterSettlementBefore)).toBe(JSON.stringify(originalSettlement));
 
-      await expect(closedDayRow.getByRole('button', { name: '更正' })).toHaveCount(0);
-      const currentDayRow = transactionSection.getByRole('row').filter({ hasText: d3 });
-      await expect(currentDayRow.getByRole('button', { name: '更正' })).toHaveCount(0);
+      // F5 only reads: no row offers a write, and the open historical one points to the backfill view.
+      await expect(transactionSection.getByRole('button', { name: /更正|作廢/ })).toHaveCount(0);
       const activeHistoricalRow = transactionSection.getByRole('row').filter({ hasText: d2Active.transactionId });
-      const headBeforeCorrection = Number(await page.getByTestId('account-history-ready').getAttribute('data-source-seq'));
-      expect(Number.isSafeInteger(headBeforeCorrection)).toBe(true);
-      const exactNextHead = headBeforeCorrection + 1;
-      expect(Number.isSafeInteger(exactNextHead)).toBe(true);
+      await expect(activeHistoricalRow).toContainText('要更正請到日結頁補登這一天');
 
-      // Hold the post-receipt F5 transaction query at the Emulator route so this acceptance
-      // crosses the historical 5-second poll boundary before the fresh server read is released.
-      const listenRoute = '**/google.firestore.v1.Firestore/Listen/channel**';
-      let releaseReadGate!: () => void;
-      let notifyReadHeld!: () => void;
-      let notifyReadRouteFinished!: () => void;
-      const readGate = new Promise<void>(resolve => { releaseReadGate = resolve; });
-      const readHeld = new Promise<void>(resolve => { notifyReadHeld = resolve; });
-      const readRouteFinished = new Promise<void>(resolve => { notifyReadRouteFinished = resolve; });
-      let readIsHeld = false;
-      let gateIsReleased = false;
-      let routeIsInstalled = false;
-      await page.route(listenRoute, async route => {
-        if (!readIsHeld && hasStudentTransactionsListenTarget(route.request().postData(), STUDENT_ID)) {
-          readIsHeld = true;
-          recordDiagnostic('listen-route-held', {
-            ...summarizeFirestoreListenUrl(route.request().url()),
-            operations: summarizeFirestoreListenBody(route.request().postData()),
-          });
-          const freshReadResponse = await route.fetch();
-          recordDiagnostic('listen-route-fetch-complete', {
-            status: freshReadResponse.status(),
-            contentType: freshReadResponse.headers()['content-type'] ?? null,
-          });
-          notifyReadHeld();
-          try {
-            await readGate;
-            recordDiagnostic('listen-route-fulfill-start');
-            await route.fulfill({ response: freshReadResponse });
-            recordDiagnostic('listen-route-fulfill-complete');
-          } finally {
-            recordDiagnostic('listen-route-handler-finished');
-            notifyReadRouteFinished();
-          }
-          return;
-        }
-        await route.continue();
-      });
-      routeIsInstalled = true;
-      const releaseFreshRead = async () => {
-        if (!gateIsReleased) {
-          gateIsReleased = true;
-          releaseReadGate();
-        }
-        if (readIsHeld) await readRouteFinished;
-      };
+      await page.getByRole('navigation', { name: '主要導覽' }).getByRole('button', { name: '櫃台', exact: true }).click();
+      await page.getByTestId('orders-day-select').selectOption(d2);
+      await expect(page.getByTestId('backfill-banner')).toBeVisible({ timeout: 30_000 });
+      await page.getByLabel('搜尋編號、姓名或別名').fill(STUDENT_CODE);
+      await page.getByTestId(`search-result-${STUDENT_CODE}`).click();
+      await page.getByTestId('open-payment-details-button').click();
+      await page.getByTestId(`detail-row-${d2Active.transactionId}`).getByRole('button', { name: '更正' }).click();
+      const editModal = page.getByTestId('edit-transaction-modal');
+      await editModal.getByLabel('繳費金額').fill('105');
+      await editModal.getByLabel(/修改理由/).fill('P12c L07 historical correction');
+      await editModal.getByTestId('submit-edit-button').click();
+      await expect(editModal).toHaveCount(0, { timeout: 30_000 });
 
-      try {
-        captureFirestoreNetwork = true;
-        await capturePageState('before-correction');
-        await activeHistoricalRow.locator('details.cloud-account-history__more > summary').click();
-        await activeHistoricalRow.getByRole('button', { name: '更正' }).click();
-        await page.getByLabel('更正收款金額').fill('105');
-        await page.getByLabel('更正理由').fill('P12c L07 historical correction');
-        await page.getByRole('button', { name: '確認送出' }).click();
-        await expect(page.getByText(/更正收據已確認/)).toBeVisible({ timeout: 20_000 });
-        await capturePageState('receipt-confirmed');
-        await readHeld;
-        await capturePageState('student-transaction-listen-held');
-        const exactHeadReady = expect(page.getByTestId('account-history-ready'))
-          .toHaveAttribute('data-source-seq', String(exactNextHead), { timeout: 30_000 });
-        void exactHeadReady.catch(() => undefined);
-        const holdStartedAt = await page.evaluate(() => performance.now());
-        await page.waitForFunction(startedAt => performance.now() - startedAt > 5_500, holdStartedAt, { timeout: 10_000 });
-        const holdDurationMs = await page.evaluate(startedAt => performance.now() - startedAt, holdStartedAt);
-        expect(holdDurationMs).toBeGreaterThan(5_500);
-        await releaseFreshRead();
-        recordDiagnostic('fresh-read-route-released', { holdDurationMs });
-        await capturePageState('after-route-release');
-        try {
-          await exactHeadReady;
-          recordDiagnostic('exact-head-ready', { result: 'passed' });
-        } catch (error) {
-          recordDiagnostic('exact-head-ready', { result: 'failed', message: error instanceof Error ? error.message : String(error) });
-          await capturePageState('exact-head-timeout');
-          throw error;
-        }
-        const balanceAfterExpected = balanceBefore + 25;
-        expect(balanceAfterExpected).toBeLessThan(0);
-        const expectedBalanceText = `−$${new Intl.NumberFormat('zh-TW').format(Math.abs(balanceAfterExpected))}`;
-        await expect(accountBalanceCell.locator('.cloud-account-balance__amount')).toHaveText(expectedBalanceText, { timeout: 30_000 });
-        await expect(accountBalanceCell.getByText('欠款')).toHaveClass(/cloud-account-balance__debt/);
-        const laterSettlementAfter = await readRawAdminDocument(settlementCollection, '1');
-        expect(JSON.stringify(laterSettlementAfter)).toBe(JSON.stringify(laterSettlementBefore));
-        await expect(activeHistoricalRow).toContainText('105');
-      } finally {
-        await releaseFreshRead();
-        if (routeIsInstalled) {
-          await page.unroute(listenRoute);
-          routeIsInstalled = false;
-        }
-      }
+      await page.getByRole('navigation', { name: '主要導覽' }).getByRole('button', { name: '歷史', exact: true }).click();
+      // The account and range opened from the report are still selected.
+      await expect(page.getByTestId('account-history-ready')).toContainText(`${d1}–${d3}`, { timeout: 30_000 });
+      const balanceAfterExpected = balanceBefore + 25;
+      expect(balanceAfterExpected).toBeLessThan(0);
+      const expectedBalanceText = `−$${new Intl.NumberFormat('zh-TW').format(Math.abs(balanceAfterExpected))}`;
+      await expect(accountBalanceCell.locator('.cloud-account-balance__amount')).toHaveText(expectedBalanceText, { timeout: 30_000 });
+      await expect(accountBalanceCell.getByText('欠款')).toHaveClass(/cloud-account-balance__debt/);
+      const laterSettlementAfter = await readRawAdminDocument(settlementCollection, '1');
+      expect(JSON.stringify(laterSettlementAfter)).toBe(JSON.stringify(laterSettlementBefore));
+      await expect(activeHistoricalRow).toContainText('105');
     } finally {
-      captureFirestoreNetwork = false;
-      await capturePageState('before-fixture-cleanup');
-      const diagnosticPath = testInfo.outputPath('p13b2a-p12c-l07-runtime-diagnostics.json');
-      await writeFile(diagnosticPath, `${JSON.stringify({ head: process.env.GITHUB_SHA ?? null, events: runtimeDiagnostics }, null, 2)}\n`, 'utf8');
-      await testInfo.attach('p13b2a-p12c-l07-runtime-diagnostics', { path: diagnosticPath, contentType: 'application/json' });
       if (fixtureReserved) {
         // Test-only Emulator cleanup; the application writes above all used typed command repositories.
         for (const command of await listAdminDocuments('commands')) {
@@ -952,193 +717,6 @@ test.describe('P12c cloud report and account history acceptance', () => {
         await deleteIfPresent('studentCodes', STUDENT_CODE);
         await deleteIfPresent('students', SECOND_STUDENT_ID);
         await deleteIfPresent('studentCodes', SECOND_STUDENT_CODE);
-        await restoreRawDocumentFields('system', 'dataHead', originalHeadRaw, ['seq', 'lastCommandId', 'goLiveDate', 'updatedAt']);
-      }
-      if (signedIn && app) await signOut((await import('firebase/auth')).getAuth(app));
-      if (app) await deleteApp(app);
-    }
-  });
-
-  test('P13b2b3c F5: a held CorrectTransaction is confirmed through Lite, reloads once and is never resent', async ({ authedPage: page }) => {
-    const originalHeadRaw = await readRawAdminDocument('system', 'dataHead');
-    const originalHead = originalHeadRaw ? decodeAdminFields(originalHeadRaw.fields) : null;
-    if (!originalHeadRaw || !originalHead || typeof originalHead.seq !== 'number' || typeof originalHead.goLiveDate !== 'string') {
-      throw new Error('The demo-easyorder Emulator dataHead is not initialized');
-    }
-    const originalEntries = new Set((await listAdminDocuments('postCloseEntries')).map(document => document.id));
-    const today = taipeiToday();
-    const d2 = shiftDate(today, -1);
-    const transactionIds: string[] = [];
-    const dayIds = [d2, today];
-    let app: ReturnType<typeof initializeApp> | null = null;
-    let signedIn = false;
-    let fixtureReserved = false;
-    const held = {
-      matched: 0, returned: false, armed: false,
-      intercepted: Promise.withResolvers<void>(), release: Promise.withResolvers<void>(), completed: Promise.withResolvers<void>(),
-    };
-    const holdRoute = '**/documents:commit*';
-    const writesDataHead = (request: import('@playwright/test').Request) => {
-      try {
-        const body = request.postDataJSON() as { writes?: Array<{ update?: { name?: string } }> };
-        return body.writes?.some(write => (write.update?.name ?? '').endsWith('/documents/system/dataHead')) ?? false;
-      } catch { return false; }
-    };
-    const journalIds = () => page.evaluate(() => Object.keys(localStorage)
-      .filter(key => key.startsWith('easyorder-cloud-command-journal:v1:demo-easyorder:'))
-      .map(key => (JSON.parse(localStorage.getItem(key) ?? 'null') as { commandId?: string } | null)?.commandId ?? ''));
-
-    try {
-      for (const dayId of dayIds) await assertFixtureDayIsVacant(dayId);
-      if (await readRawAdminDocument('students', STUDENT_ID) || await readRawAdminDocument('studentCodes', STUDENT_CODE)) {
-        throw new Error('P13b2b3c F5 fixture account ID or code is already in use');
-      }
-      fixtureReserved = true;
-      await upsertDocument('system', 'dataHead', { goLiveDate: d2 });
-
-      app = initializeApp({
-        apiKey: 'dummy-api-key', authDomain: 'dummy-auth-domain', projectId: PROJECT,
-        appId: 'dummy-app-id', messagingSenderId: '000000000000', storageBucket: 'dummy-bucket',
-      }, `p13b2b3c-f5-${randomUUID()}`);
-      const { getAuth } = await import('firebase/auth');
-      const auth = getAuth(app);
-      connectAuthEmulator(auth, AUTH_EMULATOR, { disableWarnings: true });
-      const googleIdentity = await createGoogleEmulatorUser(E2E_IDENTITIES.operatorA.email);
-      await signInWithCredential(auth, GoogleAuthProvider.credential(googleIdentity.idToken));
-      signedIn = true;
-      const lease = await readAccessLease();
-      if (lease.holderUid !== auth.currentUser?.uid) throw new Error('The command client and F5 browser do not share the active operator lease');
-      const db = getFirestore(app);
-      connectFirestoreEmulator(db, '127.0.0.1', 8080);
-      const options = {
-        currentUser: () => auth.currentUser,
-        pendingJournal: createCloudPendingJournal(db, createMemoryCloudPendingJournalTestAdapter()),
-      };
-      const students = createCloudStudentRepository(db, options);
-      const days = createCloudDayVendorRepository(db, options);
-      const closing = createCloudDayCloseRepository(db, options);
-      const orders = createCloudOrderRepository(db, options);
-
-      ok(await students.createStudent({
-        commandId: randomUUID(), leaseEpoch: lease.epoch, studentId: STUDENT_ID, studentCode: STUDENT_CODE,
-        displayName: CURRENT_NAME, aliases: [], openingBalance: { amount: 1_000, asOfDate: d2, note: 'P13b2b3c synthetic opening' },
-      }), 'CreateStudent');
-      ok(await closing.ensureDay({ commandId: randomUUID(), leaseEpoch: lease.epoch, dayId: d2 }), 'EnsureDay D2');
-      let d2State = await closing.read(d2);
-      ok(await closing.backfillOpening({
-        commandId: randomUUID(), leaseEpoch: lease.epoch, dayId: d2, expectedDayRevision: d2State.revision,
-        openingCash: 1_000, reason: 'P13b2b3c synthetic opening D2',
-      }), 'BackfillOpeningCash D2');
-      d2State = await closing.read(d2);
-      ok(await closing.startBackfill({
-        commandId: randomUUID(), leaseEpoch: lease.epoch, dayId: d2, expectedDayRevision: d2State.revision,
-        reason: 'P13b2b3c synthetic backfill D2',
-      }), 'StartBackfill D2');
-      d2State = await closing.read(d2);
-      ok(await closing.ensureDay({ commandId: randomUUID(), leaseEpoch: lease.epoch, dayId: today }), 'EnsureDay today');
-      const todayState = await closing.read(today);
-      ok(await days.setOpeningCash({
-        commandId: randomUUID(), leaseEpoch: lease.epoch, dayId: today, expectedRevision: todayState.revision,
-        openingCash: 1_000, reason: 'P13b2b3c current-day opening confirmation',
-      }), 'SetOpeningCash today');
-      const student = (await students.list()).students.find(value => value.studentId === STUDENT_ID);
-      if (!student) throw new Error('Created P13b2b3c synthetic account is missing from the repository list');
-      const transactionId = randomUUID();
-      transactionIds.push(transactionId);
-      ok(await orders.createPayment({
-        commandId: randomUUID(), transactionId, leaseEpoch: lease.epoch, studentId: STUDENT_ID, dayId: d2,
-        expectedStudentRevision: student.revision, expectedDayRevision: d2State.revision, paidAmount: 80,
-        note: `${PAPER_PREFIX}P13b2b3c eligible historical payment`,
-      }), 'CreatePayment D2');
-
-      await page.route(holdRoute, async route => {
-        if (!held.armed || route.request().method() !== 'POST' || !writesDataHead(route.request())) {
-          await route.continue();
-          return;
-        }
-        held.matched += 1;
-        if (held.matched !== 1) {
-          await route.continue();
-          return;
-        }
-        const response = await route.fetch({ timeout: 30_000 });
-        held.intercepted.resolve();
-        await held.release.promise;
-        await route.fulfill({ response });
-        held.returned = true;
-        held.completed.resolve();
-      });
-
-      await report(page);
-      await expect(page.getByTestId('report-ready')).toBeVisible({ timeout: 30_000 });
-      await page.getByLabel('日期範圍').selectOption('custom');
-      await page.getByLabel('開始日期').fill(d2);
-      await page.getByLabel('結束日期').fill(today);
-      await page.getByRole('button', { name: '查詢完整報表' }).click();
-      await expect(page.getByTestId('report-ready')).toContainText(`${d2}–${today}`, { timeout: 30_000 });
-      await page.getByLabel('搜尋帳戶').fill(STUDENT_CODE);
-      await page.getByRole('button', { name: `選取 ${CURRENT_NAME}（${STUDENT_CODE}）` }).click();
-      await page.getByRole('button', { name: `開啟查帳：${CURRENT_NAME}` }).click();
-      await expect(page.getByTestId('account-history-ready')).toBeVisible({ timeout: 30_000 });
-      const readyHead = async () => Number(await page.getByTestId('account-history-ready').getAttribute('data-source-seq'));
-      const headBefore = await readyHead();
-
-      const row = page.locator('section[aria-labelledby="account-transactions-heading"]').getByRole('row').filter({ hasText: transactionId });
-      await row.locator('details.cloud-account-history__more > summary').click();
-      await row.getByRole('button', { name: '更正' }).click();
-      await page.getByLabel('更正收款金額').fill('105');
-      await page.getByLabel('更正理由').fill('P13b2b3c held correction');
-      held.armed = true;
-      await page.getByRole('button', { name: '確認送出' }).click();
-      await Promise.race([
-        held.intercepted.promise,
-        new Promise((_, reject) => setTimeout(() => reject(new Error('CorrectTransaction commit was never intercepted')), 30_000)),
-      ]);
-      await expect(page.getByText('結果確認中，勿重新收款')).toBeVisible({ timeout: 15_000 });
-      const recovery = page.getByRole('region', { name: '歷史更正命令恢復' });
-      const correctionId = (await recovery.textContent())?.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i)?.[1];
-      if (!correctionId) throw new Error('The pending correction command ID was not shown');
-      expect(await journalIds()).toEqual([correctionId]);
-
-      await page.getByRole('button', { name: '查詢原命令結果' }).click();
-      // A confirmed receipt is not a ready page: the controls stay locked until the fresh full read lands.
-      await expect(page.getByText(/更正收據已確認/)).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByRole('region', { name: '歷史更正命令恢復' })).toHaveCount(0);
-      await expect.poll(journalIds).toEqual([]);
-      await expect(page.getByTestId('account-history-ready')).toHaveCount(0);
-      await expect(page.getByRole('button', { name: '更正' })).toHaveCount(0);
-      expect(held.returned).toBe(false);
-      expect(held.matched).toBe(1);
-      expect((await readRawAdminDocument('commands', correctionId))?.fields).toBeTruthy();
-      expect(decodeAdminFields((await readRawAdminDocument('system', 'dataHead'))?.fields).seq).toBe(headBefore + 1);
-
-      held.release.resolve();
-      await Promise.race([held.completed.promise, new Promise(resolve => setTimeout(resolve, 10_000))]);
-      await expect(page.getByTestId('account-history-ready')).toHaveAttribute('data-source-seq', String(headBefore + 1), { timeout: 30_000 });
-      await page.waitForTimeout(500);
-      expect(held.matched).toBe(1);
-      expect(await readyHead()).toBe(headBefore + 1);
-      expect(await journalIds()).toEqual([]);
-      expect(decodeAdminFields((await readRawAdminDocument('system', 'dataHead'))?.fields).seq).toBe(headBefore + 1);
-    } finally {
-      held.release.resolve();
-      await page.unroute(holdRoute).catch(() => undefined);
-      if (fixtureReserved) {
-        for (const command of await listAdminDocuments('commands')) {
-          if (typeof command.seq === 'number' && command.seq > Number(originalHead.seq)) {
-            await deleteAdminDocument('commands', command.id);
-          }
-        }
-        for (const transactionId of transactionIds) await deleteAdminDocument('transactions', transactionId);
-        for (const dayId of dayIds) {
-          await deleteAdminDocument('backfillDays', dayId);
-          await deleteAdminDocument('days', dayId);
-        }
-        for (const entry of await listAdminDocuments('postCloseEntries')) {
-          if (!originalEntries.has(entry.id)) await deleteAdminDocument('postCloseEntries', entry.id);
-        }
-        await deleteIfPresent('students', STUDENT_ID);
-        await deleteIfPresent('studentCodes', STUDENT_CODE);
         await restoreRawDocumentFields('system', 'dataHead', originalHeadRaw, ['seq', 'lastCommandId', 'goLiveDate', 'updatedAt']);
       }
       if (signedIn && app) await signOut((await import('firebase/auth')).getAuth(app));
