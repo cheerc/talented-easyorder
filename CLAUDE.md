@@ -26,7 +26,8 @@
 3. **文件新欄位一律可缺**：舊文件沒有該欄位時照常讀取、使用、備份，並有測試證明。
 4. **不改已寫入資料的識別字**：集合名、欄位名、命令種類、CSV 欄名都不改；要換說法只改畫面文字。
 5. **金額只有一套算式**：貢獻值與應有現金照 spec §7；Rules、前端、報表、備份用同一口徑，不新增第二套，也不提供直接指定餘額的入口。
-6. **動到以上任一項的 PR**：同時更新 `frontend/src/firebase/cloudBackup.ts` 的解碼／重播和 `cloudBackup.spec.ts`，並在 PR 寫明舊資料怎麼讀、Rules 與前端的部署順序、回退後會怎樣。
+6. **只接受已知的舊形狀**：解碼與重播遇到未知、損毀或不相容的資料要拒絕並停下（fail closed），不為了讀得進去而放寬檢查。
+7. **動到以上任一項的 PR**：資料在備份範圍內時（新增或改變命令種類一定算），同時更新 `frontend/src/firebase/cloudBackup.ts` 的解碼／重播和 `cloudBackup.spec.ts`；並在 PR 寫明舊資料怎麼讀、Rules 與前端的部署順序、回退後會怎樣。
 
 ## 規格和程式不一致時
 
@@ -36,11 +37,12 @@
 
 - agent 測試只用 `demo-easyorder` Emulator 與合成資料。Production credentials、資源、bootstrap 及正式 smoke test 由使用者在自己的電腦操作。agent 不接收或寫入正式 secret。
 - 部署 target 只有 `firebase-test`、`firebase-production`（不同 Firebase 專案）：
-  - `firebase-test`：agent 可自行以 `gh` 觸發並核准 `Deploy to Firebase` workflow，或用 repo 的非互動 firebase-test 本機入口。開始前先在對話告知 target、commit 與方式，不必等回覆。不得以模擬終端或代輸入確認字串繞過互動確認。
+  - `firebase-test`：agent 可自行以 `gh` 觸發並核准 `Deploy to Firebase` workflow，或用 repo 的非互動 firebase-test 本機入口。開始前先在對話告知 target、commit 與方式，不必等回覆。
   - `firebase-production`：由使用者在本機部署；或使用者在當次對話明確要求時，由 agent 觸發 workflow，回報 run URL、target、commit，並在使用者對該次 run 明確允許後才核准。不得推定或延用前一次允許。
+- 不論哪個環境，都不得以模擬終端或代輸入確認字串繞過互動確認。
 - 功能完成、部署、使用者實機驗收是三件事，分開回報；skipped、pending、未執行都不能寫成通過。
 - 不碰 payroll、billing／Blaze。Android 只限[刷臉訂餐串接](docs/superpowers/specs/faceorder-handoff-spec.md)，自用研究、非商業、不上架。
-- 不提交真實姓名、餘額、紙本／Excel、瀏覽器截圖或其他個資。本 repo 是公開的。
+- 本 repo 是公開的。任何環境的憑證、API key、service account 檔案與正式設定都不提交；真實姓名、餘額、紙本／Excel、瀏覽器截圖或其他個資也不提交。
 - 不可自行推進下一階段。待做、未啟動、暫緩的項目（含 `firebase-production` 啟用與真實資料營運），只有使用者明確授權才能開始；文件把它列出來、歷史紀錄或舊的 setup／deploy 命令，都不是授權。
 - 開工先看 `git status --short --branch`，保留既有未提交變更，不用 reset／checkout 覆寫。
 
