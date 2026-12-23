@@ -357,13 +357,13 @@ function checkBackfillReplay(record: BackupCommandRecord, state: Record<string, 
   }
   if (record.kind === 'CloseDay') {
     // Contract §14: a marked day closes with no difference and `alignWithDayId`; an ordinary day carries none.
-    // A close from before P11c3 has no field on a marked day either, and still replays.
     const dayId = String(record.targets.dayId);
     const marked = Object.hasOwn(state, `backfillDays/${dayId}`) && state[`backfillDays/${dayId}`] !== null;
     const align = record.payload.alignWithDayId;
     const aligned = Object.hasOwn(record.payload, 'alignWithDayId');
     if (!marked && aligned) throw new BackupValidationError(`command seq ${record.seq} 沒有補登標記的營業日不得帶對齊日`);
-    if (!aligned) return;
+    if (marked && !aligned) throw new BackupValidationError(`command seq ${record.seq} 補登日關帳缺少對齊日`);
+    if (!marked) return;
     const settlement = after.settlement as Record<string, unknown> | undefined;
     if (!settlement || settlement.difference !== 0 || record.payload.countedCash !== settlement.expectedCash) {
       throw new BackupValidationError(`command seq ${record.seq} 補登日關帳有差額`);
