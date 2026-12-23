@@ -2,7 +2,7 @@
 
 > **狀態（2026-10-27）：** 獨立 Spark 空庫已以合成備份完成還原、對帳、登入與合成繳費；完整用量與正式 RTO 尚未驗證。執行紀錄見[固定版本](https://github.com/cheerc/talented-easyorder/blob/999169a5f4e2e2a07fed1a1e8cdb6704f0f1b89d/docs/ops/free-production-evidence.md#p17-user-authorized-live-verification-2026-10-27)，RTO 延後的決定見[決策紀錄](../decisions.md#p17-結案時延後的驗收2026-10-28)。備份檔本身不是「還原已被測試」的證據。
 
-本文件是 [備份 runbook](firebase-backup-runbook.md) 的還原篇。契約來源是 [後端 spec §9.3](../superpowers/specs/2026-10-13-free-production-backend-spec.md)，CLI 的設計裁決在 [P15 計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md) 的 P15 段。
+本文件是 [備份 runbook](firebase-backup-runbook.md) 的還原篇。契約來源是 [後端 spec §9.3](../superpowers/specs/2026-10-13-free-production-backend-spec.md)。
 
 首次安裝且沒有備份鏈的空白啟用，改用 [P17 部署指南](DEPLOYMENT-GUIDE.md) 的 init／activate-empty；本篇只處理既有備份鏈復原。
 
@@ -10,7 +10,7 @@
 
 - 核准：director/admin。開發者或支援人員只能在 director/admin 核准後協助。
 - **一般營運不會用到。** F3 不提供任何還原或覆蓋功能；不得把備份包匯入正在使用的資料庫、手動修改 Firestore、或刪除正式資料當作復原手段。
-- **CLI 只寫入全新、乾淨、維護中的隔離專案**：目標必須已 `init`（`dataHead.maintenance=true`、seq 0）且沒有任何業務文件。同專案清空後原地復原，CLI **不支援**，需要另立計畫。
+- **CLI 只寫入全新、乾淨、維護中的隔離專案**：目標必須已 `init`（`dataHead.maintenance=true`、seq 0）且沒有任何業務文件。同專案清空後原地復原，CLI **不支援**（暫緩開發，見[決策紀錄](../decisions.md#easyorder-備份與還原的後續開發2026-12-23-暫緩)）。
 - 兩種用途：Emulator 演練（第 3 節，任何人、任何時候）與獨立 Spark 空專案演練／真實事故（第 4、5 節，只有 director/admin 核准後，在自己的電腦）。**不要**把這個工具指向 payroll 或正式 EasyOrder 專案。
 
 ## 2. 前置
@@ -101,7 +101,7 @@ PW | node scripts/easyorder-data-maintenance.mjs resume  $P --manifest $CH --exe
 2. 建立 Firestore（Native 模式）。在 repo root 部署 Rules 與 indexes，**先確認 CLI 目標是 drill 專案**：
 
    ```bash
-   npx firebase deploy --only firestore:rules,firestore:indexes --project <drill-id>
+   ./frontend/node_modules/.bin/firebase deploy --only firestore:rules,firestore:indexes --project <drill-id>
    ```
 
    啟用 Google 登入，只加自己的帳號。
