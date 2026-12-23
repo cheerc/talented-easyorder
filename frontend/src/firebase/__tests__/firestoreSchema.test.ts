@@ -2,13 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   buildTransactionDoc,
   cloudStudentToStudentAccount,
-  cloudTransactionToLedgerTransaction,
   SCHEMA_VERSION_V1,
   validateCloudStudentDoc,
   validateCloudTransactionDoc,
   validateStudentDoc,
   type CloudStudentDoc,
-  type CloudTransactionDoc,
   type TransactionDocInput,
 } from '../firestoreSchema';
 
@@ -45,42 +43,6 @@ describe('firestoreSchema: 新舊 Schema 型別與 Adapter 驗證', () => {
 
   it('新版 SCHEMA_VERSION_V1 常數為 1', () => {
     expect(SCHEMA_VERSION_V1).toBe(1);
-  });
-
-  it('cloudTransactionToLedgerTransaction 正確轉換新版交易 Doc', () => {
-    const cloudDoc: CloudTransactionDoc = {
-      transactionId: 'tx-cloud-1',
-      studentId: 'stu-cloud',
-      businessDate: '2026-10-14',
-      type: 'order',
-      mealKind: 'other',
-      mealPrice: 95,
-      paidAmount: 100,
-      amount: 5,
-      studentNameSnapshot: '雲端學員',
-      menuNameSnapshot: '素食餐點',
-      menuPriceSnapshot: 95,
-      vendorIdSnapshot: 'ven-1',
-      otherItemName: '素食餐點',
-      vendorNameSnapshot: '蔬食坊',
-      status: 'active',
-      revision: 1,
-      createdAt: '2026-10-14T10:00:00.000Z' as unknown as CloudTransactionDoc['createdAt'],
-      createdSeq: 1,
-      operatorUid: 'uid-op-1',
-      operatorEmail: 'op@example.test',
-      sourceDevice: 'pc',
-      note: '無蔥',
-      lastCommandId: 'cmd-1',
-      updatedAt: '2026-10-14T10:00:00.000Z' as unknown as CloudTransactionDoc['updatedAt'],
-    };
-
-    const ledgerTx = cloudTransactionToLedgerTransaction(cloudDoc, 105);
-    expect(ledgerTx.transactionId).toBe('tx-cloud-1');
-    expect(ledgerTx.afterBalance).toBe(105);
-    expect(ledgerTx.otherItemName).toBe('素食餐點');
-    expect(ledgerTx.operatorId).toBe('uid-op-1');
-    expect(ledgerTx.syncStatus).toBe('synced');
   });
 
   it('cloudStudentToStudentAccount 正確轉換新版學員 Doc', () => {

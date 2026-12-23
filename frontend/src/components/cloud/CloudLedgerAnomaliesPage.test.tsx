@@ -132,8 +132,8 @@ describe('CloudLedgerAnomaliesPage', () => {
       { kind: 'unclosed-past-day', dayId, status, openingCash: 1200, activeTransactionCount: 2 },
     ]));
     const card = within(screen.getByRole('listitem'));
-    const action = card.getByRole('button', { name: `到日結頁處理 ${dayId}`, exact: true });
-    const help = card.getByRole('button', { name: '處理方式說明', exact: true });
+    const action = card.getByRole('button', { name: `到日結頁處理 ${dayId}` });
+    const help = card.getByRole('button', { name: '處理方式說明' });
     expect(card.getAllByRole('button').filter(button => button !== help)).toHaveLength(1);
     fireEvent.click(action);
     expect(onOpenDayClose).toHaveBeenCalledExactlyOnceWith(dayId);

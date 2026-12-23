@@ -1,4 +1,6 @@
+// @ts-expect-error Node-only file access loads the real Rules.
 import { readFileSync } from 'node:fs';
+// @ts-expect-error Node-only path access locates firestore.rules.
 import path from 'node:path';
 import {
   assertFails,
@@ -17,9 +19,11 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 
+declare const process: { env: Record<string, string | undefined> };
+
 let env: RulesTestEnvironment;
 
-const rulesPath = path.resolve(import.meta.dirname, '../../../../firestore.rules');
+const rulesPath = path.resolve((import.meta as ImportMeta & { dirname: string }).dirname, '../../../../firestore.rules');
 
 const firestoreEmulatorHost =
   process.env.FIRESTORE_EMULATOR_HOST ?? process.env.FIREBASE_FIRESTORE_EMULATOR_ADDRESS;

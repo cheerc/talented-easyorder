@@ -1,4 +1,3 @@
-// @ts-expect-error Node-only file access reads the checked-in cost table, storage footprints and gate result.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {

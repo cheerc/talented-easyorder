@@ -1,4 +1,3 @@
-// @ts-expect-error Node-only file access reads the index file, the recorded query shapes and the production sources.
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { IndexConfig } from '../capacityModel';
@@ -28,7 +27,7 @@ const shapes = [...p16Shapes, ...faceBridgeShapes];
 const footprints = json<{ fields: Record<string, string[]> }>('docs/ops/p16-storage-footprints.json');
 
 const fieldOf = (text: string) => text.split(' ')[0]!;
-const directionOf = (text: string) => (text.split(' ')[1] === 'desc' ? 'desc' : 'asc');
+const directionOf = (text: string): 'asc' | 'desc' => (text.split(' ')[1] === 'desc' ? 'desc' : 'asc');
 const NAME = '__name__';
 
 interface Required { equality: string[]; tail: Array<{ name: string; direction: 'asc' | 'desc' }> }

@@ -112,7 +112,7 @@ jobs:
       - name: Verify E2E shard coverage and aggregate gate
         if: needs.change-scope.outputs.docs_only != 'true'
         run: node --test ../scripts/__tests__/e2e-ci.test.mjs
-      - run: npx tsc --noEmit
+      - run: npx tsc -b
         if: needs.change-scope.outputs.docs_only != 'true'
       - run: npm run lint
         if: needs.change-scope.outputs.docs_only != 'true'

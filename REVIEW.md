@@ -37,11 +37,11 @@ review 結果先寫一行結論（有無 🔴 Important），再逐條列 findin
 ## 🟣 Pre-existing
 
 - 只回報已用 source 證實、且與本 PR 觸及的檔案或流程直接相關的既有缺陷；它不阻擋本 PR。
-- 不回報 `docs/ops/baselines/75e7a96-tsc-app.txt` 已記錄的 TypeScript baseline 錯誤，也不回報 `docs/STATUS.md`、`docs/decisions.md` 已列為已知、未處理的項目。
+- 不回報 `docs/STATUS.md`、`docs/decisions.md` 已列為已知、未處理的項目。
 
 ## 不要回報
 
-- CI 已檢查的項目：ESLint、格式、`tsc` 型別錯誤、build 失敗。
+- CI 已檢查的項目：ESLint、格式、`tsc` 型別錯誤（不在任何 tsconfig project 內的 `frontend/e2e/`、`playwright*.config.ts`、`vite.p13a-no-config.config.ts` 除外）、build 失敗。
 - 沒有具體失敗情境的主觀風格、命名、檔案拆分或重構建議。
 - 純 UI 文案、樣式或版面調整缺少單元測試。
 - Commit message 是否加 `docs:`、`fix:` 等前綴（`CONTRIBUTING.md` 不強制）。

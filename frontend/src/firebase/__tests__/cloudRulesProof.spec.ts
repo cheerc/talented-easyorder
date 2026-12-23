@@ -3,6 +3,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
   type RulesTestEnvironment,
+  type TokenOptions,
 } from '@firebase/rules-unit-testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -43,6 +44,7 @@ const operatorA = { uid: 'uid-a', email: 'operator-a@example.test', displayName:
 const operatorB = { uid: 'uid-b', email: 'operator-b@example.test', displayName: 'Synthetic B', active: true };
 
 type Data = Record<string, unknown>;
+type CommandDoc = Data & { after: Data };
 type SeedOptions = {
   holderUid?: string | null;
   epoch?: number;
@@ -63,7 +65,7 @@ type OrderDraft = {
   dayBefore: Data;
   dayAfter: Data;
   transaction: Data;
-  command: Data;
+  command: CommandDoc;
 };
 type DayCommandDraft = { dayId: string; command: Data; headAfter: Data; dayAfter: Data; settlement: Data };
 type OrderOptions = {
@@ -271,7 +273,7 @@ async function seedClosedDay(): Promise<SeedState & { settlement: Data }> {
 function operatorDb(
   uid = operatorA.uid,
   email = operatorA.email,
-  claims: { email_verified?: boolean; signInProvider?: string } = {},
+  claims: { email_verified?: boolean; signInProvider?: NonNullable<TokenOptions['firebase']>['sign_in_provider'] } = {},
 ) {
   return env.authenticatedContext(uid, {
     email,
@@ -346,7 +348,7 @@ function orderDraft(state: SeedState, options: OrderOptions = {}): OrderDraft {
     lastCommandId: commandId,
     updatedAt: serverTimestamp(),
   };
-  const command: Data = {
+  const command: CommandDoc = {
     commandId,
     kind,
     seq: Number(headBefore.seq) + 1,
@@ -430,7 +432,7 @@ function correctionDraft(state: SeedState & { transaction: Data }, commandId = '
     lastCommandId: commandId,
     updatedAt: serverTimestamp(),
   };
-  const command: Data = {
+  const command: CommandDoc = {
     commandId,
     kind: 'CorrectTransaction',
     seq: Number(state.head.seq) + 1,
@@ -502,7 +504,7 @@ function cancellationDraft(state: SeedState & { transaction: Data }, commandId =
     lastCommandId: commandId,
     updatedAt: serverTimestamp(),
   };
-  const command: Data = {
+  const command: CommandDoc = {
     commandId,
     kind: 'VoidTransaction',
     seq: Number(state.head.seq) + 1,
@@ -1101,7 +1103,7 @@ describeWithEmulator('P01 temporary cloud Rules proof', () => {
       ]);
       closedState = { ...open, head: head.data() as Data, day: day.data() as Data, settlement: settlement.data() as Data };
     });
-    const reopen = buildDayCommandBatch(operatorDb(), closedState, 'ReopenDay');
+    const reopen = buildDayCommandBatch(operatorDb(), closedState as SeedState, 'ReopenDay');
     await assertSucceeds(reopen.batch.commit());
     await env.withSecurityRulesDisabled(async context => {
       const db = context.firestore();
@@ -1121,7 +1123,7 @@ describeWithEmulator('P01 temporary cloud Rules proof', () => {
         getDoc(doc(db, `days/${dayId}/settlements/2`)),
       ]);
       reopenedState = {
-        ...closedState,
+        ...(closedState as SeedState),
         head: head.data() as Data,
         student: student.data() as Data,
         day: day.data() as Data,
@@ -1148,7 +1150,7 @@ describeWithEmulator('P01 temporary cloud Rules proof', () => {
         getDoc(doc(db, `days/${dayId}/settlements/2`)),
       ]);
       reopenedAfterOrder = {
-        ...reopenedState,
+        ...(reopenedState as SeedState),
         head: head.data() as Data,
         student: student.data() as Data,
         day: day.data() as Data,
@@ -1173,7 +1175,7 @@ describeWithEmulator('P01 temporary cloud Rules proof', () => {
         getDoc(doc(db, `days/${dayId}/settlements/3`)),
       ]);
       closedAgainState = {
-        ...reopenedAfterOrder,
+        ...(reopenedAfterOrder as SeedState),
         head: head.data() as Data,
         student: student.data() as Data,
         day: day.data() as Data,
@@ -1193,7 +1195,7 @@ describeWithEmulator('P01 temporary cloud Rules proof', () => {
         getDoc(doc(db, `days/${dayId}/settlements/4`)),
       ]);
       reopenedFourthState = {
-        ...closedAgainState,
+        ...(closedAgainState as SeedState),
         head: head.data() as Data,
         student: student.data() as Data,
         day: day.data() as Data,
@@ -1218,7 +1220,7 @@ describeWithEmulator('P01 temporary cloud Rules proof', () => {
         getDoc(doc(db, `days/${dayId}/settlements/4`)),
       ]);
       reopenedFourthAfterOrder = {
-        ...reopenedFourthState,
+        ...(reopenedFourthState as SeedState),
         head: head.data() as Data,
         student: student.data() as Data,
         day: day.data() as Data,

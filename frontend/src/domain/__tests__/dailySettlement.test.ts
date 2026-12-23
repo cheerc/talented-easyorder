@@ -4,14 +4,13 @@ import type { LedgerTotals } from '../ledgerReport';
 
 const makeTotals = (overrides: Partial<LedgerTotals> = {}): LedgerTotals => ({
   orderCount: 10,
-  orderSalesAmount: 850,
-  cashCollected: 500,
-  refundAmount: 0,
+  bentoCount: 10,
+  otherMealCount: 0,
+  totalIncome: 500,
+  totalExpense: 0,
   netCash: 500,
   mealTotal: 0,
   orderUnpaid: 350,
-  topUpAmount: 500,
-  cancellationCount: 0,
   transactionCount: 10,
   ...overrides,
 });

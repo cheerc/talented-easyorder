@@ -18,7 +18,7 @@ npm run test:e2e            # 完整 E2E，用 Auth／Firestore Emulator
 其他 Emulator suite 見 [`package.json`](package.json) 的 `test:*`；PR 必跑哪些以 [CI workflow](../.github/workflows/ci.yml) 為準。
 
 - **帳務、command、Rules 的證明要在 Emulator 實際執行。** 一般 Vitest 會把這些 suite 標成 skip，skip 不是通過。
-- **型別要檢查 App project：** `npx tsc --noEmit -p tsconfig.app.json`。不帶 `-p` 的 `npx tsc --noEmit` 不會檢查任何檔案，Vite build 也不做型別檢查，兩者都不能代替。App project 有既有錯誤，以 [baseline](../docs/ops/baselines/75e7a96-tsc-app.txt) 和 base commit 的輸出對照，不可新增。
+- **型別檢查用 `npx tsc -b`**（CI 同一個命令），涵蓋 `tsconfig.json` 參照的每個 project，必須 0 錯誤。不帶 `-b` 或 `-p` 的 `npx tsc --noEmit` 不會檢查任何檔案，Vite build 也不做型別檢查，兩者都不能代替。`e2e/`、`playwright*.config.ts`、`vite.p13a-no-config.config.ts` 不在任何 project 內。
 - **依賴帶 install script 時 `npm ci` 會失敗**（`.npmrc` 的 `strict-allow-scripts`，刻意如此）：先 `npm ci --ignore-scripts`，用 `npm install-scripts ls` 列出，以 `npm install-scripts approve|deny <pkg>` 判定並在 PR 寫理由，再重跑 `npm ci`。
 
 ## 程式導航
