@@ -1494,7 +1494,7 @@ describe('CloudStudentsPage', () => {
       expect(await screen.findByTestId('cloud-student-row-001')).toBeInTheDocument();
       expect(screen.queryByTestId('cloud-student-row-002')).not.toBeInTheDocument();
       expect(screen.getByTestId('cloud-student-row-003')).toBeInTheDocument();
-      expect(screen.getByText('學生文件 3／500（含已刪除 1）')).toBeInTheDocument();
+      expect(screen.queryByText(/學生文件/)).not.toBeInTheDocument();
       expect(screen.getByText('2 / 2 位')).toBeInTheDocument();
       expect(screen.queryByText(/接近 500 上限/)).not.toBeInTheDocument();
       expect(screen.queryByText('合成已刪')).not.toBeInTheDocument();

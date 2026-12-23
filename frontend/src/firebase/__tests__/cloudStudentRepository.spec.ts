@@ -167,21 +167,15 @@ describeWithEmulator('P06 server-only student-list repository and production Rul
     });
   });
 
-  it('loads all 500 records across server pages and preserves sorted string IDs and codes', async () => {
-    await seedStudents(500);
-    const result = await listCloudStudents(authedDb(operatorA), { currentUser: () => fakeCurrentUser(operatorA) });
-    expect(result.students).toHaveLength(500);
-    expect(result.students[0]?.studentId).toBe(makeUuid(0));
-    expect(result.students[499]?.studentId).toBe(makeUuid(499));
-    expect(result.students[0]?.studentCode).toBe('001');
-    expect(result.students[499]?.studentCode).toBe('500');
-    expect(result.students[0]?.createdAt).toBe('2026-10-13T00:00:00.000Z');
-  });
-
-  it('rejects 501 records instead of publishing an incomplete first-page list', async () => {
+  it('loads more than 500 records across server pages and preserves sorted string IDs and codes', async () => {
     await seedStudents(501);
-    await expect(listCloudStudents(authedDb(operatorA), { currentUser: () => fakeCurrentUser(operatorA) }))
-      .rejects.toMatchObject({ name: 'CloudStudentRepositoryError', code: 'INCOMPLETE_SNAPSHOT' });
+    const result = await listCloudStudents(authedDb(operatorA), { currentUser: () => fakeCurrentUser(operatorA) });
+    expect(result.students).toHaveLength(501);
+    expect(result.students[0]?.studentId).toBe(makeUuid(0));
+    expect(result.students[500]?.studentId).toBe(makeUuid(500));
+    expect(result.students[0]?.studentCode).toBe('001');
+    expect(result.students[500]?.studentCode).toBe('501');
+    expect(result.students[0]?.createdAt).toBe('2026-10-13T00:00:00.000Z');
   });
 
   it('rejects a malformed student in any page without returning a partial list', async () => {
