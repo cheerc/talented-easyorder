@@ -1,6 +1,6 @@
 # Rules 存取次數與 expression 預算
 
-`firestore.rules` 有兩道各自獨立的上限：一次請求的文件存取次數，以及每份文件規則的 expression 數。本檔記錄目前每種命令用掉多少、還剩多少，以及改 Rules 時要守的排法。各節標題被 spec、Rules 註解與容量測試引用，改名前先搜尋引用。
+`firestore.rules` 有兩道各自獨立的上限：一次請求的文件存取次數，以及每份文件規則的 expression 數。本檔記錄有逐項盤點的命令用掉多少（`RecordBackup`、`StartBackfill` 沒有，容量模型用上限 20）、還剩多少，以及改 Rules 時要守的排法。各節標題被 spec、Rules 註解與容量測試引用，改名前先搜尋引用。
 
 容量模型用的逐命令次數在 [`cloudCapacity.spec.ts`](../../frontend/src/firebase/__tests__/cloudCapacity.spec.ts) 的 `P05_COMMIT_ACCESS_CALLS`；改存取次數時兩邊一起改。
 
@@ -33,6 +33,7 @@
 | command create | 退款最大 payload（`P09b.9`） | +19 |
 | command create | `SetDayMenu` 直接指定供應商（`P07.8`） | +19 |
 | command create | 今日 `CreateOrder`、補登訂餐 | +20 |
+| `dataHead` update | `RecordBackup` 收據（其他命令約 +95，不要拿它當整條規則的餘裕） | +41 |
 | `vendors` update | `SaveVendor` 改成十個便當 | +20 |
 | day update | `SetDayMenu` 沿用前一日（`P07.9a`） | +23（量測後 `validVendorCore` 又多了 2–6 個 expression） |
 | transaction create | 今日 `CreateOrder` | +43 |
@@ -104,7 +105,8 @@
 |---|---:|---:|---:|---:|---:|
 | `CreateCashMovement`（`dataHead`、day、新 transaction；不寫學生） | 8 | 6 | 1 | **15/20** | 8/10 |
 
-- 新分支放在各 `||` 鏈最後，既有命令在走到它之前就停了。
+- 新分支放在各 `||` 鏈最後，既有命令在走到它之前就停了；加這個分支時只有命令規則少 1 個探測單位。
+- 表中是今日收支。補登日另在命令與 transaction 規則各查一次補登標記（見 [P11c2a](#p11c2a--gap-day-backfill--budget-and-probe-receipt)），這條路徑沒有另外盤點總數。
 - transaction 文件用一個 24 鍵的 map 等式比對，不逐欄比：逐欄版本讓命令規則沒有餘裕。
 - 最大 payload（`P09.8`）餘裕：day +39、transaction create +95、命令 +29、`dataHead` +80 以上。
 - Mutant：改掉任一個期望欄位（`sourceDevice`），七個正向案例就失敗。
