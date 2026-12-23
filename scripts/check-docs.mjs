@@ -33,19 +33,24 @@ const insideRepo = (path) => path !== '..' && !path.startsWith('../') && !posix.
 // 本機才有的檔案（如 frontend/.env、node_modules）允許在反引號裡提到，但不能當連結目標。
 const ignored = (path) => git('check-ignore', '-q', '--', path).status === 0;
 
+// 開頭可帶清單記號（`1. ```bash`）；結尾只有記號本身。
+const FENCE_OPEN = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
+
 // 程式區塊外的每一行與行號。
 function proseLines(text) {
   const lines = [];
   let fence = null;
   text.split(/\r?\n/).forEach((line, index) => {
-    const marker = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
     if (fence) {
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-    } else if (marker) {
-      fence = marker[1];
-    } else {
-      lines.push([index + 1, line]);
+      const close = line.match(FENCE_CLOSE)?.[1];
+      if (close && close[0] === fence[0] && close.length >= fence.length) fence = null;
+      return;
     }
+    const open = line.match(FENCE_OPEN);
+    // ``` 後面同一行還有反引號的是行內程式碼，不是區塊開頭。
+    if (open && !(open[1][0] === '`' && open[2].includes('`'))) fence = open[1];
+    else lines.push([index + 1, line]);
   });
   return lines;
 }
