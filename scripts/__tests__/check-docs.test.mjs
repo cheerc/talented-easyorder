@@ -118,6 +118,13 @@ test('反引號裡不存在的 repo 路徑失敗', () => {
   fails({ 'docs/a.md': '`../nope.md`\n' }, [/失效路徑.*\.\.\/nope\.md/]);
 });
 
+test('清單項目裡的程式區塊與行首的行內程式碼，不能讓後面的內容漏檢', () => {
+  fails({ 'README.md': '1. ```bash\n   npm ci\n   ```\n[壞](nope.md)\n' }, [/README\.md:4 .*失效連結/]);
+  fails({ 'README.md': '- ~~~\n  x\n  ~~~\n[壞](nope.md)\n' }, [/README\.md:4 .*失效連結/]);
+  fails({ 'README.md': '```npm ci``` 安裝。\n[壞](nope.md)\n' }, [/README\.md:2 .*失效連結/]);
+  passes({ 'README.md': '- ```\n  [x](nope.md)\n  ```\n' });
+});
+
 test('CLAUDE.md 超過 24 KB 失敗，剛好 24,576 bytes 通過；子目錄也算', () => {
   passes({ 'CLAUDE.md': 'a'.repeat(24576), 'sub/CLAUDE.md': 'a'.repeat(24576), 'big.md': 'a'.repeat(30000) });
   fails({ 'CLAUDE.md': 'a'.repeat(24577) }, [/CLAUDE\.md .*24,576.*24,577/]);
