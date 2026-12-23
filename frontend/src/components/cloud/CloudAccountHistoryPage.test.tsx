@@ -302,6 +302,21 @@ describe('CloudAccountHistoryPage', () => {
     expect(screen.getByRole('cell', { name: /^2026-10-18（日）\s*2026\/10\/18/ })).toBeInTheDocument();
   });
 
+  it('F5 only reads: a past never-closed row has no correct or void action and points to the day-close backfill', async () => {
+    const voided = { ...transaction, transactionId: '44444444-4444-4444-8444-444444444444', status: 'voided' };
+    mocks.readAccountHistory.mockResolvedValue({ ...account, transactions: [transaction, voided] });
+    render(<CloudAccountHistoryPage db={{} as never} leaseEpoch={4} identityKey="operator-a:4:read-only" initialStudentId={studentId} initialRange={range} />);
+    await screen.findByTestId('account-history-ready');
+
+    const section = screen.getByRole('heading', { name: /^區間交易/ }).closest('section') as HTMLElement;
+    const [, activeRow, voidedRow] = within(section).getAllByRole('row');
+    expect(screen.queryByRole('button', { name: '更正' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '作廢' })).toBeNull();
+    expect(within(activeRow).getByText('要更正請到日結頁補登這一天')).toBeVisible();
+    expect(within(voidedRow).getByText('唯讀')).toBeVisible();
+    expect(within(voidedRow).queryByText(/補登這一天/)).toBeNull();
+  });
+
   it('keeps closed historical transactions read-only and directs cash differences to day close', async () => {
     mocks.readAccountHistory.mockResolvedValueOnce({ ...account, days: [{ ...days[0], status: 'reopened', lastSettlementRevision: 2 }] });
     render(<CloudAccountHistoryPage db={{} as never} leaseEpoch={4} identityKey="operator-a:4" initialStudentId={studentId} initialRange={range} />);
