@@ -59,7 +59,7 @@ export interface Assumptions {
   openHours: number;
   /** Pages open on the same UID (each has a lease listener and reads the ledger when it starts). */
   pages: number;
-  /** Students on the roster (the app reads it whole, 500 at most). */
+  /** Students on the roster (the app reads it whole). */
   roster: number;
   /** Students with a transaction on a day (the accounts that a report of that day reads the history of); half the commands at most. */
   activePerDay: number;
@@ -82,7 +82,7 @@ export const DESIGN: Assumptions = {
 export const TYPICAL: Assumptions = { ...DESIGN, label: 'typical day', commands: 100, activePerDay: 50 };
 /** A small shop: 100 commands a day on a roster of 100 (one reading of "under 100 people a day"). */
 export const SMALL_SHOP: Assumptions = { ...DESIGN, label: 'small shop (100 commands, roster of 100)', commands: 100, roster: 100, activePerDay: 50 };
-/** The roster at its code limit (500): the same ceiling of commands, the largest roster the app reads. */
+/** A roster of 500, an estimate size rather than a program limit: the same ceiling of commands. */
 export const FULL_ROSTER: Assumptions = { ...DESIGN, label: 'design ceiling, roster of 500', roster: 500 };
 
 /**

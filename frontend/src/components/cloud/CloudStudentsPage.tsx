@@ -194,10 +194,6 @@ interface StudentCommandOperation {
   timerId: number | null;
 };
 
-/** The Rules' cap on student documents, deleted ones included (P1, plan risk 1). */
-const MAX_STUDENT_DOCUMENTS = 500;
-const STUDENT_DOCUMENTS_WARNING = 450;
-
 const freshCreateDraft = (studentCode = ''): CreateDraft => ({ studentCode, displayName: '' });
 
 /** P3: the smallest code no live account uses (a deleted account frees its code), in the stored normalized form. */
@@ -1393,8 +1389,6 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
   // P2: a deleted account (tombstone) stays in the server list for old transactions and the report, but this page never shows
   // it: its code is free again (shown as unused) and may already belong to a new account.
   const liveStudents = useMemo(() => snapshot?.students.filter(student => student.status !== 'deleted') ?? [], [snapshot]);
-  const studentDocumentCount = snapshot?.students.length ?? 0;
-  const deletedStudentCount = studentDocumentCount - liveStudents.length;
 
   const sortedStudents = useMemo(() => {
     return [...liveStudents].sort((a, b) => {
@@ -1597,12 +1591,6 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
             />
             <span className="cloud-students__count">{visibleStudentCount} / {liveStudents.length} 位</span>
           </section>
-          <p className="cloud-students__documents">{`學生文件 ${studentDocumentCount}／${MAX_STUDENT_DOCUMENTS}（含已刪除 ${deletedStudentCount}）`}</p>
-          {studentDocumentCount >= STUDENT_DOCUMENTS_WARNING && (
-            <Callout variant="warn" className="cloud-students__callout">
-              <p>學生文件接近 500 上限（已刪除的帳號也佔名額），到上限後不能再新增學生。請聯絡系統維護者。</p>
-            </Callout>
-          )}
 
           <section className="cloud-students__list" aria-label="學生名單">
             {displayRows.length === 0 ? (
