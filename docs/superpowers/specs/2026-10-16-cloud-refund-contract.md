@@ -1,20 +1,18 @@
-# P09b 介面與資料契約：帳戶退款（`CreateRefund`）
+# 帳戶退款契約（`CreateRefund`）
 
-Base: `origin/main`（SHA `c444621`，含 P09a #493）。本契約是 P09b 雲端退款、日統計第 8 欄、Rules 與 F1 畫面的實作依據。規則來源：[操作回饋排程計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-15-operator-feedback-plan.md) §P09b 與 §5 Q1（CheerC 依建議定案）。
+從學生的帳戶餘額退還現金。交易文件的共用欄位、送出與結果確認見[訂餐契約](2026-10-16-cloud-orders-contract.md)；本契約只寫退款不同的地方。
 
 ## 1. 範圍
 
-- 新啟用 `CreateRefund`：已啟用 kind 由 12 種變為 13 種，其餘 11 種仍拒絕（`ALL_COMMAND_KINDS` 共 24 種）。
-- `day.totals` 由 7 欄變 8 欄，新增 `accountRefunds`。
-- 退款的更正、作廢、5 秒撤回留 P10；F2 退款列與 CSV 留 P12；補登舊日期留 P13。
-- 不部署、不碰正式 Firebase；測試只用 `demo-easyorder` Emulator 與合成資料。
+- 只退台北今天、只從目前餘額退。退款不能記到過去日期，補登中也不能退款；若是處理之前某天的事，在退款原因註明是哪一天（理由見[決策紀錄 §4](../../decisions.md#4-帳務操作)）。
+- 取消訂餐時退還當筆實收，是另一個命令 `CancelRefund`；改錯的退款用更正、作廢或撤回。都見[更正與撤回契約](2026-10-16-cloud-transaction-mutations-contract.md)。
 
-## 2. 規則（§5 Q1）
+## 2. 規則
 
 1. 金額是 1 到目前餘額的整數（上限 1,000,000），不退成欠款；餘額 ≤ 0 時不能退。
 2. 理由必填，1–500 字。
-3. 只記台北今天、狀態 open 或 reopened、不早於 goLiveDate 的營業日；已關帳回 `DAY_CLOSED`。
-4. 停用帳戶也可以退。
+3. 營業日必須是台北今天、狀態 open 或 reopened、不早於 `goLiveDate`，也不早於學生的期初日；已關帳回 `DAY_CLOSED`。
+4. 停用帳戶也可以退；已刪除帳戶不行。
 
 ## 3. 命令
 
@@ -29,38 +27,37 @@ Base: `origin/main`（SHA `c444621`，含 P09a #493）。本契約是 P09b 雲�
 
 一次 commit 寫 `commands/{id}`、`system/dataHead`（seq + 1）、`days/{dayId}`（revision + 1）、`students/{studentId}`（revision + 1）與新的 `transactions/{id}`。少寫學生或營業日都被 Rules 拒絕。
 
-- 交易文件：`type: 'refund'`、`amount` 為正整數、`mealPrice 0`、`paidAmount 0`、`mealKind: null`、`note` 等於理由、`studentNameSnapshot` 等於學生姓名、`createdSeq` 等於新 seq。不在 `paidAmount` 放負數，保留既有非負不變量。
+- 交易文件：`type: 'refund'`、`amount` 為正整數、`mealPrice 0`、`paidAmount 0`、`mealKind: null`、`note` 等於理由、`studentNameSnapshot` 等於學生姓名、`createdSeq` 等於新 seq。不在 `paidAmount` 放負數，所有收款欄位維持非負。
 - 學生：`currentBalance −= amount`；只改 `currentBalance`、`revision`、`lastCommandId`、`updatedAt`。
 - 日統計：`activeTransactionCount + 1`、`accountRefunds += amount`；份數、餐費、`retainedReceipts`、櫃台收支都不變。
 
-## 5. 應有現金（spec §7.1）
+## 5. 應有現金
 
-`netCash = retainedReceipts + cashierIncome − cashierExpense − accountRefunds`；`expectedCash = openingCash + netCash`。退款只透過 `accountRefunds` 扣一次，`cashEffect.refundAmount` 只是稽核紀錄，不參與計算。退款不和學生收款互相抵銷。
+算式只寫在[後端規格 §7.1](2026-10-13-free-production-backend-spec.md)。退款只透過 `accountRefunds` 扣一次，不和學生收款互相抵銷；`cashEffect.refundAmount` 只是稽核紀錄，不參與計算。
 
 例：開帳 1,000、學生 A 期初 100，退款 60 → A 餘額 40、`accountRefunds` 60、應有現金 940。
 
-## 6. 畫面（F1）
+## 6. 畫面
 
 - 選學生後在繳費（W）模式按「退款」打開退款框：顯示目前餘額，金額預設為全部正餘額（上限 1,000,000），理由必填；預覽「現金影響：−$X」與「退款後餘額」。
 - 送出前一律跳確認框：「確定從 {姓名} 的帳戶退還 $X 現金嗎？退款後餘額 $Y」。
+- 補登日不能退款，提示「補登中不能退款：退款會動到現場現金，只能在今天做。」
 - 錯誤訊息：「退款金額必須是 1 到 {餘額} 的整數（不能超過目前餘額）」、「退款原因必填，且不能超過 500 字」、「帳戶餘額不是正數，沒有可退的金額」。
-- 繳費輸入負數時：「收款金額不能是負數。要退錢給學生請用「退款」。」
-- 停用帳戶提示改為「此帳戶已停用，禁止新增餐點；仍可繳費或退款。」
-- 成功訊息只在伺服器收據確認後出現，為底部短暫通知（約 4 秒），不顯示命令序號：「已確認 {編號} {姓名} 退款 $X 完成」。結果不明時沿用同一 commandId 重試。
-- 右欄「今日現金」多一行「帳戶退款」；E 付款明細列出「退款：{理由}」並另計「今日退款」，不算進「今日收款」；最近帳戶顯示「僅退款」或「繳費・退款」。
+- 成功訊息在伺服器收據確認後以底部短暫通知顯示，不顯示命令序號：「已確認 {編號} {姓名} 退款 $X 完成」。
+- 右欄「今日現金」有「帳戶退款」一行；付款明細列出「退款：{理由}」並另計「今日退款」，不算進「今日收款」。
+- 刪除餘額為正的學生前，學生頁也用同一個命令先退完餘額，同樣記在今天，因此今天的營業日必須可寫。
 
 ## 7. 讀取與對帳
 
-- 交易清單接受 `refund` 列：`mealPrice 0`、`paidAmount 0`、`amount` 1–1,000,000、理由非空、學生不得是 `__cashier__`。
-- `reconcileDayTotals` 由交易重算 `accountRefunds`；`retainedReceipts` 只算 order／payment。與 `day.totals` 不一致時 fail closed。
-- 舊版 7 欄日統計讀取時回 `UNSUPPORTED_SCHEMA`，不顯示金額。
+- `refund` 列：`mealPrice 0`、`paidAmount 0`、`amount` 1–1,000,000、理由非空、學生不得是 `__cashier__`。
+- 日統計對帳由交易重算 `accountRefunds`；`retainedReceipts` 只算訂餐與繳費。與 `day.totals` 不一致時停下，不顯示金額。
+- 日統計必須是 8 欄；沒有 `accountRefunds` 的 7 欄日統計回 `UNSUPPORTED_SCHEMA`，不顯示金額。
 
 ## 8. Rules 預算
 
-見 [`p05-rules-budget.md`](../../ops/p05-rules-budget.md) 的 P09b 附錄：存取次數 19/20、單寫最多 10/10；各探測點的餘裕與 mutant 結果。
+見 [Rules 預算](../../ops/p05-rules-budget.md)。
 
-## 9. 驗證
+## 9. 測試位置
 
-- Emulator：`cloudRefund.spec.ts`（`EASYORDER_REQUIRE_CLOUD_REFUND=true`，CI 步驟「P09b account refund proof」）；`cloudCashMovement.spec.ts` P09.9 補上交易文件多欄、少欄、改固定欄位的拒絕案例。
-- 畫面：`CloudOrdersPage.test.tsx` 的退款、退款結果不明重試、櫃台收支結果不明重試等案例。
-- E2E：`cloud-production.spec.ts` D05（W 面板退款、應有現金扣一次、重新整理後由伺服器讀回）。
+- Rules 與命令：`frontend/src/firebase/__tests__/cloudRefund.spec.ts`。
+- 畫面：`frontend/src/components/cloud/CloudOrdersPage.test.tsx`。
