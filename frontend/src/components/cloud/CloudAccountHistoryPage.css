@@ -43,7 +43,6 @@
 .cloud-account-history__empty .empty-title { margin: 0; font-size: var(--t-xs); font-weight: 500; }
 .cloud-account-history section { margin: 24px 0; padding-top: 18px; border-top: 1px solid var(--line); }
 .cloud-account-history__table-wrap { overflow: auto; max-width: 100%; }
-.cloud-account-history__table-wrap:has(details[open]) { overflow: visible; }
 .cloud-account-history table { width: 100%; border-collapse: collapse; font-size: var(--t-xs); }
 .cloud-account-history th { padding: 8px 10px; border-bottom: 1px solid var(--line-2); text-align: left; vertical-align: middle; white-space: nowrap; }
 .cloud-account-history td { padding: 8px 10px; border-bottom: 1px solid var(--line-2); text-align: left; vertical-align: top; white-space: nowrap; }
@@ -51,62 +50,7 @@
 .cloud-account-history details { white-space: normal; }
 .cloud-account-history details summary { cursor: pointer; color: var(--accent-ink); }
 .cloud-account-history pre { max-width: 640px; max-height: 360px; overflow: auto; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-sunken); }
-.cloud-account-history__mutation,
-.cloud-account-history__recovery { margin-top: 20px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-sunken); }
-.cloud-account-history__mutation { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
-.cloud-account-history__mutation h3,
-.cloud-account-history__mutation p { flex-basis: 100%; }
 @media (max-width: 720px) {
   .cloud-account-history { width: calc(100% - 16px); padding: 16px; }
   .cloud-account-history__header { flex-direction: column; }
-}
-
-.cloud-account-history__more {
-  position: relative;
-}
-
-.cloud-account-history__more > summary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 28px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--panel);
-  color: var(--ink-2);
-  cursor: pointer;
-  list-style: none;
-  font-size: var(--t-sm);
-  line-height: 1;
-}
-
-.cloud-account-history__more > summary::-webkit-details-marker {
-  display: none;
-}
-
-.cloud-account-history__more > summary:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.cloud-account-history__more-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  display: grid;
-  gap: 6px;
-  min-width: 120px;
-  padding: 8px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  box-shadow: var(--shadow);
-  z-index: 2;
-}
-
-.cloud-account-history__more-menu button {
-  width: 100%;
-  justify-content: flex-start;
-  text-align: left;
 }

@@ -242,7 +242,6 @@ export interface CloudAccountHistory {
   complete: true;
   student: CloudReportStudent;
   studentStatus: 'active' | 'inactive' | 'deleted';
-  studentRevision: number;
   openingBalance: number;
   currentBalance: number;
   /** The days of the range, with their settlements and post-close entries (the page reads no second report). */

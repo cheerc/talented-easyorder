@@ -281,8 +281,6 @@ vi.mock('../cloudOrderRepository', async importOriginal => {
       getPendingRecoveryContext: mocks.getPendingRecoveryContext,
       loadSnapshot: mocks.loadOrderSnapshot,
       refreshFromHead: mocks.refreshFromHead,
-      confirmPendingIntent: vi.fn(async () => ({ status: 'not-found' })),
-      cleanupConfirmedIntent: vi.fn(async () => true),
       createPayment: vi.fn(),
       createCashMovement: vi.fn(),
       createRefund: vi.fn(),

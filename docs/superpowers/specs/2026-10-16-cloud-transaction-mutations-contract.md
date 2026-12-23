@@ -7,7 +7,7 @@
 - 五種命令：`CorrectTransaction`、`VoidTransaction`、`CancelKeepDeposit`、`CancelRefund`、`Undo`。
 - 可修改的列：學生的訂餐、繳費、退款，以及櫃台收支（`studentId` 為 `__cashier__`）。
 - 交易永遠不刪除，作廢只把 `status` 改成 `voided`。
-- 畫面入口：F1 改當日交易（補登日視圖改該日）；F5「查帳與歷史更正」改過去日的學生交易，只提供更正與作廢，且只限從未關帳的日子（[後端規格 §7.3](2026-10-13-free-production-backend-spec.md)）。
+- 畫面入口：F1 改當日交易（補登日視圖改該日）。F5「查帳」只查帳，不送出任何修改；過去、從未關帳的日子要更正，先在日結頁開始補登（[後端規格 §7.3](2026-10-13-free-production-backend-spec.md)）。
 
 ## 2. 規則
 
@@ -19,7 +19,7 @@
    - 訂餐可改餐費、實收、備註（`amount = paidAmount − mealPrice`）。
    - 繳費的實收必須 ≥ 1；要改成 0 請作廢。
    - 櫃台收支不能改變收入／支出方向，金額 ≥ 1，原因不能空白。
-   - 退款金額 ≥ 1、原因不能空白；調高時帳戶餘額不能變成負數。畫面另有兩個限制：訂餐頁在改完後餘額仍為負時不送出任何退款修改（調低、作廢也一樣）；帳戶歷史頁的退款金額只能維持或調低（今天的金流留在今天）。
+   - 退款金額 ≥ 1、原因不能空白；調高時帳戶餘額不能變成負數。畫面另有一個限制：訂餐頁在改完後餘額仍為負時不送出任何退款修改（調低、作廢也一樣）。
    - 內容沒有變更時拒絕。
 6. 取消只適用訂餐。
    - `CancelKeepDeposit`：有收款時，這筆變成同額繳費，餐點與菜單快照清空，現金不變，錢留在帳戶。沒收款時直接作廢，不留下 0 元繳費。
@@ -106,4 +106,4 @@
 - Rules 與命令：`frontend/src/firebase/__tests__/cloudTransactionMutation.spec.ts`。
 - 算式與命令格式：`frontend/src/domain/__tests__/cloudTransactionMutation.test.ts`。
 - 備份相容：`frontend/src/firebase/__tests__/cloudBackup.spec.ts`。
-- 畫面：`frontend/src/components/cloud/CloudOrdersPage.test.tsx`、`frontend/src/components/cloud/CloudAccountHistoryPage.test.tsx`。
+- 畫面：`frontend/src/components/cloud/CloudOrdersPage.test.tsx`；F5 唯讀在 `frontend/src/components/cloud/CloudAccountHistoryPage.test.tsx`。

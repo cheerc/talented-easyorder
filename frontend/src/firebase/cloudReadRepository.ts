@@ -960,7 +960,6 @@ export function createCloudReadRepository(db: Firestore, options: CloudReadRepos
         complete: true,
         student: toReportStudent(student),
         studentStatus: student.status,
-        studentRevision: student.revision,
         openingBalance: student.openingBalance.amount,
         currentBalance: student.currentBalance,
         days: loaded.days,
