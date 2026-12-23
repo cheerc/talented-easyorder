@@ -1,281 +1,138 @@
-# P06b 介面與資料契約：學生穩定內部鍵與可改編號
+# 學生契約：內部鍵、可改編號、帳戶維護與刪除
 
-Base: `origin/main`（SHA `15de317765520c51e368783afcabc0d5be7273ef`，包含 P06、P07、U1 #481、U2c #482、U2a #483）。
-狀態：**已實作完成並經獨立 review PASS，隨整合 PR #488（source `58191718e2388bfbf954314128f5357370e65123`，squash merge `6ae1909639f56aa6d36524406e700554891f6328`）合併至 main 生效**。審查收據見 [P06b＋前端整合審查收據](https://github.com/cheerc/talented-easyorder/blob/999169a5f4e2e2a07fed1a1e8cdb6704f0f1b89d/docs/ops/integration-p06b-review-5819171.md)。本契約為 P06b 雲端後端、Repository、畫面元件與 Firestore Security Rules 實作之正式依據。
+這份契約定義學生主檔、編號索引、學生相關命令，以及「學生」頁。提交、序號與回執的共用規則見[後端 spec](2026-10-13-free-production-backend-spec.md) §6，餘額算式見 §7.1。期初更正見[期初更正契約](2026-10-17-cloud-opening-correction-contract.md)，刷臉綁定見[刷臉訂餐契約](faceorder-handoff-spec.md)。
 
----
+## 1. 設計原則
 
-## 1. 背景與設計原則
+1. **內部鍵 `studentId`** 是客戶端建檔時產生的 UUID，永不改變。交易、命令與稽核都以它關聯學生，所以改編號、改名都不影響歷史交易與餘額。
+2. **畫面編號 `studentCode`** 是使用者看到與輸入的編號（`001`–`999999`），可以改。`studentCodes/{studentCode}` 索引保證使用中與停用的帳戶之間不重複。
+3. **歷史保留當時的樣子**：交易保存 `studentNameSnapshot`，之後改名不改寫舊交易。
+4. **餘額只能由可稽核的命令改變**，沒有直接指定餘額的入口。要更正金額，到櫃台記收款、訂餐或退款。
+5. **不實際刪除學生**：刪除是把狀態改成 `deleted`，文件留著供報表、查帳與備份使用。
 
-正式後端規格（`docs/superpowers/specs/2026-10-13-free-production-backend-spec.md`）原先以使用者輸入的「編號」作為 `students/{studentId}` 的文件鍵。由於交易、稽核、command 均引用此鍵，一旦開始寫入交易，更換編號將牽動大量歷史文件重寫（而 Firestore 安全規則無法跨任意查詢批量更新）。
-
-為因應實務上學生編號可能異動、調換或空號回收之需求（見[操作回饋排程計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-15-operator-feedback-plan.md) §3 #7），P06b 將「**內部穩定鍵**」與「**畫面顯示編號**」明確分離：
-1. **內部鍵 `studentId`**：客戶端建檔時產生標準 RFC 4122 v4 UUID（`crypto.randomUUID()`），自建立起永不改變。Rules 端的 `validStudentId(value)` 沿用系統既有通用 UUID regex 驗證（接受 version 1–8）。所有交易、command、稽核紀錄均以 `studentId` 關聯學生，改編號完全不變更歷史交易與餘額。
-2. **畫面編號 `studentCode`**：使用者可見與輸入的編號，為唯一正規化的數字字串（`001`–`999999`）。由獨立唯一索引集合 `studentCodes/{studentCode}` 保證全系統不重複。
-3. **不可變與唯一性**：改編號走專屬命令 `ChangeStudentCode`，一次原子交易內更新學生主檔 `studentCode`、建立新編號索引並刪除舊編號索引。
-
----
-
-## 2. 資料結構與集合定義
+## 2. 資料結構
 
 ### 2.1 學生主檔 `/students/{studentId}`
 
-- 文件路徑：`/students/{studentId}`
-- 文件 ID `studentId`：標準 UUID 字串。系統建檔時產生 v4 UUID，Rules 端接受既有通用 UUID 正規表示式 `^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`。
-- 文件內容：
+文件 ID 為 UUID；Rules 接受版本 1–8 的 UUID，系統建檔用 v4。
+
 ```ts
-export interface CloudStudentDoc {
-  studentId: string;                     // 內部穩定 UUID，與文件 ID 相同
-  studentCode: string;                   // 畫面編號，唯一正規形式（如 "001", "099", "1000"）
-  displayName: string;                   // 姓名，1–100 字元
-  aliases: string[];                     // 別名清單，最多 10 個，各 1–100 字元
-  status: 'active' | 'inactive';         // 帳戶狀態
-  openingBalance: {                      // 期初餘額快照
-    amount: number;                      // 整數，-1,000,000,000 .. 1,000,000,000
-    asOfDate: string;                    // 台北日期 YYYY-MM-DD
-    note: string;                        // 期初說明，最多 500 字元
-    createdAt: Timestamp;                // 伺服器時間
+interface CloudStudentDoc {
+  studentId: string;                          // 與文件 ID 相同
+  studentCode: string;                        // 正規形式，如 "001"、"1000"
+  displayName: string;                        // 1–100 字元
+  aliases: string[];                          // 最多 10 個，各 1–100 字元
+  status: 'active' | 'inactive' | 'deleted';
+  openingBalance: {
+    amount: number;                           // 整數，-1,000,000,000 .. 1,000,000,000
+    asOfDate: string;                         // YYYY-MM-DD
+    note: string;                             // 最多 500 字元
+    createdAt: Timestamp;
   };
-  currentBalance: number;                // 目前餘額整數
-  createdAt: Timestamp;                  // 帳戶建立伺服器時間
-  revision: number;                      // 版次整數，從 1 起遞增
-  lastCommandId: string;                 // 最後異動之 commandId（UUID）
-  updatedAt: Timestamp;                  // 最後更新伺服器時間
+  currentBalance: number;                     // 整數
+  createdAt: Timestamp;
+  revision: number;                           // 從 1 起遞增
+  lastCommandId: string;
+  updatedAt: Timestamp;
 }
 ```
+
+| 狀態 | 意思 |
+|---|---|
+| `active` | 使用中 |
+| `inactive` | 已停用，只來自舊資料。仍佔用編號，櫃台找得到，可以繳費與退款，不能訂新餐 |
+| `deleted` | 已刪除，終局。編號釋出，不能再有任何異動 |
 
 ### 2.2 編號唯一索引 `/studentCodes/{studentCode}`
 
-- 文件路徑：`/studentCodes/{studentCode}`
-- 文件 ID `studentCode`：正規化後之編號字串（`001`–`999999`）。
-- 責任：保證編號不可重複；Firestore 文件 ID 的天然唯一性即為互斥鎖。
-- 文件內容：
-```ts
-export interface CloudStudentCodeIndexDoc {
-  studentId: string;                     // 對映之學生內部鍵（UUID）
-  lastCommandId: string;                 // 建立／異動本索引之 commandId（UUID）
-  updatedAt: Timestamp;                  // 伺服器建立／異動時間
-}
-```
+文件 ID 為正規形式的編號，內容為 `{ studentId, lastCommandId, updatedAt }`。文件 ID 的唯一性就是互斥鎖。已刪除的帳戶沒有索引，所以同一編號可以同時有一個已刪除的帳戶和一個新帳戶。
 
----
+## 3. 編號正規化
 
-## 3. 編號唯一正規化與驗證（Normalizer）
+建檔、改號與搜尋共用 `frontend/src/domain/student.ts`：
 
-建檔、改號、F1 搜尋與掃碼一律使用同一套嚴格正規化邏輯：
-1. **去頭尾空白**：去除字串前後 Whitespace。
-2. **全形轉半形**：全形數字 `０`–`９`（U+FF10–U+FF19）轉為半形 ASCII `0`–`9`。
-3. **整數範圍驗證**：必須為純整數字串，值介於 `1` 至 `999,999` 之間（禁止 `0`、`00`、`000`、負數、小數或非數字字元）。
-4. **補零規則**：
-   - 小於 1000（1 至 999）：補零至至少 3 位數（例：`5`、`05`、`0005`、`５` 均唯一正規化為 `"005"`；`99` 正規化為 `"099"`）。
-   - 1000 以上（1000 至 999999）：轉為純數字字串，不補前導零（例：`1000` 為 `"1000"`，`001000` 為 `"1000"`）。
-5. **Rules 驗證 Regex**：
-   `^(00[1-9]|0[1-9][0-9]|[1-9][0-9]{2,5})$`
-   完全與上述唯一正規形式等價，不接受任何非正規形式輸入。
+1. 去頭尾空白，全形數字轉半形。
+2. 必須是整數，值在 1 至 999,999；拒絕 0、負數、小數與非數字。
+3. 小於 1000 補零到 3 位（`5`、`05`、`0005` 都是 `005`）；1000 以上不補零（`001000` 是 `1000`）。
+4. Rules 只接受正規形式：`^(00[1-9]|0[1-9][0-9]|[1-9][0-9]{2,5})$`。
 
----
+## 4. 命令
 
-## 4. Commands 定義與 Payload 規範
-
-P06b 新增一個 enabled command kind：`ChangeStudentCode`。啟用 kinds 總數由 10 種增至 11 種（其餘 12 種保持 deny）。
+所有學生命令的 `targets` 都是 `{ studentId }`，`businessDate` 為 null，現金影響為 0。除了 `CreateStudent`，`expectedRevisions` 都是 `{ student: 目前版本 }`。
 
 ### 4.1 CreateStudent
-- `kind`: `'CreateStudent'`
-- `targets`: `{ studentId: string }`
-- `expectedRevisions`: `{ student: 0 }`
-- `payload`:
-  ```ts
-  {
-    studentCode: string;                 // 唯一正規形式 '001'..'999999'
-    displayName: string;
-    aliases: string[];
-    openingBalance: {
-      amount: number;
-      asOfDate: string;
-      note: string;
-    };
-  }
-  ```
-- 寫入集合（4 份）：
-  1. `commands/{commandId}`（create）
-  2. `system/dataHead`（update: seq + 1, lastCommandId, updatedAt）
-  3. `students/{studentId}`（create: 包含 studentCode，revision=1）
-  4. `studentCodes/{studentCode}`（create: `{studentId, lastCommandId, updatedAt}`）
 
-### 4.2 ChangeStudentCode（新增）
-- `kind`: `'ChangeStudentCode'`
-- `targets`: `{ studentId: string }`
-- `expectedRevisions`: `{ student: number }`（>= 1）
-- `payload`:
-  ```ts
-  {
-    studentCode: string;                 // 目標新編號，唯一正規形式
-    reason: string;                      // 改號理由，必填 1–500 字元
-  }
-  ```
-- `reason`: 等於 `payload.reason`
-- 狀態寬容性：允許對 `active` 或 `inactive` 停用狀態之學生帳戶執行改號（停用帳戶改號可用於讓出編號給新進學生）。
-- 兩帳戶互換號碼：不可在單筆交易內直接互換。若帳戶 A（原持號 a）與帳戶 B（原持號 b）欲互換號碼，必須藉由一個臨時空號 t，分三次改號完成：
-  1. `A: a → t`（釋出號碼 a，A 暫時改為 t）
-  2. `B: b → a`（B 取得號碼 a，釋出號碼 b）
-  3. `A: t → b`（A 取得號碼 b，完成互換）
-  UI 衝突確認框應明確說明此三步調換流程。
-- 寫入集合（5 份）：
-  1. `commands/{commandId}`（create）
-  2. `system/dataHead`（update: seq + 1, lastCommandId, updatedAt）
-  3. `students/{studentId}`（update: studentCode 改為新號，revision + 1，其餘財務與個資欄位不變）
-  4. `studentCodes/{newCode}`（create: 新索引文件）
-  5. `studentCodes/{oldCode}`（delete: 舊索引文件刪除，**正式後端規格 §6.3 唯一允許的 client delete 例外**）
+- `expectedRevisions`：`{ student: 0 }`；命令 `reason` 為 null。
+- `payload`：`{ studentCode, displayName, aliases, openingBalance: { amount, asOfDate, note } }`。`asOfDate` 只能是上線日或台北今天。
+- 學生頁固定送 `aliases: []` 與 `openingBalance: { amount: 0, asOfDate: goLiveDate, note: '' }`；要從非 0 開始，到櫃台記收款、訂餐或退款。
+- 寫入 4 份文件：命令、`system/dataHead`、學生（`active`、`revision` 1、`currentBalance` 等於期初）、編號索引。編號已被使用就拒絕。
+
+### 4.2 ChangeStudentCode
+
+- `payload`：`{ studentCode, reason }`，`reason` 必填 1–500 字，命令 `reason` 等於它。使用中與已停用的帳戶都能改號；新舊編號相同會被拒。
+- 寫入 5 份文件：命令、`system/dataHead`、學生（只改 `studentCode`、`revision`、`lastCommandId`、`updatedAt`）、建立新索引、刪除舊索引。
+- **兩帳戶互換編號**不能一次完成，要借一個空號分三次：A 改成空號 → B 改成 A 的原編號 → A 改成 B 的原編號。
 
 ### 4.3 EditStudent 與 SetStudentStatus
-- 兩者 targets 為 `{ studentId: string }`，僅更新姓名、別名或狀態，**不得**更動 `studentCode`。
-- `studentCodes/{studentCode}` 保持原狀不變。
 
----
+- `EditStudent`：`payload` 帶 `displayName`、`aliases` 其中一個或兩個，至少一項真的改變；命令 `reason` 為 null。
+- `SetStudentStatus`：`payload` 為 `{ status: 'active' | 'inactive', reason }`，狀態必須真的改變，`reason` 1–500 字。學生頁只用它把舊資料的停用帳戶「恢復使用」；停用的命令與 Rules 保留給既有資料與回執復原。
+- 兩者都不能改 `studentCode`，編號索引不變。
 
-## 5. Security Rules 授權閉合設計、刪除授權與 Access Budget（靜態設計估值 WIP，待 Emulator 驗證）
+### 4.4 DeleteStudent
 
-### 5.1 舊索引刪除授權：如何取得本次 commandId
+- 條件：帳戶為 `active` 或 `inactive`，而且 `currentBalance == 0`。`payload` 為 `{ reason }`，1–500 字，命令 `reason` 等於它。
+- 寫入 4 份文件：命令、`system/dataHead`、學生（只改 `status` 為 `deleted`、`revision`、`lastCommandId`、`updatedAt`）、刪除編號索引。編號、姓名、別名、餘額與期初保留在文件裡。
+- 編號立即可以給新帳戶使用。
+- **刪除是終局**，沒有復原命令。之後對它的訂餐、繳費、退款、交易更正／作廢／撤回、期初更正、改名、改號、改狀態、再刪除與刷臉綁定，寫入端與 Rules 都拒絕。
+- 報表、帳戶歷史與備份仍讀得到已刪除的帳戶，舊交易照樣對得到它。備份重播把它的編號當成空號，索引只屬於現在使用這個編號的帳戶。
 
-在 Firestore Security Rules 中，文件刪除（`allow delete`）發生時：
-- `request.resource` 為 `null`，無法直接取得客戶端隨請求傳送的欄位。
-- `resource.data` 僅有被刪除文件的現有內容 `{ studentId, lastCommandId, updatedAt }`，其中的 `lastCommandId` 為**過去建立該索引的舊命令**，而非當前發起刪除的新命令。
+## 5. Rules
 
-**靜態閉合授權設計（待實質驗證）：**
-1. 刪除規則定位主檔：
-   從舊索引的 `resource.data.studentId` 讀取同筆交易中學生主檔的最新狀態：
-   `let studentAfter = getAfter(/databases/$(database)/documents/students/$(resource.data.studentId)).data;`
-2. 提取當前交易之 `commandId`：
-   `let currentCommandId = studentAfter.lastCommandId;`
-3. 取得當前 command receipt：
-   `let command = getAfter(/databases/$(database)/documents/commands/$(currentCommandId)).data;`
-4. 驗證強型別約束：
-   - `!exists(/databases/$(database)/documents/commands/$(currentCommandId))`：該命令必須是同筆交易新建，不可為歷史重放。
-   - `command.commandId == currentCommandId`
-   - `command.committedAt == request.time`
-   - `command.kind == 'ChangeStudentCode'`
-   - `command.targets.studentId == resource.data.studentId`
-   - `command.before.student.studentCode == code`（被刪除的索引號碼必須恰等於命令中學生變更前的編號）
-   - `command.after.student.studentCode != code`（學生的新編號確實已改變）
-   - `command.after.student.studentCode == command.payload.studentCode`
-   - `studentAfter.studentCode == command.payload.studentCode`
+### 5.1 刪除編號索引的授權
 
-設計預期防護目標（需由 Emulator 對抗案例實證，不得在無測試前宣稱已保證）：
-- 任何獨立的 `delete` 請求若無同筆原子交易的 `ChangeStudentCode` command 與 student 配合，皆應被拒絕。
-- 舊索引不可被偽造 commandId 刪除，亦無法刪除非此學生所持有的編號索引。
+`studentCodes/{code}` 是 client 唯一能刪除的正式帳務資料，只能由 `ChangeStudentCode` 或 `DeleteStudent` 在同一次提交中刪除（後端 spec §6.3）。
 
-### 5.2 Access Call Budget 盤點（依照 p05-rules-budget 無快取靜態估算法）
+刪除時 `request.resource` 是 null，舊索引裡的 `lastCommandId` 又是過去的命令，所以 `studentCodeDeleteCommand` 從舊索引的 `studentId` 找到提交後的學生文件，用它的 `lastCommandId` 取得這次的命令，並要求：
 
-Rules 規則存取限制為：**單一 write evaluation ≤ 10 次存取；單一原子 request ≤ 20 次存取**。
+- 命令是這次提交新建的（提交前不存在，`committedAt == request.time`），目標是同一個學生，而且 `before.student.studentCode` 就是被刪的編號。
+- `ChangeStudentCode`：提交後的編號等於 `payload.studentCode`，且與被刪的編號不同。
+- `DeleteStudent`：提交後的狀態是 `deleted`，學生文件上的編號不變。
 
-#### A. `CreateStudent`
-1. `commands/{commandId}` create:
-   - `get operators/{uid}` × 1 (`approvedOperator`)
-   - `get system/accessLease` × 1
-   - `get system/dataHead` × 1
-   - `getAfter system/dataHead` × 1
-   - `exists students/{studentId}` × 1
-   - `getAfter students/{studentId}` × 1
-   - `exists studentCodes/{code}` × 1
-   - `getAfter studentCodes/{code}` × 1
-   小計：**8 次**（≤ 10）。
-2. `system/dataHead` update leaf：`getAfter command` (1) + `exists command` (1) = **2 次**。
-3. `students/{studentId}` create leaf：`getAfter command` (1) + `exists command` (1) = **2 次**。
-4. `studentCodes/{code}` create leaf：`getAfter command` (1) + `exists command` (1) = **2 次**。
-5. 寫入 Rules 總計：8 + 2 + 2 + 2 = **14 次**。
-6. SDK Commit `VerifyMutation`（針對 lease 之 `approvedOperator`）：**+1 次**。
-7. **整筆 commit 總存取：14 + 1 = 15 / 20 次**。
+### 5.2 存取次數
 
-#### B. `ChangeStudentCode`
-1. `commands/{commandId}` create:
-   - `get operators/{uid}` × 1
-   - `get system/accessLease` × 1
-   - `get system/dataHead` × 1
-   - `getAfter system/dataHead` × 1
-   - `get students/{studentId}` × 1
-   - `getAfter students/{studentId}` × 1
-   - `exists studentCodes/{newCode}` × 1
-   - `getAfter studentCodes/{newCode}` × 1
-   - `get studentCodes/{oldCode}` × 1（確認舊索引存在且屬於該學生，防止不一致前態省略刪除）
-   - `existsAfter studentCodes/{oldCode}` × 1（確認舊索引確實被刪除）
-   小計：**10 次**（= 10/10，觸頂）。
-2. `system/dataHead` update leaf：`getAfter command` (1) + `exists command` (1) = **2 次**。
-3. `students/{studentId}` update leaf：`getAfter command` (1) + `exists command` (1) = **2 次**。
-4. `studentCodes/{newCode}` create leaf：`getAfter command` (1) + `exists command` (1) = **2 次**。
-5. `studentCodes/{oldCode}` delete leaf：
-   - `getAfter students/{studentId}` × 1
-   - `getAfter commands/{commandId}` × 1
-   - `exists commands/{commandId}` × 1
-   小計：**3 次**（≤ 10）。
-6. 寫入 Rules 總計：10 + 2 + 2 + 2 + 3 = **19 次**。
-7. SDK Commit `VerifyMutation`（針對 lease）：**+1 次**。
-8. **整筆 commit 總存取：19 + 1 = 20 / 20 次**（恰達上限 20/20）。
+`ChangeStudentCode` 已用滿單次寫入 10 次與整筆 20 次的存取上限，不能再加任何 `get`／`exists`／`getAfter`。各命令的次數與運算式餘裕見 [Rules 預算](../../ops/p05-rules-budget.md)。
 
-**注意（WIP 警示）：**
-- 單一 write 最大估算 10/10，整筆原子 request 估算 20/20 次，**已達 Firestore Rules 存取次數上限頂界**，不得再增加額外存取呼叫，亦不可靠 cache 折抵。
-- Firestore 另有每份文件 Rules 1,000-expression 上限，此為獨立限制，不能由 access 次數推導。需以最壞情況（包含最大別名數 10 個、500 字理由等）進行合法正向路徑測試證明不觸頂。
-- 以上均為靜態 call graph 估值，本契約嚴禁宣稱已證明合規；必須在後續步驟以真 Firestore Emulator 進行完整正向路徑與對抗性測試，產出實際 pass 證據後方可結案。
+## 6. 前端
 
----
+### 6.1 `cloudStudentRepository.ts`
 
-## 6. 前端與 Repository 契約
+- `listCloudStudents` 只從伺服器讀完整名單，**包含已刪除的帳戶**（報表與帳戶歷史要用），每頁 200 筆。讀取期間 head 變動回 `STALE_SNAPSHOT`；含快取或未確認寫入時回 `INCOMPLETE_SNAPSHOT`。
+- **學生文件上限 500 份，已刪除的帳戶也算**。超過就回 `INCOMPLETE_SNAPSHOT`，不回傳部分名單，用到名單的頁面都會停住。
+- 寫入都經過 `commitCommand`；結果未知時沿用原 command ID，見[未決命令復原契約](2026-10-21-cloud-command-recovery-contract.md)。
 
-### 6.1 `CloudStudentRepository` 介面擴充
+### 6.2 學生頁 `CloudStudentsPage`
 
-```ts
-export interface CloudStudentRecord {
-  studentId: string;                     // UUID
-  studentCode: string;                   // '001'..'999999'
-  displayName: string;
-  aliases: string[];
-  status: 'active' | 'inactive';
-  openingBalance: {
-    amount: number;
-    asOfDate: string;
-    note: string;
-    createdAt: string;
-  };
-  currentBalance: number;
-  createdAt: string;
-  revision: number;
-  lastCommandId: string;
-  updatedAt: string;
-}
+- **名單**：不列已刪除的帳戶，依編號數值由小到大排序；可用編號、姓名或別名搜尋。狀態顯示使用中或已停用。
+- **容量**：顯示「學生文件 N／500（含已刪除 M）」；達 450 份時警示接近上限，請操作員聯絡系統維護者。警示不會擋下新增；第 501 份仍寫得進去，之後名單就讀不出來（§6.1）。
+- **新增**：只填學員編號與姓名。編號預填最小的可用號碼（已刪除帳戶的號碼算可用，已停用的不算）。編號已被使用時，送出前就提示「學員編號 {編號} 已存在。」。
+- **編輯**：改姓名與別名。別名可用換行、逗號、頓號或分號分隔。
+- **改編號**：輸入新編號與必填原因；已被使用時顯示使用者姓名，並提示互換要借空號分步進行（§4.2）。
+- **已停用的帳戶**：提供「恢復使用」（必填原因）與「刪除帳號」。
+- 畫面沒有停用、期初欄位、更正期初與缺號列。
 
-export interface CreateCloudStudentInput {
-  commandId: string;
-  leaseEpoch: number;
-  studentId: string;                     // 呼叫端產生之 UUID
-  studentCode: string;                   // 欲建立之編號
-  displayName: string;
-  aliases: string[];
-  openingBalance: { amount: number; asOfDate: string; note: string };
-}
+### 6.3 刪除帳號流程
 
-export interface ChangeCloudStudentCodeInput {
-  commandId: string;
-  leaseEpoch: number;
-  studentId: string;
-  expectedRevision: number;
-  studentCode: string;                   // 目標新編號
-  reason: string;                        // 改號理由
-}
-```
+確認視窗先重讀帳戶與刷臉綁定，顯示目前餘額、將退款金額、將移除的綁定數，並警示「刪除後此帳戶的交易不能再更正，要更正請先處理」。理由必填 1–500 字。按下「確認刪除」後依序：
 
-### 6.2 `CloudStudentsPage` 介面規範
+1. 重讀名單。餘額與視窗顯示的不同時不送出任何操作，顯示新餘額並要求再按一次。
+2. 餘額為負：先收款才能刪除。刷臉綁定超過 100 個：先到刷臉頁處理。
+3. 餘額為正：以 `CreateRefund` 全額退款，記在今天，所以今天的營業日必須已建立且未關帳。
+4. 逐一移除刷臉綁定，再重讀確認沒有剩下。
+5. 送出 `DeleteStudent`。
 
-1. **數值排序**：
-   名冊依 `parseInt(student.studentCode, 10)` 數值由小到大排序。
-2. **缺號列（Gap Rows）**：
-   - 範圍：從 `001` 起算，至目前名冊中出現的最大編號（含 `inactive` 停用帳戶）為止。
-   - 單一缺號：顯示 `"013 尚無人使用"`。
-   - 連續缺號：合併顯示 `"013–020 尚無人使用（8 個號碼）"`。
-   - 點擊缺號列：開啟新增帳戶對話框，自動帶入該缺號區間的第一個號碼。
-   - 搜尋狀態：若搜尋框有輸入文字，缺號列一律隱藏不顯示。
-3. **停用帳戶**：
-   - 停用帳戶佔用其編號（不視為缺號），標記「已停用」。
-   - 提供改號按鈕，可將停用帳戶改為其他空號以讓出號碼。
-4. **改號對話框**：
-   - 輸入目標新編號（即時提示正規化後結果）與改號理由（1–500 字元）。
-   - 若編號已被佔用，即時顯示衝突提示。
-   - 送出 `ChangeStudentCode` 命令，成功後重載名冊。
+任何一步失敗或中斷，帳戶都還在；再按一次會重讀伺服器狀態，從還沒完成的步驟繼續。
+
+### 6.4 搜尋學生
+
+櫃台與刷臉綁定共用 `filterStudents`（`frontend/src/components/ui/studentSearch.ts`）：空白不列任何人；比對編號、姓名、別名的部分文字，編號完全相同的排第一；已刪除的帳戶不出現。清單最多顯示 10 筆。

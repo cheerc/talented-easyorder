@@ -1,21 +1,24 @@
-# P07 frozen interface contract
+# 日期與供應商契約：營業日、每日菜單、開帳現金與供應商
 
-Base: P06 merge `b518eca5fdc2b2d2d3e9197c30b29d6a5f74ce10`. This contract is frozen for P07 repository, UI, and Rules implementation.
+這份契約定義 `EnsureDay`、`SetDayMenu`、`SetOpeningCash`、`SaveVendor`、`RemoveVendor` 五個命令，以及「菜單與開帳」和「供應商」兩頁。提交、序號與回執的共用規則見[後端 spec](2026-10-13-free-production-backend-spec.md) §6；補開帳、差額原因與補記見[日結契約](2026-10-17-cloud-day-close-contract.md)。
 
-## Enabled kinds and shared invariants
+## 共用規則
 
-Keep the six enabled kinds: EnsureDay, CreateStudent, EditStudent, SetStudentStatus, CreateOrder, CreatePayment. Enable exactly four: SaveVendor, RemoveVendor, SetDayMenu, SetOpeningCash. Total enabled: 10; remaining 12 stay denied. EnsureDay already permits calendar-valid dates >= dataHead.goLiveDate, including future dates; preserve that contract. It creates only an empty, unconfirmed open day and never resets an existing day.
+- 每個營業日只有一道晚餐菜單，學生不選餐。菜單目錄、圖片、多餐購物車、庫存與供應商請款不在範圍。
+- 交易保存當下的菜單與供應商快照。之後改菜單、改供應商或刪除供應商，都不改寫既有交易與舊日期。
+- 所有命令走同一個 `commitCommand`：先讀後寫、回執不可改、head `seq` +1、目標 `revision` +1、完整前後快照、伺服器操作者與時間、現金影響為 0。正規化、回執解碼、備份重播、寫入器與 Rules 必須一致。
+- `EnsureDay` 接受上線日（`goLiveDate`）起的任何日期，包含未來；只建立空白、未開帳的 open 營業日，不重設已存在的日子。
+- 文字長度以原字元計算；價格是新臺幣整數。
 
-Every command goes through the sole `commitCommand` path. Keep the existing server transaction/receipt guarantees: reads before writes, immutable receipt, head seq +1, one target projection revision +1, exact before/after snapshots, server actor/time, zero cashEffect, receipt read confirmation, and same-ID unknown recovery. Normalization, receipt decode, fingerprint/replay, repository, and Rules must agree.
+## 讀取資料
 
-## Read DTOs
-
-All DTOs are server-decoded; timestamp values in read DTOs are ISO strings.
+讀取結果都經過嚴格解碼，時間是 ISO 字串。
 
 ```ts
 interface CloudVendorRecord {
   vendorId: string; name: string; phone: string; note: string;
   status: 'active' | 'inactive'; deleted: boolean;
+  menuItems: Array<{ name: string; price: number }>;  // 舊文件沒有這個欄位時讀成 []
   createdAt: string; revision: number; lastCommandId: string; updatedAt: string;
 }
 interface CloudDayMenuRecord {
@@ -30,102 +33,107 @@ interface CloudDayRecord {
   totals: CloudDayTotalsRecord; lastSettlementRevision: number;
   lastCommandId: string; updatedAt: string;
 }
-// #686: one day of the previous calendar week with a usable menu (vendor exists, not removed, active).
-// vendorName is the vendor's current name; the form fills the vendor by id and saves the current name.
-interface CloudLastWeekMenuItem {
-  dayId: string; itemName: string; price: number; vendorId: string; vendorName: string;
-}
-interface CloudDayVendorSnapshot {
-  dayId: string;                         // requested target day
-  selectionDate: string;                // Taipei date of server-stamped active lease.updatedAt
-  day: CloudDayRecord | null;            // missing target is an empty-day candidate
-  vendors: CloudVendorRecord[];           // nondeleted records; includes inactive for management
-  seq: number; datasetId: string; goLiveDate: string;
-}
 interface CloudDayTotalsRecord {
   activeTransactionCount: number; bentoCount: number; otherMealCount: number;
   mealTotal: number; retainedReceipts: number; cashierIncome: number; cashierExpense: number;
+  accountRefunds: number;
+}
+interface CloudDayVendorSnapshot {
+  dayId: string;                 // 要求的日期，沒給就是 selectionDate
+  selectionDate: string;         // 使用中租約 updatedAt 的台北日期
+  day: CloudDayRecord | null;    // null：伺服器還沒有這個營業日
+  vendors: CloudVendorRecord[];  // 未刪除的供應商，含舊資料的 inactive
+  seq: number; datasetId: string; goLiveDate: string;
+}
+interface CloudLastWeekMenuItem {
+  dayId: string; itemName: string; price: number; vendorId: string;
+  vendorName: string;            // 供應商目前的名稱
 }
 ```
 
-`selectionDate` is derived from the server timestamp `updatedAt` of the active lease returned by the authoritative server read. It is not derived from `dataHead.updatedAt` or the client clock, and the repository does not claim the lease timestamp is always current. If that lease date is stale across Taipei midnight, reads may return its date, but a new SetDayMenu commit is rejected by Rules until the client obtains a lease stamped for the current Taipei date. The client must reload/wait for the server lease update; it must not silently change the frozen command's `selectionDate`.
+`selectionDate` 來自伺服器寫入的租約時間，不用瀏覽器時鐘，也不用 `dataHead.updatedAt`。租約時間可能還停在昨天：讀取照樣回傳那個日期，但新的 `SetDayMenu` 會被拒，直到租約更新成今天。畫面要重新載入，不可悄悄改掉已凍結命令的 `selectionDate`。
 
-## Repository factory and read policy
+## 讀取規則
 
-```ts
-interface CloudDayVendorRepository {
-  loadSnapshot(targetDayId?: string): Promise<CloudDayVendorSnapshot>;
-  readLastWeekMenus(dayId: string, vendors: CloudVendorRecord[]): Promise<CloudLastWeekMenuItem[]>;
-  ensureDay(input: EnsureDayInput): Promise<CommandResult>;
-  saveVendor(input: SaveVendorInput): Promise<CommandResult>;
-  removeVendor(input: RemoveVendorInput): Promise<CommandResult>;
-  setDayMenu(input: SetDayMenuInput): Promise<CommandResult>;
-  setOpeningCash(input: SetOpeningCashInput): Promise<CommandResult>;
-  readCommand(commandId: string): Promise<CommandReceipt | null>;
-}
-function createCloudDayVendorRepository(
-  db: Firestore,
-  options?: CloudDayVendorRepositoryOptions,
-): CloudDayVendorRepository;
-```
+入口是 `createCloudDayVendorRepository(db, options)`（`frontend/src/firebase/cloudDayVendorRepository.ts`）。
 
-`loadSnapshot(targetDayId)` uses the requested canonical YYYY-MM-DD or defaults to the trusted `selectionDate` from the server-read active lease. It returns that resolved `dayId` in the snapshot; UI must not choose a default using its own clock. Reads use server-only Firestore APIs. Strictly decode every physical vendor document, including tombstones, before filtering deleted records from `vendors`. Page the entire vendor collection, including tombstones, with cap 500 physical documents; probe beyond the cap to distinguish exactly 500 and exhausted from overflow. Overflow, malformed rows, query errors, or unstable head return explicit incomplete/stale errors, never a partial list.
+- `loadSnapshot(targetDayId?)`：只從伺服器讀目標日、全部供應商，以及前後的租約與 head；不掃描較早的日子。日期早於上線日或格式不對回 `INVALID_INPUT`。
+- 供應商每頁 200 筆讀完整個集合，**上限 500 份文件，已刪除的也算**。先嚴格解碼每一份文件（含已刪除的），再濾掉已刪除。超過上限回 `INCOMPLETE_SNAPSHOT`，讀取期間 head 或租約日期變動回 `STALE_SNAPSHOT`，格式不符回錯誤，不回傳部分名單。
+- `readLastWeekMenus(dayId, vendors)`：只在按「複製上週菜單」時讀。
+  - 「上週」是 `dayId` 所屬週（週一至週日）的前一個曆週，只取週一到週五；用日期字串計算，不用瀏覽器時鐘或時區。
+  - 一次伺服器查詢，以文件 ID 範圍升冪、`limit(5)`。每一列都嚴格解碼，格式不符回 `UNSUPPORTED_SCHEMA`。
+  - 沒有菜單的日子，以及供應商不存在、已刪除或非使用中的日子略過；其餘每天各列一筆，不合併。全部沒有時顯示「上週沒有菜單」，不再往前找。
+  - 沒有 head 圍欄，因為清單只是填表建議，儲存仍由 `SetDayMenu` 檢查。其他餐點不複製。
+- `findPreviousClosed`、`findOpeningContext`：開帳表單用，見日結契約 §11.2。
 
-`loadSnapshot` reads only the target day document, the vendors and the lease/head fences. It does not scan earlier days (#686 removed the former latest-earlier lookup).
+## 命令
 
-Last-week menus (#686, F3 「複製上週菜單」): `readLastWeekMenus(dayId, vendors)` runs only when the operator presses the button, never while a snapshot loads. "Last week" is the calendar week (Monday to Sunday) before the one `dayId` belongs to; the list covers its Monday to Friday. The week is computed on the canonical `YYYY-MM-DD` string (UTC calendar arithmetic on the string, no browser clock or time zone), so a Sunday belongs to the week that started on the Monday before it. One server query reads `days` with `documentId() >= Monday`, `documentId() <= Friday`, ascending `orderBy(documentId())` and `limit(5)` (`getDocsFromServer`; within Rules' `list` limit of 500 and `currentHolder`; a built-in single-field index serves it). Every returned row is strictly decoded; a malformed row is `UNSUPPORTED_SCHEMA`. Rows without a menu are skipped, and so are rows whose vendor is missing from `vendors`, removed, or not active. Each remaining day is listed separately (no merging of identical menus) with its date. There is no head-seq fence: the list is only a suggestion for the form, and the save goes through `SetDayMenu`, which Rules validate; a read error is shown and can be retried. Last week empty means an empty list ("上週沒有菜單"); it never looks further back. Other meals (`otherMealCount` rows) are not copied.
+`vendorId` 為 1–64 個字元，不含 `/`。每個命令的 `studentId` 都是 null；`reason` 除了帶差額原因的 `SetOpeningCash` 外都是 null。
 
-## Command input signatures and canonical fields
+| 命令 | targets | expectedRevisions | payload |
+|---|---|---|---|
+| `EnsureDay` | `{dayId}` | `{day: 0}` | `{businessDate: dayId}` |
+| `SaveVendor` | `{vendorId}` | `{vendor: 0}` 新增；編輯為目前版本 | `{vendorId, name, phone, note, status, menuItems}` |
+| `RemoveVendor` | `{vendorId}` | `{vendor: 目前版本}` | `{}` |
+| `SetDayMenu` | `{dayId}` | `{day: 目前版本, headSeq: 讀取時的 seq}` | `{selectionDate, itemName, price, vendorId, vendorNameSnapshot, inheritedFromDate}` |
+| `SetOpeningCash` | `{dayId}` | `{day: 目前版本}` | `{openingCash}` 或 `{openingCash, reason}` |
 
-```ts
-interface EnsureDayInput {
-  commandId: string; leaseEpoch: number; dayId: string;
-}
-interface SaveVendorInput {
-  commandId: string; leaseEpoch: number; vendorId: string;
-  expectedRevision: number; name: string; phone: string; note: string;
-  status: 'active' | 'inactive'; // P1: the page sends 'active' on create and the current status on edit; 恢復使用 sends 'active'
-  menuItems: Array<{ name: string; price: number }>; // P2: 0..10 bentos; edit and 恢復使用 send the current list ([] for older data)
-}
-interface RemoveVendorInput { // P1: direct delete, no reason
-  commandId: string; leaseEpoch: number; vendorId: string;
-  expectedRevision: number;
-}
-interface SetDayMenuInput {
-  commandId: string; leaseEpoch: number; dayId: string;
-  selectionDate: string; expectedRevision: number; expectedHeadSeq: number;
-  itemName: string; price: number; vendorId: string;
-  vendorNameSnapshot: string; inheritedFromDate: string | null;
-}
-interface SetOpeningCashInput {
-  commandId: string; leaseEpoch: number; dayId: string;
-  expectedRevision: number; openingCash: number;
-}
-```
+### SaveVendor
 
-The stored command envelope `reason` is null for SaveVendor, RemoveVendor (P1), SetDayMenu, and SetOpeningCash without a reason. A legacy RemoveVendor committed before P1 stored its nonempty payload reason (1..500) both in payload and the top-level envelope; reading, replaying and backing up such a command stays valid (see RemoveVendor below). SetStudentStatus retains its existing nonempty top-level reason.
+- 名稱 1–100 字、電話 0–100 字、備註 0–500 字；空字串代表清除。新增一律是 `active`。編輯保留 `createdAt`，已刪除的不能編輯。
+- `menuItems` 是便當清單，0–10 道，每道恰為 `{name, price}`：名稱 1–100 字，價格 1–1,000,000 的整數。新命令必須帶這個欄位，寫入後供應商的清單等於 payload。清單只幫忙開帳時填表，不是帳務來源。
+- **舊資料**：沒有 `menuItems` 的舊 `SaveVendor` 與 10 個欄位的舊供應商文件，讀取、回執復原與備份重播照原樣接受；下一次儲存才寫入清單。
 
-Canonical command identity fields:
+### RemoveVendor
 
-- EnsureDay: targets `{dayId}`, expectedRevisions `{day: 0}`, payload exactly `{businessDate: dayId}`.
-- All vendorId values use validId: 1..64 literal characters with no `/`; do not reserve the student-only `__cashier__` ID.
-- SaveVendor: targets `{vendorId}`, expectedRevisions `{vendor: 0}` for create or exact current revision for edit; payload exactly `{vendorId,name,phone,note,status,menuItems}`. Create only active and never reuse a tombstone ID. Edit preserves createdAt, requires not deleted, increments revision. Empty phone/note are valid for clearing. Name 1..100 literal characters, phone 0..100, note 0..500. P2: `menuItems` is the vendor's bento list, 0..10 items, each exactly `{name, price}` with name 1..100 literal characters and price an integer 1..1,000,000; the vendor's `menuItems` after the command equals the payload list exactly (the page trims names, refuses duplicate names after trimming, and keeps the order). A new SaveVendor must carry `menuItems` (the writer refuses it before the transaction with INVALID_INPUT, and the Rules refuse it). Legacy compatibility: a stored SaveVendor committed before P2 has payload exactly `{vendorId,name,phone,note,status}` and a 10-field vendor in before/after; receipt decode, same-commandId recovery and backup replay accept it unchanged (stored normalization adds no `menuItems`). A vendor document has the 10 older fields or those plus `menuItems`; readers read a missing list as `[]`, and the first SaveVendor after P2 writes the list (11 fields). The bento list is a picking aid for the day menu, not a ledger source.
-- RemoveVendor (P1, direct delete): targets `{vendorId}`, expectedRevisions `{vendor: exact current revision}`, payload exactly `{}`; stored receipt `reason` is null. Any vendor that is not deleted — active (in use, even by a configured menu) or inactive from older data — may transition to the deleted=true tombstone; `status` is unchanged and only `deleted`, `revision`, `lastCommandId`, `updatedAt` change (P2: `menuItems` is kept exactly as it was, and a 10-field vendor stays at 10 fields). Preserve identity/createdAt, increment revision, never physically delete or reuse ID (a create on a tombstoned ID is refused with 「這個編號曾被使用（已刪除），請換一個。」). Days whose menu already names the vendor keep taking orders from their snapshot; the deleted vendor can no longer be chosen by SetDayMenu or edited by SaveVendor. Legacy compatibility: a stored RemoveVendor committed before P1 has payload exactly `{reason}` (1..500 literal characters), envelope `reason` equal to it, and an inactive vendor before; receipt decode, same-commandId recovery and backup replay accept both shapes (stored-command normalization only widens what is accepted and never changes a value), while the writer and Rules accept only the new `{}` shape for new commands.
-- SetDayMenu: targets `{dayId}`, expectedRevisions exactly `{day: exact current revision, headSeq: seq from the strict read snapshot}`, payload exactly `{selectionDate,itemName,price,vendorId,vendorNameSnapshot,inheritedFromDate}`. `selectionDate` is canonical YYYY-MM-DD from the active server lease timestamp. It participates in input fingerprint, stored receipt, and semantic replay. The selected vendor must currently be active and not deleted; its current name must equal `vendorNameSnapshot`. Item name 1..100 literal characters; price integer 1..1,000,000. Direct assignment has `inheritedFromDate:null`; **the F3 UI only ever sends direct assignments** (#686: 「複製上週菜單」 fills the editable form, it does not inherit). The inheritance path below stays in the command schema, Rules, receipts and backup replay for old data. Inheritance copies the immediate newest source menu's frozen business fields and source date; source date must be `< target dayId` and `<= selectionDate`. It must not be future relative to selectionDate. Source vendor must still be active, not deleted, and have unchanged name; otherwise block inheritance and require direct confirmation. Future target day menu preplanning is allowed. Target must be open/reopened, not closed. Menu revision null->1 or otherwise +1; updatedAt=request.time. Only menu plus day revision/lastCommandId/updatedAt changes; no totals/opening changes.
-- SetOpeningCash: targets `{dayId}`, expectedRevisions exactly `{day: exact current revision}`, payload exactly `{openingCash}`. P07 only permits current Taipei date, with goLiveDate<=today, and day status not closed. Amount is an explicit safe integer 0..20,000; reject -0. Null means unconfirmed; explicit 0 is confirmed. First confirmation sets openedBy=request.auth.uid and openedAt=request.time. Later amount edits preserve the first actor/time. No clear-to-null operation in P07. No headSeq precondition is used by this command.
+- 任何未刪除的供應商都能直接刪除，不需先停用，也不需理由，包含已設定在菜單中的。
+- 刪除是標記：`deleted` 改為 true，只另外改 `revision`、`lastCommandId`、`updatedAt`；`status`、便當清單與其他欄位不變。不實際刪除文件，**編號不能再用**，再用同編號新增會被拒：「這個編號曾被使用（已刪除），請換一個。」
+- 已設定它的菜單照舊用快照訂餐；它不能再被選為菜單供應商或編輯。
+- **舊資料**：舊命令的 payload 是 `{reason}`（1–500 字，命令 `reason` 等於它），刪除前為 inactive。讀取、回執復原與備份重播兩種形狀都接受；新命令只接受 `{}`。
 
-## Receipt, concurrency, and date rules
+### SetDayMenu
 
-SetDayMenu's `expectedRevisions.headSeq` and payload `selectionDate` are both part of the canonical input fingerprint and stored receipt. A new SetDayMenu write checks headSeq against the transaction head and Rules checks it against `command.before.head.seq`. Rules also require `selectionDate == request.time` converted to Taipei calendar date, and require inheritedFromDate (when nonnull) `< dayId` and `<= selectionDate`. This binds query eligibility to the date used at commit; a Taipei-midnight crossing denies the write even if headSeq is unchanged.
+- 營業日須為 open 或 reopened；未來日期可以預排，過去未關帳的日子也可以設定。
+- 名稱 1–100 字，價格 1–1,000,000 的整數。供應商必須使用中、未刪除，且目前名稱等於 `vendorNameSnapshot`。
+- `selectionDate` 必須是提交當時的台北今天；`headSeq` 必須等於提交前的 head `seq`。跨過午夜或讀取後資料有變動，都會被拒。
+- 菜單 `revision` 從 1 起每次 +1；營業日只另外改 `revision`、`lastCommandId`、`updatedAt`，不動統計與開帳現金。
+- **畫面只送直接設定**（`inheritedFromDate: null`）。沿用菜單的路徑（`inheritedFromDate` 是來源日期）保留在命令、Rules、回執與備份重播，供舊資料使用：來源日早於目標日且不晚於 `selectionDate`，名稱、價格、供應商與來源菜單相同，供應商仍使用中且沒有改名。
 
-For an existing command ID, exact semantic receipt recovery runs before current-date/headSeq new-write preconditions. Receipt decoding validates SetDayMenu `selectionDate` against the Taipei date of `committedAt`, not today's date. A new-write precondition failure must not invalidate an exact historical receipt. Reusing an ID with different payload, expected headSeq, or selectionDate is INVALID_INPUT. UNKNOWN_RESULT retries the same ID and exact frozen input; no automatic source requery, source substitution, or selectionDate rewrite. If the lease's selectionDate has become stale, reload/wait for a freshly server-stamped lease before creating a new command.
+### SetOpeningCash
 
-## Acceptance focus
+- 只能設台北今天，今天不早於上線日，營業日未關帳。金額 0–20,000 的整數，拒絕 `-0`。null 是尚未確認，0 是已確認為零元；沒有清回 null 的操作。
+- 第一次確認寫入 `openedBy`、`openedAt`；之後改金額保留第一次的操作者與時間。
+- 差額原因 `reason` 的條件見日結契約 §11.4；過去的日子用補開帳（日結契約 §10）。
 
-- Positive raw Rules paths for all four new kinds; 12 disabled kinds still deny. Missing/extra writes, malformed before/after, forged actor/time/seq/revisions/source/vendor, closed day, wrong selection date, direct delete, and tombstone reuse deny atomically.
-- Future EnsureDay empty-day and SetDayMenu preplan succeed; future opening/order/payment/close remain denied.
-- Source lookup crosses null-menu pages, finds immediate newest source, and distinguishes true exhaustion from caps/errors. A nearer source/head/vendor change between query and write produces stale/head conflict, never an older fallback or silently changed payload.
-- Strict vendor scan rejects malformed/missing-deleted rows; list excludes tombstones only after full validation. Cover active menu assignment, restoring an inactive vendor from older data, direct deletion of active and inactive vendors (P1), old snapshots, rename-source block, and no ID reuse.
-- Opening null vs 0, 20,000/20,001, invalid number/-0, first openedBy/openedAt preserved after later changes, and closed/other-date denials.
-- Derive no-cache Rules budget from exact SDK transaction reads and Rules paths, including VerifyMutation for SDK-read/unwritten source/vendor. Count repeated get/exists/getAfter without cache discounts; <=10 per write, <=20 per atomic request. Show the static no-cache closure calculation and verify that exact positive Emulator paths pass; Emulator provides no access counter, so do not claim a measured runtime budget.
-- UI is isolated under AuthGate/lease, server reads only, no legacy AppContent/POS/store or menu fallback. Existing P06 page remains operational; access loss clears and invalidates reads/commands/receipts. UI success requires validated receipt; after confirmed receipt plus refresh failure, retry only the read/list.
+## 回執與跨日
+
+- `headSeq` 與 `selectionDate` 都進入命令指紋與回執。
+- 已存在的 command ID 先比對回執，再檢查日期與 `headSeq`；回執的 `selectionDate` 對的是 `committedAt` 的台北日期，不是今天。新寫入的前置條件失敗，不影響舊回執有效。
+- 同一 ID 用不同內容回 `INVALID_INPUT`。結果未知時用同一 ID 與原內容重試，不重查來源、不改 `selectionDate`；租約日期過期時重新載入，再建立新命令。
+
+## 菜單與開帳頁
+
+位置：「今日設定 › 菜單與開帳」。開帳現金表單見日結契約 §11.3。
+
+- 菜單表單依序是供應商下拉（只列使用中、未刪除）→「今日便當」單選（這家每道便當「名稱 · $價格」，最後是「其他」）→ 菜單名稱、價格。Rules 不檢查名稱是否在便當清單裡。
+- 還沒選供應商時沒有便當選項，名稱與價格停用，提示「先選供應商，就會列出這家的便當。」。
+- 選了便當就帶入名稱與價格，仍可修改；改成別的值就視為「其他」並保留輸入值。選「其他」清空兩欄；沒選就輸入也算「其他」。沒有便當的供應商自動選「其他」。
+- 換供應商時清掉選擇、名稱與價格，避免把前一家的菜單存到另一家。
+- 已有菜單的日子：選好原供應商，名稱與價格都相同的便當就選那道，否則選「其他」帶入。原供應商已刪除或停用時不選任何供應商，名稱與價格留空，警示「原供應商「{菜單上的店名}」已無法選用，請改選」。
+- 「複製上週菜單」選一天後，用同樣方式填入表單，仍可修改再儲存。
+- 切換日期直接載入；有尚未送出的輸入先確認捨棄。
+
+## 供應商頁
+
+- 表格欄位：編號、名稱、便當、電話、備註、操作。便當以「名稱 $價格」用「、」連接，沒有就顯示「—」。
+- 新增與編輯表單有便當區，每列是名稱、價格與刪除；最多 10 道，滿了停用「新增便當」。沒有便當可以不填。
+- 送出前去掉名稱頭尾空白並檢查：名稱 1–100 字、價格 1–1,000,000 的整數、同一家不能有相同名稱；不合就指出是第幾道並且不送出。順序照畫面保留。
+- 沒有「停用」。編輯保留目前狀態；舊資料的停用供應商顯示「已停用」，可「恢復使用」（其他欄位不變）、編輯或刪除，恢復前不能選為菜單供應商。
+- 刪除前確認：「刪除 {名稱}（{編號}）？刪除後不能復原，編號也不能再用。已設定的菜單與舊訂單照舊顯示當時的店名。」
+
+## 驗收
+
+- Rules 與寫入器：Emulator `frontend/src/firebase/__tests__/cloudCommands.spec.ts` 與 `cloudDayVendorRepository.spec.ts`。至少涵蓋：缺少或多出寫入、偽造快照／操作者／時間／序號／版本、已關帳日、錯誤的 `selectionDate`、直接刪除文件、重用已刪除的編號、新舊兩種命令形狀、開帳 null 與 0、20,000 與 20,001、`-0`。
+- 讀取：恰好 500 份與超過 500 份、格式不符、讀取期間變動。
+- 畫面只在取得使用權後顯示；失去使用權時清除資料與未完成操作。成功以驗證過的回執為準；回執確認後重讀失敗，只重試讀取。
+- 存取次數與運算式餘裕見 [Rules 預算](../../ops/p05-rules-budget.md)。
