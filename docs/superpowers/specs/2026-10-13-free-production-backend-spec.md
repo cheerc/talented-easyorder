@@ -186,7 +186,7 @@ day.totals 固定包含 activeTransactionCount、bentoCount、otherMealCount、m
 
 收款欄是實際留存金額；不加入找零計算。取消有收款訂單：留款轉繳費，餘額加回餐費、現金不變；退還原收款則 void 原單、餘額回復原單之前的貢獻，現金減原 paidAmount，不能退別筆存款。5 秒撤回是收到成功確認後的UI時窗；僅原建立UID、原revision=1、原單為台北今天且可寫時提供。亦走同樣 Rules 與稽核，固定理由「送出後立即撤回」；超過UI時窗仍可走一般取消／作廢，不把5秒UI當安全權限界線。沒有取消／退款以後刪 audit 的功能。Undo適用order、payment以及兩個方向的expense：payment收100撤回為cashEffect 100→0、delta−100、refundAmount100；櫃台收入50撤回為50→0、delta−50、reasonKind=reversal；櫃台支出80撤回為−80→0、delta+80、reasonKind=reversal。expense撤回refundAmount=0、不影響學生餘額；只沖回原記錄，不證明已發生一筆新的現金流，畫面須顯示現金影響供本人核對。
 
-現金退款只在原單為台北今天且該日可寫時提供。歷史日期重開後更正表示「修正那一天的記錄」，必須確認不是今天新收／退的現金；不把今天退款偷偷回記舊日。**當日帳戶餘額退款**（`CreateRefund`，交易 `type:'refund'`）：從學生目前餘額退還現金，金額為 1 到目前餘額的整數（不退成欠款）、理由必填、只記台北今天且 open／reopened 的營業日、停用帳戶也可退；學生餘額 −amount、`day.totals.accountRefunds += amount`。把退款回記到歷史日期仍走 F2 補登。金額更正畫面顯示對學生餘額／原日現金的影響並要求理由。`CancelRefund` 與 `Undo` 只限台北今天的列；更正、作廢、取消留款可用於 open 或重開的較早日期；退款列可更正或作廢，調高退款金額時帳戶餘額不得變負；更正不改變列的種類（繳費 >0、櫃台收支方向不變）；零收款的訂餐取消後作廢，不留 0 元繳費。
+現金退款只在原單為台北今天且該日可寫時提供。歷史日期重開後更正表示「修正那一天的記錄」，必須確認不是今天新收／退的現金；不把今天退款偷偷回記舊日。**當日帳戶餘額退款**（`CreateRefund`，交易 `type:'refund'`）：從學生目前餘額退還現金，金額為 1 到目前餘額的整數（不退成欠款）、理由必填、只記台北今天且 open／reopened 的營業日、停用帳戶也可退；學生餘額 −amount、`day.totals.accountRefunds += amount`。退款不能回記到過去日期，補登中也不能退款：今天付出去的現金就記在今天，若是處理之前某天的事，在退款原因註明是哪一天。金額更正畫面顯示對學生餘額／原日現金的影響並要求理由。`CancelRefund` 與 `Undo` 只限台北今天的列；更正、作廢、取消留款可用於 open 或重開的較早日期；退款列可更正或作廢，調高退款金額時帳戶餘額不得變負；更正不改變列的種類（繳費 >0、櫃台收支方向不變）；零收款的訂餐取消後作廢，不留 0 元繳費。
 
 ### 7.3 每筆交易後餘額與跨日更正
 
@@ -250,9 +250,9 @@ quota exceeded／permission denied／schema mismatch／maintenance 均阻止操�
 
 備份包：版本、datasetId、S/H、上一包 SHA-256、生成時間、records、筆數、重播 totals；含完整稽核與 voided 原單。SHA-256 只驗完整性，不是抵抗可重算雜湊的管理員攻擊。用 Web Crypto AES-GCM 加密下載，密碼經 PBKDF2-SHA256（隨機salt、至少600,000迭代）、隨機96-bit IV；不保存密碼／金鑰到repo、日誌或瀏覽器。錯密碼／毀損要拒絕，無密碼不可恢復。
 
-一份放公司受控電腦，一份複製到現有加密離線媒體；使用者為備份責任人、當班操作者執行。沒有未備份提醒，首頁也不顯示最近已匯出的 H。下載事件不等於異地副本已存在，runbook 需人工確認。增量保留90天；每月在本機合併成完整 checkpoint＋完整歷史 command archive，**確認兩份副本且可還原後**才刪被涵蓋的舊增量；歷史 archive 不自動刪除。checkpoint不能丟更正前紀錄。
+一份放公司受控電腦，一份複製到現有加密離線媒體；使用者為備份責任人、當班操作者執行。沒有未備份提醒，首頁也不顯示最近已匯出的 H。下載事件不等於異地副本已存在，runbook 需人工確認。把增量合併成完整 checkpoint 的功能**暫緩開發**；在那之前保留完整的增量鏈，不刪舊增量。
 
-免費備份不使用雲端排程；瀏覽器關閉不會自行備份。**目前約每月手動備份一次，兩次備份之間的資料若在雲端遺失就無法復原**；每次備份是增量匯出 S 之後到 H 的全部命令，會一次補齊期間資料。需要更小的遺失範圍時，操作者可多匯出一次。正式上線前要重新決定備份頻率，見[決策紀錄 §2](../../decisions.md#2-規格與程式不一致的裁定2026-12-23) A4。復原時間目標 RTO≤4小時（目標，不是服務保證）。
+免費備份不使用雲端排程；瀏覽器關閉不會自行備份。**目前約每月手動備份一次，兩次備份之間的資料若在雲端遺失就無法復原**；每次備份是增量匯出 S 之後到 H 的全部命令，會一次補齊期間資料。需要更小的遺失範圍時，操作者可多匯出一次。提高備份頻率與自動備份**暫緩開發**，見[決策紀錄 §2](../../decisions.md#2-規格與程式不一致的裁定2026-12-23) A4。復原時間目標 RTO≤4小時（目標，不是服務保證）。
 
 `accessEvents` 不屬於備份鏈：它不是 command，沒有 `seq`，不進 manifest 與重播，也不由備份還原。它是使用權稽核紀錄，復原後租約從空租約重新開始，舊事件留在原專案；在同一專案復原時須遵守 §4.2 的 epoch 下限。
 
@@ -262,7 +262,7 @@ quota exceeded／permission denied／schema mismatch／maintenance 均阻止操�
 
 CLI 是 `node scripts/easyorder-data-maintenance.mjs <子命令>`，沒有新增 npm 依賴（Node ≥ 22.18 原生載入 TypeScript），子命令依序為 `validate`（離線驗包、解密、重播並輸出匿名對帳）、`init`（在全新專案建立 `maintenance=true`、seq 0 的 `system/dataHead`）、`restore`／`resume`（分批、可續跑載入）、`verify`（唯讀逐文件讀回對帳）、`finalize`（重建 operators 與空租約，最後才解除維護）。目標由環境決定：有 `FIRESTORE_EMULATOR_HOST` 時只寫 Emulator 且專案必須以 `demo-` 開頭；沒有時經 Firestore REST v1 寫入 Google Firestore，憑證是環境變數 `EASYORDER_ACCESS_TOKEN`（`gcloud auth print-access-token` 的短期 token，專案不得以 `demo-` 開頭），`init`／`restore`／`resume`／`finalize` 的 `--execute` 必須在終端機輸入確認字串。前置條件：目標已 `init` 為維護中且沒有任何業務文件，否則 fail closed（同專案清空後原地復原 CLI 不支援）。每批以 `exists=false` 提交，批次內容與順序由備份鏈決定（命令、投影文件、`studentCodes`，`dataHead` 的 seq／`lastCommandId` 最後單獨一批），所以同一份文件不會被寫兩次；`--max-writes`（預設每日 18,000）在批界停下並以結束碼 75 離開。`finalize` 的空租約 epoch 為「既有租約、`accessEvents` 最大編號、命令鏈最大 `leaseEpoch`」三者的最大值（§4.2 的下限），operators 與租約先寫、`maintenance=false` 最後以 `updateTime` 前置條件寫入。逐步指令、預期輸出與演練記錄見[還原 runbook](../../ops/firebase-restore-runbook.md)。
 
-復原流程：保留現況備份 → 維護模式停止業務 → 空的隔離 Spark recovery project（或已核對清空的停機原專案）→ 驗包／解密／重播到指定H → 分批可續跑載入 → 比對所有帳戶餘額、每日 totals、結帳版次、command連續性及文件數 → 重新建立 operators與空租約 → 重新登入 smoke test → 切換前端配置／網域。Auth UID可因新專案不同，重新核准白名單；歷史actor UID/email快照保留來源，不改成新UID。
+復原流程：保留現況備份 → 維護模式停止業務 → 空的隔離 Spark recovery project（還原到清空後的原專案：CLI 不支援，暫緩開發）→ 驗包／解密／重播到指定H → 分批可續跑載入 → 比對所有帳戶餘額、每日 totals、結帳版次、command連續性及文件數 → 重新建立 operators與空租約 → 重新登入 smoke test → 切換前端配置／網域。Auth UID可因新專案不同，重新核准白名單；歷史actor UID/email快照保留來源，不改成新UID。
 
 復原需估算寫入數與當日20,000寫額度，超出就分日還原或先在本機查帳／紙本營運；不得為達RTO偷偷升級Blaze。未能於演練容量達4小時，runbook 必須記實際 RTO，不宣稱達到目標。正常使用者無復原 IAM 權，不因等權操作員而可繞过 Rules。
 
