@@ -1,6 +1,6 @@
 # Menu And Vendor Management Spec
 
-> **2026-09-29 範圍更新：** 本檔保留為既有設計／實作基線。本輪目標見 [Frontend prototype workflow spec](frontend-prototype-workflow-spec.md)。本輪每天只有晚餐，僅做每日菜單與供應商基本維護；catalog、圖片與多餐擴充暫緩。每日價格快照與日期鎖以新 spec 為準。
+> **2026-09-29 範圍更新：** 本檔保留為既有設計／實作基線。當時目標見 [Frontend prototype workflow spec](https://github.com/cheerc/talented-easyorder/blob/999169a5f4e2e2a07fed1a1e8cdb6704f0f1b89d/docs/superpowers/specs/frontend-prototype-workflow-spec.md)（已移除，僅供追溯）；現行行為以[後端 spec](2026-10-13-free-production-backend-spec.md) 為準。本輪每天只有晚餐，僅做每日菜單與供應商基本維護；catalog、圖片與多餐擴充暫緩。每日價格快照與日期鎖以後端 spec 為準。
 
 ## 功能描述
 
@@ -184,9 +184,9 @@ export interface MenuValidationResult {
 
 ### 輸入
 
-- Active business date from `pc-pos-order-flow-spec` / app date context.
+- Active business date from [訂餐契約](2026-10-16-cloud-orders-contract.md) / app date context.
 - Vendor and catalog edits from admin UI.
-- Historical reference checks from `order-ledger-cash-close-spec`.
+- Historical reference checks from [日結契約](2026-10-17-cloud-day-close-contract.md).
 
 ### 輸出
 
@@ -197,8 +197,8 @@ export interface MenuValidationResult {
 
 ### 依賴關係
 
-- `pc-pos-order-flow-spec` depends on active today's menu price/name/vendor to compute order transactions.
-- `order-ledger-cash-close-spec` depends on snapshots for historical reporting and settlement.
+- [訂餐契約](2026-10-16-cloud-orders-contract.md) depends on active today's menu price/name/vendor to compute order transactions.
+- [日結契約](2026-10-17-cloud-day-close-contract.md) depends on snapshots for historical reporting and settlement.
 - Firebase layer depends on flat serializable menu/vendor rows and stable ids.
 
 ## 不在本模組範圍

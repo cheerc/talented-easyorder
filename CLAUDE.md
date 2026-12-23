@@ -14,7 +14,7 @@
 
 ## 文件與 context
 
-- [後端 spec](docs/superpowers/specs/2026-10-13-free-production-backend-spec.md) 是後端契約來源；[後端計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md)已自 repo 移除，連結只供追溯；[ops evidence](docs/ops/free-production-evidence.md) 記錄驗證證據。當前接手與授權看 handoff，不在本檔複製進度、數字、schema 或公式。
+- [後端 spec](docs/superpowers/specs/2026-10-13-free-production-backend-spec.md) 是後端契約來源；[後端計畫](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md)已自 repo 移除，連結只供追溯；決策理由、暫緩與未啟動項目見[決策紀錄](docs/decisions.md)。2026-12-23 移除的歷史驗證紀錄看[固定版本](https://github.com/cheerc/talented-easyorder/blob/999169a5f4e2e2a07fed1a1e8cdb6704f0f1b89d/docs/ops/free-production-evidence.md)。當前接手與授權看 handoff，不在本檔複製進度、數字、schema 或公式。
 - `main` 只保留 spec（`docs/superpowers/specs/`）與現行文件；執行計畫、派工 brief 只放在 `plan/*` 分支，完成後連同分支刪除，不併入 `main`（Owner 2026-12-15 決定）。
 - 前端接手入口為 [frontend 局部指引](frontend/CLAUDE.md)與 [前端 UI 規範](docs/FRONTEND-UI-STYLE.md)；改 `frontend/` 時再讀。修改 root Rules、scripts 或 CI 時，也要依變更範圍閱讀前端雲端指引及對應 spec，nested 指引不會自動涵蓋 root 檔案。
 - 各層 `CLAUDE.md` 指引會串接補充，不是子檔覆蓋父檔；讀／改某區域檔案時載入該區域指引。用 `/context` 的 Memory files 檢查啟動時載入項；nested 指引可按需載入，未必會列在啟動清單。

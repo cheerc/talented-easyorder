@@ -38,4 +38,4 @@
 - [ ] 新增或改變 command kind 時，已同步備份 decoder／replay 與相容測試
 - [ ] 行為變更有新增測試，且驅動實際入口
 - [ ] 沒有 secrets、credentials、正式 config 或個資
-- [ ] 已依需要更新 handoff、plan receipt、ops evidence
+- [ ] 已依需要更新 handoff、決策紀錄

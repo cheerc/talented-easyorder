@@ -74,7 +74,7 @@ px 字級檢查採明確清單：`FONT_SIZE_CHECKED_UI_CSS`（新 ui 元件）�
 
 ## 驗證入口
 
-[#648／#650／#652 Chrome 操作清單與工程真頁面證據](ops/2026-11-05-ui-chrome-verification.md)：三主題、兩尺寸、真 App fixture 重跑方式，以及待使用者填寫的驗收表；不是使用者已驗收的紀錄。
+[#648／#650／#652 Chrome 操作清單與工程真頁面證據](https://github.com/cheerc/talented-easyorder/blob/999169a5f4e2e2a07fed1a1e8cdb6704f0f1b89d/docs/ops/2026-11-05-ui-chrome-verification.md)：三主題、兩尺寸、真 App fixture 重跑方式，以及待使用者填寫的驗收表；不是使用者已驗收的紀錄。
 
 ## 未來展望
 

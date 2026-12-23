@@ -286,7 +286,7 @@ Rules 無法證明兩件事，由寫入器與異常頁補上：
 
 CheerC 的規則（R6／R7、Q2）：已關帳的日子不能靠重開來修，只能補記**有標記、原因必填**的一般櫃台收支（收入、支出、呆帳類）；學生的訂餐與繳費一律不能動。例：星期一關帳 1,000，星期三開帳 950，中間沒有營業；在星期一補記一筆 50 元支出並寫原因，星期一的「有效關帳現金」變成 950，`opening-mismatch` 消失。分兩批：**P11c4a（後端、Rules、P14、Emulator）**寫在本節；P11c4b（畫面）之後補在 §15.8。
 
-> §15.1–15.6 記錄 P11c4a 的後端契約；P11c4b 的 UI 契約記在 §15.8。各批實際驗證與尚未完成項目見 evidence 與對應 PR body。
+> §15.1–15.6 記錄 P11c4a 的後端契約；P11c4b 的 UI 契約記在 §15.8。各批實際驗證與尚未完成項目見對應 PR body。
 
 ### 15.1 機制（Rules）
 
@@ -322,8 +322,8 @@ CheerC 的規則（R6／R7、Q2）：已關帳的日子不能靠重開來修，�
 ### 15.6 驗收與範圍
 
 - 單元：`postCloseEntries.test.ts`（有效關帳現金）、`ledgerAnomalies.test.ts`（有效關帳現金讓異常消失）、`cloudCommandSchema.*`、`CloudOrdersPage.test.tsx`（被拒絕後重讀回填日清單）。
-- Emulator：`cloudDayClose.spec.ts` `P11c4.*`（見 PR 與 evidence 的實際數字）；備份 `cloudBackup.spec.ts` 真實 關帳 → 補記 → 重開 → 重新關帳 → 補記 → 匯出 → 解密 → replay 與偽造被拒。Rules mutant 與餘裕見[預算附錄](../../ops/p05-rules-budget.md#p11c4a--post-close-entry--budget-and-probe-receipt)。
-- UI：`CloudDayClosePage.test.tsx`、`CloudLedgerAnomaliesPage.test.tsx`、App ledger routing tests；Q2 真實 Emulator／browser flow 見 P11c4b evidence。
+- Emulator：`cloudDayClose.spec.ts` `P11c4.*`（實際數字見對應 PR）；備份 `cloudBackup.spec.ts` 真實 關帳 → 補記 → 重開 → 重新關帳 → 補記 → 匯出 → 解密 → replay 與偽造被拒。Rules mutant 與餘裕見[預算附錄](../../ops/p05-rules-budget.md#p11c4a--post-close-entry--budget-and-probe-receipt)。
+- UI：`CloudDayClosePage.test.tsx`、`CloudLedgerAnomaliesPage.test.tsx`、App ledger routing tests；Q2 真實 Emulator／browser flow 見 P11c4b 對應 PR。
 - 部署（CheerC 本機）：Rules、前端、`firestore.indexes.json` 一起上（indexes 不變；補記讀取只用單欄位索引）。舊前端看不到補記，所以異常頁會把已補平的差額照舊顯示；Rules 與前端要同一次上線。
 - 不做（P12）：查帳頁；報表要顯示回填與關帳後補記的標記。
 

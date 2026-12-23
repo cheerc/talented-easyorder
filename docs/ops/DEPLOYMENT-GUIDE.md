@@ -1,6 +1,6 @@
 # EasyOrder P17：獨立 Spark 本機部署
 
-新正式後端的部署入口：本機第 2.1／3–4 節，或第 9 節的 GitHub Actions。`firebase-test` 可由 agent 先告知本人 target、commit 與方式後自行部署（使用本機第 2.1 節非互動入口或第 9 節 workflow）；`firebase-production` 仍由本人部署或逐次允許（見根目錄 `CLAUDE.md`）。版本與 gate 見[交接](../DEVELOPMENT-HANDOFF.md)及[phase plan](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md)。獨立測試專案的實際部署與部分 smoke 已執行，逐項結果以 [P17 live evidence](free-production-evidence.md#p17-user-authorized-live-verification-2026-10-27) 為準；未列證據者仍未驗證。不貼憑證或真名單到聊天／PR。
+新正式後端的部署入口：本機第 2.1／3–4 節，或第 9 節的 GitHub Actions。`firebase-test` 可由 agent 先告知本人 target、commit 與方式後自行部署（使用本機第 2.1 節非互動入口或第 9 節 workflow）；`firebase-production` 仍由本人部署或逐次允許（見根目錄 `CLAUDE.md`）。版本與 gate 見[交接](../DEVELOPMENT-HANDOFF.md)及[phase plan](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md)。獨立測試專案的實際部署與部分 smoke 已執行，結果見第 6 節；未列為已驗者仍未驗證。不貼憑證或真名單到聊天／PR。
 
 ## 分工與順序
 
@@ -150,34 +150,42 @@ unset EASYORDER_ACCESS_TOKEN
 
 init 建 schema 1、seq 0、維護中的 head。activate-empty 只接受空白業務庫、唯一 dataHead，沒有既存 operators／lease／accessEvents；同一原子提交建立白名單、空 lease（epoch 0）及條件式 maintenance=false，不建學生、餘額、現金或 command。啟用後不可再跑；提交回應不明先唯讀核對，不清庫或覆寫。需要備份鏈的 finalize 不用於初次啟用。
 
+還原工具不支援在同一專案原地清空重建。測試專案含合成 command，不能直接當成空白營運庫；營運切換要用全新專案，或先提出經審查的清理方案。
+
 重新登入取得使用權。合成資料也從 UI command 建立，不在 Console 填財務文件。
 
 ## 6. P17 smoke（獨立驗證 Spark，合成資料）
 
-下表為原始驗收清單，最新實際結果與尚未驗證的項目見 [P17 live evidence](free-production-evidence.md#p17-user-authorized-live-verification-2026-10-27)。
+下表為驗收清單與 P17 的結果（2026-10-28 結案）。逐次執行紀錄見[固定版本](https://github.com/cheerc/talented-easyorder/blob/999169a5f4e2e2a07fed1a1e8cdb6704f0f1b89d/docs/ops/free-production-evidence.md#p17-user-authorized-live-verification-2026-10-27)；延後或跳過的項目見[決策紀錄](../decisions.md#p17-結案時延後的驗收2026-10-28)。
 
 | 編號 | 通過條件 | 匿名結果 |
 |---|---|---|
-| S01 | Spark／billing disabled、獨立 project、asia-east1、Standard Native (default) | 已查證；見 live evidence |
-| S02 | index 6 個 READY／exemptions、Rules/index/Hosting release hash 配對 | 索引與部署已有證據；逐版配對見 live evidence |
-| S03 | HTTPS 首頁／深連結／重載／PWA 更新；index/sw 不長快取、hash assets 長快取、無 CSP error | 部分已驗；各條件與版本見 live evidence |
-| S04 | 核准 Google 可登入、未知／停用帳號看不到帳務；popup 阻擋有允許並重試指引 | 登入及拒絕帳號已驗；popup 錯誤恢復有工程測試，現場未強制觸發，見收尾證據 |
-| S05 | 兩核准 UID 互斥與交接；登出／重載雲端資料保留、本機業務快取清理 | 互斥、交接與資料讀回已驗；其餘條件見 live evidence |
+| S01 | Spark／billing disabled、獨立 project、asia-east1、Standard Native (default) | 已查證 |
+| S02 | index 6 個 READY／exemptions、Rules/index/Hosting release hash 配對 | 索引與部署已驗；逐版配對見執行紀錄 |
+| S03 | HTTPS 首頁／深連結／重載／PWA 更新；index/sw 不長快取、hash assets 長快取、無 CSP error | 部分已驗；各條件與版本見執行紀錄 |
+| S04 | 核准 Google 可登入、未知／停用帳號看不到帳務；popup 阻擋有允許並重試指引 | 登入及拒絕帳號已驗；popup 錯誤恢復有工程測試，現場未強制觸發，見決策紀錄 |
+| S05 | 兩核准 UID 互斥與交接；登出／重載雲端資料保留、本機業務快取清理 | 互斥、交接與資料讀回已驗；其餘條件見執行紀錄 |
 | S06 | 學生／期初、菜單／開帳、訂餐、繳費、更正／取消、關帳、帳戶歷史、學生稽核、F2 首次開頁無 requires-an-index | 基本合成操作已驗；未列證據的情境仍待驗 |
-| S07 | CSV／列印、加密備份重新選檔驗證／第二副本；斷線未知結果保留原 ID、不重複入帳 | CSV、列印及本機備份重新選檔已驗；未知結果有 Emulator E2E 證據，現場補測依本人決定留後續。獨立媒體副本延期，本機第二資料夾不算獨立媒體 |
-| S08 | 自訂 domain TLS、authorized domain、authDomain、OAuth redirect、Google 登入與 popup recovery | 自訂網域 Chrome 登入已驗；Safari 依本人決定跳過，popup 現場強制阻擋未驗 |
-| S09 | 相容 Hosting rollback 後登入／讀取正常；資料不倒退，不刪 command／關帳版次 | 已在獨立演練專案切回相容舊版再恢復新版；重載保有登入並讀回資料，dataHead 不變，見收尾證據 |
-| S10 | P15 獨立空 Spark 復原：verify／finalize、文件量／時間／quota、重新登入 | 基本獨立復原、對帳與重新登入已驗；完整 RTO 依使用者決定延期，用量為專案整體近似值 |
+| S07 | CSV／列印、加密備份重新選檔驗證／第二副本；斷線未知結果保留原 ID、不重複入帳 | CSV、列印及本機備份重新選檔已驗；未知結果有 Emulator E2E 證據；現場補測與獨立媒體副本延後，見決策紀錄 |
+| S08 | 自訂 domain TLS、authorized domain、authDomain、OAuth redirect、Google 登入與 popup recovery | 自訂網域 Chrome 登入已驗；Safari 跳過、popup 現場強制阻擋未驗，見決策紀錄 |
+| S09 | 相容 Hosting rollback 後登入／讀取正常；資料不倒退，不刪 command／關帳版次 | 已在獨立演練專案切回相容舊版再恢復新版；重載保有登入並讀回資料，dataHead 不變 |
+| S10 | P15 獨立空 Spark 復原：verify／finalize、文件量／時間／quota、重新登入 | 基本獨立復原、對帳與重新登入已驗；完整 RTO 延後，見決策紀錄；用量為專案整體近似值 |
 
-本次結案範圍及延期項目統一見 [P17 收尾證據](free-production-evidence.md#p17-closeout-boundary-and-compatibility-drill-2026-10-28)。
+P17 結案不等於營運驗收。
 
 回報例：S01 PASS、S02 PASS（6 ready）；S04 FAIL auth/unauthorized-domain。不要附 token、真名單、餘額、截圖或完整 Console log。P18 正式延遲以送單 20 次、首頁冷載 5 次取 P95，記設備／網路，不能用 Emulator 時間代替。完整三日 A/L/D/R 驗收以 spec §11 為準。
 
 ## 7. 自訂 domain
 
-已使用本人指定的 `eo.talented.com.tw`；DNS、Hosting、TLS 與 Chrome 登入的實際證據見 [自訂網域紀錄](free-production-evidence.md#p17-custom-domain-follow-up-2026-10-27)。其他新網域須先核對占用狀態，不覆寫既有服務；依 Hosting Console 的 DNS 記錄驗證並保留 ownership TXT，等 TLS Ready 再切。
+`firebase-test` 已使用本人指定的 `eo.talented.com.tw`，設定結果（2026-10-27）：
 
-先加 Auth authorized domain，再於 Google OAuth web client 加 https://新主機/__/auth/handler。只改本機 Web config authDomain，重建新 release 並依相同順序部署，其餘 config 不變。release 的 HTTP 與 HTML CSP 只額外允許該設定的 authDomain 作為 iframe 來源，以支援由預設 Hosting 網址使用自訂驗證網域；不放行任意網域。已記錄 Chrome 登入；本人決定跳過 Safari 補測，popup 現場強制阻擋未驗，工程錯誤指引測試通過。
+- DNS 指向 Firebase Hosting，HTTPS 正常；網域已加入 Hosting 與 Auth authorized domains。
+- Google OAuth web client 保留預設回呼，並新增 `https://eo.talented.com.tw/__/auth/handler`。
+- Web config 的 `authDomain` 是自訂網域。自訂網域與預設 Firebase 網址都已在 Chrome 登入成功。
+
+其他新網域須先核對占用狀態，不覆寫既有服務；依 Hosting Console 的 DNS 記錄驗證並保留 ownership TXT，等 TLS Ready 再切。
+
+先加 Auth authorized domain，再於 Google OAuth web client 加 https://新主機/__/auth/handler。只改本機 Web config authDomain，重建新 release 並依相同順序部署，其餘 config 不變。release 的 HTTP 與 HTML CSP 只額外允許該設定的 authDomain 作為 iframe 來源，以支援由預設 Hosting 網址使用自訂驗證網域；不放行任意網域。其他瀏覽器與 popup 阻擋未驗，見[決策紀錄](../decisions.md#p17-結案時延後的驗收2026-10-28)。
 
 ## 8. 回退、quota 與 P18
 
@@ -230,7 +238,7 @@ gcloud iam service-accounts add-iam-policy-binding "${SA}" --project <PROJECT_ID
   --member "principal://iam.googleapis.com/projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github/subject/repo:cheerc/talented-easyorder:environment:<ENV>"
 ~~~
 
-第一次執行若某一步回報缺少權限，錯誤訊息會列出權限名稱；只補該權限所屬的最小角色，並記在 evidence。
+第一次執行若某一步回報缺少權限，錯誤訊息會列出權限名稱；只補該權限所屬的最小角色，並更新本節的角色清單。
 
 ### 9.2 GitHub：Environment
 
@@ -254,7 +262,7 @@ repo Settings → Environments → New environment，名稱 `<ENV>`：
 1. 確認要部署的 commit 已在 main，且該 commit 的 Frontend CI（push）成功（預計等多久見 2.1 節前置條件）；workflow 會再檢查一次，沒有就停。
 2. Actions → **Deploy to Firebase** → Run workflow，branch 選 `main`，target 選 `<ENV>`。`firebase-test` 可由 agent 先告知本人 target、commit 後自行以上述 `gh workflow run` 觸發；`firebase-production` 須本人在當次對話明確要求。
 3. 等 run 顯示 Waiting，本人按 **Review deployments** 核對 commit 後 Approve；`firebase-test` 可由 agent 回報 run URL、target、commit 後自行以 `gh api` 核准，`firebase-production` 須經本人對該次 run 明確允許。
-4. 完成後在 evidence 記 run URL 與 commit（run log 會印出各步結果）；workflow 不上傳 release／receipt artifact，因為公開 repo 的 artifact 任何登入使用者都能下載。照第 6 節做 smoke 並匿名回報。CI 部署成功不等於 smoke 通過。
+4. 完成後在對話回報 run URL 與 commit（run log 會印出各步結果，Actions 保留部署紀錄）；workflow 不上傳 release／receipt artifact，因為公開 repo 的 artifact 任何登入使用者都能下載。照第 6 節做 smoke 並匿名回報。CI 部署成功不等於 smoke 通過。
 
 indexes、rules 遇到 Firebase API 暫時性錯誤（HTTP 429／5xx，或 rules release PATCH 失敗後的 409 `cloud.firestore already exists`）會自動重試，最多 10 次（間隔 30、60 秒後固定 60 秒）；大型 `firestore.rules` 的編譯檢查 API 本身會偶發 503。hosting 不自動重試。其他錯誤或重試用盡，會停在該步，後面的步驟不執行；修正後重跑整個 workflow（從新 release 重部署，不跳步）。index 30 分鐘內未 READY 會停在 rules 之前。回退依第 8 節，在 Hosting release history 由本人操作。
 

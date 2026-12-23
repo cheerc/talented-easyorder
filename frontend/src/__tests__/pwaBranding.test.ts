@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// U2b：品牌用語「便當櫃台」→「訂餐櫃台」（spec §8.4）。
+// U2b：品牌用語「便當櫃台」→「訂餐櫃台」（docs/decisions.md §3 用語）。
 // 這裡不只看 index.html 的 <title>：PWA 安裝後顯示的是
 // public/manifest.json 的 name／short_name／description，兩邊必須一致。
 
@@ -18,7 +18,7 @@ const read = (relative: string): string => readFileSync(path.join(frontendRoot, 
 const APP_NAME = '訂餐櫃台';
 const APP_DESCRIPTION = '校園訂餐 POS 管理系統';
 
-/** 舊的品牌用語，只允許出現在 spec 的用語對照表與範例資料裡。 */
+/** 舊的品牌用語，畫面與 PWA 設定都不得再出現。 */
 const LEGACY_BRAND = '便當櫃台';
 
 interface PwaManifest {

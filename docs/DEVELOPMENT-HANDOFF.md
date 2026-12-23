@@ -1,6 +1,6 @@
 # 開發交接
 
-本頁只記錄**目前**接手點與 PR 交接要求。整體進度見 [PROJECT-STATUS](PROJECT-STATUS.md)；驗證證據見 [ops evidence](ops/free-production-evidence.md)。2026-12-15 以前的逐 PR 接手紀錄（後端 P00–P17、#586–#741、FaceOrder P0a–P4）已自本頁移除，請查本檔的 git 歷史，例如 [`d663ee7` 版本](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/DEVELOPMENT-HANDOFF.md)。
+本頁只記錄**目前**接手點與 PR 交接要求。整體進度見 [PROJECT-STATUS](PROJECT-STATUS.md)；決策理由與暫緩項目見[決策紀錄](decisions.md)。2026-12-15 以前的逐 PR 接手紀錄（後端 P00–P17、#586–#741、FaceOrder P0a–P4）已自本頁移除，請查本檔的 git 歷史，例如 [`d663ee7` 版本](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/DEVELOPMENT-HANDOFF.md)。
 
 ## 權威文件
 
@@ -29,12 +29,7 @@
 
 ## 2026-12-10 Owner 決定：暫緩 FaceOrder P8／P9
 
-以下僅記錄理由與重評條件，不是設計核准或開工授權。
-
-- **P8（終態事件清理）：** 舊的 `accepted`／`rejected` 不會進入 `pending`／`uncertain` 復原輪巡，櫃台最近事件也只查今日；訂餐 TTL 是處理期限，不是資料保存期限。
-  有具體的資料保留、隱私或儲存需求才重評；若有需要，優先考慮經 Owner 核准的人工預覽、小批處理，限終態事件，不碰 `pending`／`uncertain`、綁定墓碑、帳本或回執，不放寬應用程式用戶端的刪除權限。
-- **P9（平板備份／還原）：** 目前只有一台平板，綁定用於測試；同簽章覆蓋更新可保留資料。若換機，優先重新註冊、重新綁定，並由櫃台處理舊綁定；僅停用舊裝置不會讓舊綁定退出共用帳號的份數計算。還原舊 `enrollmentId`、版本與綁定會帶來資料過時、版本不符及隱私風險。
-  只有證實重建名冊成本高才重評：僅評估離線加密搬移照片與顯示名稱，再重建註冊與 embedding 並重新綁定；不移轉 token 或金鑰、不復用舊綁定、不合併名冊，維持停用 OS 備份。
+理由與重評條件見[決策紀錄 §1](decisions.md#1-未啟動與暫緩)；不是設計核准或開工授權。
 
 ## 接手時的第一步
 
