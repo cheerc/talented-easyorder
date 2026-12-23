@@ -74,12 +74,17 @@ jobs:
         with:
           fetch-depth: 0
 
+      # 無 if：壞連結、失效路徑或超過上限的 CLAUDE.md 在只改文件的 PR 也要擋下。
+      - name: Docs links, paths and CLAUDE.md size check
+        working-directory: ${{ github.workspace }}
+        run: node scripts/check-docs.mjs
+
       - name: Docs-only skip notice
         if: needs.change-scope.outputs.docs_only == 'true'
         working-directory: ${{ github.workspace }}
         run: |
           echo "### 📄 Docs-only change detected" >> "$GITHUB_STEP_SUMMARY"
-          echo "Skipping build, lint, and test steps. Required check satisfied." >> "$GITHUB_STEP_SUMMARY"
+          echo "Docs check ran; skipping build, lint, and test steps. Required check satisfied." >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-node@v6
         if: needs.change-scope.outputs.docs_only != 'true'
@@ -98,6 +103,9 @@ jobs:
       - name: P17 release target, Hosting config and integrity guards (offline)
         if: needs.change-scope.outputs.docs_only != 'true'
         run: node --test ../scripts/__tests__/release.test.mjs
+      - name: Docs check tests (offline)
+        if: needs.change-scope.outputs.docs_only != 'true'
+        run: node --test ../scripts/__tests__/check-docs.test.mjs
       - name: Docs-only change classifier (offline)
         if: needs.change-scope.outputs.docs_only != 'true'
         run: node --test ../scripts/__tests__/ci-change-scope.test.mjs
