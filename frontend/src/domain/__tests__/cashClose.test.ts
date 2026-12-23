@@ -19,14 +19,9 @@ const makeTotals = (overrides: Partial<LedgerTotals> = {}): LedgerTotals => ({
   totalIncome: 500,
   totalExpense: 0,
   totalRefund: 0,
-  orderSalesAmount: 850,
-  cashCollected: 500,
-  refundAmount: 0,
   netCash: 500,
   mealTotal: 0,
   orderUnpaid: 350,
-  topUpAmount: 500,
-  cancellationCount: 0,
   transactionCount: 10,
   ...overrides,
 });
@@ -114,7 +109,7 @@ describe('createDailySettlement', () => {
 
 describe('reopenBusinessDate', () => {
   it('creates reopened settlement revision', () => {
-    const original = createDailySettlement('2026-05-15', makeTotals(), 500, '', 'op-admin', '2026-05-15T18:00:00.000Z', false);
+    const original = createDailySettlement('2026-05-15', makeTotals(), 0, 500, '', 'op-admin', '2026-05-15T18:00:00.000Z', false);
     const reopened = reopenBusinessDate(original, '更正金額', 'op-admin', '2026-05-15T19:00:00.000Z');
     expect(reopened.status).toBe('reopened');
     expect(reopened.settlementRevision).toBe(2);
@@ -124,7 +119,7 @@ describe('reopenBusinessDate', () => {
   });
 
   it('increments settlementRevision from original', () => {
-    const original = createDailySettlement('2026-05-15', makeTotals(), 500, '', 'op-admin', '2026-05-15T18:00:00.000Z', false);
+    const original = createDailySettlement('2026-05-15', makeTotals(), 0, 500, '', 'op-admin', '2026-05-15T18:00:00.000Z', false);
     const reopened = reopenBusinessDate(original, '再開', 'op-admin', '2026-05-15T20:00:00.000Z');
     expect(reopened.settlementRevision).toBe(2);
   });

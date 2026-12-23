@@ -446,7 +446,7 @@ describe('AuthGate: 授權閘門與白名單畫面', () => {
   // Review r1: the automatic entry is one chance per sign-in, and only for the first lease the server shows after approval.
   // Every later vacancy (the person in front of this tab logs out, the 8 hours end, ...) asks for the explicit button, so a
   // forgotten tab or a second tab of the same account never grabs the lease behind someone's back.
-  const gate = (lease: ActiveLeaseState, acquire: ReturnType<typeof vi.fn>, extra: Partial<React.ComponentProps<typeof AuthGate>> = {}) => (
+  const gate = (lease: ActiveLeaseState, acquire: React.ComponentProps<typeof AuthGate>['onAcquireLease'], extra: Partial<React.ComponentProps<typeof AuthGate>> = {}) => (
     <AuthGate auth={mockAuth} db={mockDb} access={approved} lease={lease} onAcquireLease={acquire} {...extra}>
       <span>x</span>
     </AuthGate>

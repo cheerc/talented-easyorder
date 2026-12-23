@@ -1,8 +1,8 @@
-import { defineConfig, type PluginOption } from 'vite'
+import { defineConfig, type IndexHtmlTransformContext, type PluginOption } from 'vite'
 import react from '@vitejs/plugin-react'
 
 async function createPwaPlugin(): Promise<PluginOption> {
-  const globalWithDirname = globalThis as typeof globalThis & { __dirname?: string }
+  const globalWithDirname = globalThis as { __dirname?: string }
   // Node 26 exposes "." here while Vite loads config; vite-plugin-pwa needs a real module path.
   if (globalWithDirname.__dirname === '.') {
     delete globalWithDirname.__dirname
@@ -31,7 +31,7 @@ export default defineConfig(async () => ({
     // React Refresh script is not blocked by script-src 'self'.
     {
       name: 'strip-csp-dev',
-      transformIndexHtml(html, ctx) {
+      transformIndexHtml(html: string, ctx: IndexHtmlTransformContext) {
         if (ctx.server) {
           return html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
         }

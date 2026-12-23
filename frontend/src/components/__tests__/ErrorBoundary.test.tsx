@@ -1,9 +1,9 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ErrorBoundary } from '../ErrorBoundary';
 
-function Boom({ msg }: { msg?: string }) {
+function Boom({ msg }: { msg?: string }): never {
   throw new Error(msg ?? 'test crash');
 }
 

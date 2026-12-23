@@ -1,7 +1,6 @@
 import type { FieldValue, Timestamp } from 'firebase/firestore';
 import { getFirestoreMod } from './firebaseModules';
 import type { ValidationResult } from '../types/validation';
-import type { LedgerTransaction } from '../domain/ledger';
 import { STUDENT_CODE_REGEX, type StudentAccount } from '../domain/student';
 import type { StoredCloudCommandDoc } from '../domain/cloudCommandSchema';
 
@@ -243,36 +242,6 @@ function timestampToISOString(ts: unknown): string {
   }
   if (ts instanceof Date) return ts.toISOString();
   return new Date().toISOString();
-}
-
-/**
- * 將 CloudTransactionDoc 映射為既有前端 domain 交易物件。
- * Cloud 不持久化 afterBalance，若傳入可附上投影計算後的 afterBalance。
- */
-export function cloudTransactionToLedgerTransaction(
-  doc: CloudTransactionDoc,
-  afterBalance = 0,
-): LedgerTransaction {
-  return {
-    transactionId: doc.transactionId,
-    businessDate: doc.businessDate,
-    createdAt: timestampToISOString(doc.createdAt),
-    studentId: doc.studentId,
-    studentNameSnapshot: doc.studentNameSnapshot,
-    type: doc.type,
-    mealPrice: doc.mealPrice,
-    paidAmount: doc.paidAmount,
-    amount: doc.amount,
-    afterBalance,
-    menuNameSnapshot: doc.menuNameSnapshot,
-    vendorNameSnapshot: doc.vendorNameSnapshot,
-    sourceDevice: doc.sourceDevice,
-    operatorId: doc.operatorUid,
-    syncStatus: doc.status === 'voided' ? 'voided' : 'synced',
-    revision: doc.revision,
-    note: doc.note,
-    otherItemName: doc.mealKind === 'other' ? (doc.otherItemName ?? doc.menuNameSnapshot ?? undefined) : undefined,
-  };
 }
 
 /**
