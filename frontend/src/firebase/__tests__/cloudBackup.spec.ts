@@ -1129,10 +1129,10 @@ describeWithEmulator('P14 cloud backup', () => {
     // an alignment on a day without a marker is refused.
     const unmarked = opened.records.filter(record => !['StartBackfill', 'CreatePayment', 'CreateCashMovement'].includes(record.kind));
     expect(() => replayBackupProjections(unmarked, opened.baseState)).toThrow(/沒有補登標記/);
-    // A close from before P11c3 (no alignWithDayId on a marked day) still replays.
-    const legacy = structuredClone(opened);
-    delete (legacy.records[closeAt]!.payload as Record<string, unknown>).alignWithDayId;
-    expect(replayBackupProjections(legacy.records, legacy.baseState)).toEqual(opened.projectionState);
+    // Contract §14.4: Rules refuse a close of a marked day without `alignWithDayId`, so a restore refuses it too.
+    const unaligned = forge(record => { delete payloadOf(record).alignWithDayId; });
+    expect(() => validateBackupManifest(unaligned)).toThrow(/缺少對齊日/);
+    expect(() => replayBackupProjections(unaligned.records, unaligned.baseState)).toThrow(/缺少對齊日/);
   });
 
   it('exports, decrypts and replays a real post-close entry across reopen and re-close (close → entry → reopen → re-close → entry); forged entries are rejected', async () => {
