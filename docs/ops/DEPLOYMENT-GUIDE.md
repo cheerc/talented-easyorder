@@ -1,6 +1,15 @@
 # EasyOrder P17：獨立 Spark 本機部署
 
-新正式後端的部署入口：本機第 2.1／3–4 節，或第 9 節的 GitHub Actions。**誰可以部署哪個環境、agent 要先告知或取得什麼允許，只看根目錄 [`CLAUDE.md`](../../CLAUDE.md)「安全與操作邊界」**，本文只寫步驟。環境狀態見 [STATUS](../STATUS.md)，階段計畫見[phase plan](https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md)。獨立測試專案的實際部署與部分 smoke 已執行，結果見第 6 節；未列為已驗者仍未驗證。不貼憑證或真名單到聊天／PR。
+新正式後端的部署入口：本機第 2.1／3–4 節，或第 9 節的 GitHub Actions。**誰可以部署哪個環境、agent 要先告知或取得什麼允許，只看根目錄 [`CLAUDE.md`](../../CLAUDE.md)「安全與操作邊界」**，本文只寫步驟。環境狀態見 [STATUS](../STATUS.md)。獨立測試專案的實際部署與部分 smoke 已執行，結果見第 6 節；未列為已驗者仍未驗證。不貼憑證或真名單到聊天／PR。
+
+## 安全邊界
+
+正式後端的安全契約以[後端 spec §4–§9](../superpowers/specs/2026-10-13-free-production-backend-spec.md) 為準：Google verified identity、精確白名單、單一活躍 UID、online-only command、Rules 原子驗證、加密備份與失權清理。登入畫面不是後端授權的替代品。
+
+- 管理憑證與名單不交給 agent、不進 repo。
+- Cloud 診斷採 spec §8 的 strict allowlist。錯誤訊息不回顯 provider 原始內容；部署支援只回報匿名 case ID／固定錯誤碼。
+- [備份](firebase-backup-runbook.md)與[復原](firebase-restore-runbook.md)分別有本機驗證、第二副本及隔離目標要求；檔案已下載不等於備份或復原已驗。
+- 正式 smoke 狀態見第 6 節，延後項目見[決策紀錄](../decisions.md)；尚未做的正式 gate 保持 UNVERIFIED。
 
 ## 分工與順序
 
@@ -112,7 +121,7 @@ unset FIRESTORE_EMULATOR_HOST FIREBASE_AUTH_EMULATOR_HOST
 ./deploy.sh deploy --project <easyorder-project-id> --release "$HOME/.easyorder-private/releases/release-01" --step indexes --account <Firebase-CLI-email>
 ~~~
 
-到 Firestore → Indexes 確認 **6 個 composite indexes 均 READY／Enabled**，single-field exemptions 與 firestore.indexes.json 一致。CLI 成功不代表 building 完成，Emulator 也不驗 composite index。舊 index 刪除提示不盲目 --force，先核對是全新 EasyOrder project。
+到 Firestore → Indexes 確認 **[`firestore.indexes.json`](../../firestore.indexes.json) 列出的 composite indexes 全部 READY／Enabled**，single-field exemptions 也與該檔一致。CLI 成功不代表 building 完成，Emulator 也不驗 composite index。舊 index 刪除提示不盲目 --force，先核對是全新 EasyOrder project。
 
 ~~~bash
 ./deploy.sh deploy --project <easyorder-project-id> --release "$HOME/.easyorder-private/releases/release-01" --step rules --account <Firebase-CLI-email>
@@ -161,7 +170,7 @@ init 建 schema 1、seq 0、維護中的 head。activate-empty 只接受空白�
 | 編號 | 通過條件 | 匿名結果 |
 |---|---|---|
 | S01 | Spark／billing disabled、獨立 project、asia-east1、Standard Native (default) | 已查證 |
-| S02 | index 6 個 READY／exemptions、Rules/index/Hosting release hash 配對 | 索引與部署已驗；逐版配對見執行紀錄 |
+| S02 | composite index 全部 READY／exemptions、Rules/index/Hosting release hash 配對 | 索引與部署已驗；逐版配對見執行紀錄 |
 | S03 | HTTPS 首頁／深連結／重載／PWA 更新；index/sw 不長快取、hash assets 長快取、無 CSP error | 部分已驗；各條件與版本見執行紀錄 |
 | S04 | 核准 Google 可登入、未知／停用帳號看不到帳務；popup 阻擋有允許並重試指引 | 登入及拒絕帳號已驗；popup 錯誤恢復有工程測試，現場未強制觸發，見決策紀錄 |
 | S05 | 兩核准 UID 互斥與交接；登出／重載雲端資料保留、本機業務快取清理 | 互斥、交接與資料讀回已驗；其餘條件見執行紀錄 |
@@ -173,7 +182,7 @@ init 建 schema 1、seq 0、維護中的 head。activate-empty 只接受空白�
 
 P17 結案不等於營運驗收。
 
-回報例：S01 PASS、S02 PASS（6 ready）；S04 FAIL auth/unauthorized-domain。不要附 token、真名單、餘額、截圖或完整 Console log。P18 正式延遲以送單 20 次、首頁冷載 5 次取 P95，記設備／網路，不能用 Emulator 時間代替。完整三日 A/L/D/R 驗收以 spec §11 為準。
+回報例：S01 PASS、S02 PASS（index 全部 ready）；S04 FAIL auth/unauthorized-domain。不要附 token、真名單、餘額、截圖或完整 Console log。P18 正式延遲以送單 20 次、首頁冷載 5 次取 P95，通過值是送單低於 2 秒、首頁低於 3 秒；記設備／網路，不能用 Emulator 時間代替。完整三日 A/L/D/R 驗收以 spec §11 為準。
 
 ## 7. 自訂 domain
 
