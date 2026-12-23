@@ -156,7 +156,7 @@ v2（2026-12-08，EasyOrder #751、#752、#753）相對 v1：(1) 櫃台「停用
 - **每事件嘗試記憶**：伺服器持久化 claim 是唯一的 one-shot 權利；行程內以 eventId 合併同時處理的 Promise，在 `finally` 移出。重啟／接手只讀 claim，不重建提交權；已 claim 且當時未送出的事件也保守顯示不確定。每個 eventId 固定 commandId，既有 Rules 另拒絕相同 ID 重複命令。
 - **Journal**：沿用實際 `CloudPendingRecoveryBoundary` 掃描／監聽，不把 query-only 的 `confirmPending` 當清除 API、不直接刪 storage、不默認放行。consumer 不另建 journal，也不在 scope 不明時新送；由既有 Boundary 負責 journal：同一 db／UID／dataset、現行 epoch、同 generation、完整快照、無本機 in-flight 的記錄經 `confirmPendingPage` 確認 matched，走既有 `journal.removeIf(record, guard)`；異常與清除失敗留原 gate。receipt 跨 UID 時只補事件，不碰原 UID 的 journal。若伺服器查無 receipt，仍顯示 `not-found` 且保留原 journal；由操作員核對後透過既有 `handleDismiss`（`dismiss`／`removeIf`，帶相同 scope、generation、線上及非 in-flight 守門）人工清除，或依既有規則 `manualContinue` 繼續，不把這兩個動作視為沒入帳的證明。錯資料集、讀取錯誤、另一筆非本事件命令、換範圍的遲到回應絕不由 consumer 自行清除。Boundary 若在重啟時鎖住外殼，matched 先由 Boundary 清掉；not-found 先走原人工流程，外殼掛載後繼續事件對帳。清 journal 不刪 claim 或停止後續補 receipt，也不更動既有 `commitCommand`。
 - 不靠心跳證明分頁存活：最後成功心跳起最多 45 秒可能仍允許平板送件；若真無活著且有效租約的 consumer，就不會開始扣款，平板最晚在本次等待截止提示確認。接手只在尚未 claim 且仍在 TTL 內可開始派送；同 UID 舊 epoch 的心跳、claim、結果與帳務寫入均被拒。落地已完成的命令仍由新 epoch 對帳。
-- **輪巡／公平性**：新 `pending` 用 `createdAt` 下界的即時查詢搭配 `where(state == pending)`、`limit(20)`；處理完每頁後向後推 cursor，翻頁仍每頁重查 TTL。另以每 60 秒最多一頁（5 筆）、兩種狀態交替輪巡過往 `pending` 和 `uncertain`（依 `createdAt` 與文件 ID 穩定排序、保留 cursor 至頁尾再重頭；最多一個 sweep 同時執行），前者安全收尾未 claim 或做 claim 對帳，後者只對帳；不能反覆取同一批前 20 而餓死後續。上述 60 秒是基準間隔：連續兩次空頁或讀取錯誤後間隔逐次加倍，最長 10 分鐘（§3.10 的退避）；讀到事件或收到新 `pending` 即恢復 60 秒。超出額度時停止輪巡並提示；不承諾舊事件即時對帳。查詢所需索引必須驗證，`firestore.indexes.json` 僅加必要索引（不改帳務索引）。
+- **輪巡／公平性**：新 `pending` 用 `createdAt` 下界的即時查詢搭配 `where(state == pending)`、`limit(20)`；處理完每頁後向後推 cursor，翻頁仍每頁重查 TTL。另以每 60 秒最多一頁（5 筆）、兩種狀態交替輪巡過往 `pending` 和 `uncertain`（依 `createdAt` 與文件 ID 穩定排序、保留 cursor 至頁尾再重頭；最多一個 sweep 同時執行），前者安全收尾未 claim 或做 claim 對帳，後者只對帳；不能反覆取同一批前 20 而餓死後續。上述 60 秒是基準間隔：連續兩次空頁起、或每次讀取錯誤，間隔加倍，最長 10 分鐘（§3.10 的退避）；輪巡讀到事件即恢復 60 秒，即時查詢收到新 `pending` 則在已排定的那次輪巡之後才恢復。超出額度時停止輪巡並提示；不承諾舊事件即時對帳。查詢所需索引必須驗證，`firestore.indexes.json` 僅加必要索引（不改帳務索引）。
 
 ### 3.6 結果碼與平板訊息
 
@@ -187,7 +187,7 @@ v2（2026-12-08，EasyOrder #751、#752、#753）相對 v1：(1) 櫃台「停用
 | 送出前讀到綁定仍為 `bound`，但帳戶與確認畫面顯示的不同（剛被改綁，§3.7 第 8 點） | 「帳戶資料剛更新，請重新刷臉」 |
 | 送出前發現沒有可用綁定（確認畫面本來就沒有帳戶、已取消綁定） | 「這張臉還沒綁定帳戶，請到櫃台」 |
 
-**維護中或資料集不符時沒有結果碼，這是預期行為。** `dataHead.maintenance` 為 `true`，或 `datasetId` 與 consumer 目前作用域不同時，consumer 不 claim、不入帳、也不寫結果；平板等到上限後顯示「等結果逾時」的文字。沒有入帳也沒有誤報，不要改成回傳成功或確定失敗。
+**維護中或資料集不符時平板只看到逾時，這是預期行為。** 尚未 claim、且通過時限、裝置與綁定檢查的事件，若 `dataHead.maintenance` 為 `true`，或 `datasetId` 與 consumer 目前作用域不同，consumer 不 claim、不入帳、也不寫結果（時限、裝置、綁定的拒絕仍照常寫結果）；平板等到上限後顯示「等結果逾時」的文字。沒有入帳也沒有誤報，不要改成回傳成功或確定失敗。
 
 結果只含狀態碼、命令／交易編號、租約 epoch、時間；不含價格、餘額、交易明細、帳戶名稱。
 

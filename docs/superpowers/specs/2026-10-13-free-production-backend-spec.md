@@ -54,7 +54,7 @@
 
 Google sign-in 後要求 `email_verified=true`、provider 為 Google，且 `operators/{uid}` 的 `active=true`、email 精確相符。**只限制 email 網域不足以授權**；可核准特定 Gmail 或公司 Google 帳號，不推定每個公司網域帳號均有權。操作者文件無 `role` 或 permission matrix，核准者權限相同。
 
-新帳號先經 Google Auth 建立 UID，未核准前只能看到「尚未取得使用權」，不能讀業務資料。專案維護者可用 Firebase console 或維護 CLI 的 `finalize --operators`（§9.3）加入／停用 UID。另外，目前持有使用權者可在「今日設定 → 帳號」列出所有帳號、以 Google email 建立邀請 `operatorInvites/{email}`、取消邀請，並刪除其他人的 `operators/{uid}`（不能刪自己，同一個 batch 必須刪掉該 email 的邀請）；被邀請者以該 email 的 Google 帳號登入時，以同一個 batch 建立本人的 `operators/{uid}`（`active=true`）並刪除邀請，邀請只能用一次。持有者不能邀請自己的 email，也不能改任何人的 `active`；但可以刪除停用中的帳號後重新邀請同一個 email，對方兌換後就是啟用的帳號（停用不是帳號頁的權限邊界）。應用端仍不能列出未核准者，仍沒有 `role`；刪除只移除白名單文件，不刪 Firebase Auth 使用者。維護者的部署／復原 IAM 職責不是產品 RBAC。
+新帳號先經 Google Auth 建立 UID，未核准前只能看到「尚未取得使用權」，不能讀業務資料。專案維護者可用 Firebase console 或維護 CLI 的 `finalize --operators`（§9.3）加入／停用 UID。另外，目前持有使用權者可在「今日設定 → 帳號」列出所有帳號、以 Google email 建立邀請 `operatorInvites/{email}`、取消邀請，並刪除其他人的 `operators/{uid}`（不能刪自己，同一個 batch 必須刪掉該 email 的邀請）；被邀請者以該 email 的 Google 帳號登入時，以同一個 batch 建立本人的 `operators/{uid}`（`active=true`）並刪除邀請，邀請只能用一次。持有者不能邀請自己的 email，也不能改任何人的 `active`；但可以刪除停用中的帳號後重新邀請同一個 email，對方兌換後就是啟用的帳號（只在測試階段接受，停用不是帳號頁的權限邊界；正式啟用前要重新確認）。應用端仍不能列出未核准者，仍沒有 `role`；刪除只移除白名單文件，不刪 Firebase Auth 使用者。維護者的部署／復原 IAM 職責不是產品 RBAC。
 
 ### 4.2 使用權租約
 
@@ -160,7 +160,7 @@ readCommand(commandId: string): Promise<CommandReceipt | null>
 
 登入只保護入口，Rules 才是後端：除明列路徑外 deny all；禁止 normal client delete 任何財務／command／結帳文件（唯一例外：`studentCodes/{oldCode}` 索引文件，只能由 `ChangeStudentCode` 或 `DeleteStudent` 原子刪除；透過 `getAfter(commands/{commandId})` 驗證 `before.student.studentCode == oldCode`，且 ChangeStudentCode 的 `after.student.studentCode == newCode`、DeleteStudent 的 `after.student.status == 'deleted'` 且學生文件代號不變），禁止跨欄位多塞值。command create 的規則集中檢查 Auth、allowlist、有效 lease、maintenance=false、schema、合法 kind 與所有固定 counterpart。每個投影文件自身規則須證明 **原 command 不存在且本次 getAfter(command) 存在**、path／before／after／revision 完全符合該 command；不能引用歷史 command 重放，也不能夾帶額外學生／交易變更。
 
-最大一般帳務 commit 五份文件：command、dataHead、transaction、student、day。不依賴規則快取的存取次數：command 規則讀 allowlist＋lease 共 2，head／tx／student／day 各 before/after 共 8，合計 10；四個投影各查舊 command 不存在＋新 command 共 2，合計 8；加上 SDK 對租約的 VerifyMutation 1 次，整筆 19，低於上限 20。新建目標用 exists-before 取代 get-before，不額外疊加；Rules helper 不得重複 get；菜單／帳戶驗證共用已讀 day/student，不能任意加第 11 個存取。正常交易 day 必須先由 EnsureDay 建立。各命令的次數與量法見 [Rules 預算](../../ops/p05-rules-budget.md)。
+一般帳務 commit 五份文件：command、dataHead、transaction、student、day。不依賴規則快取的存取次數：command 規則讀 allowlist＋lease 共 2，head／tx／student／day 各 before/after 共 8，合計 10；四個投影各查舊 command 不存在＋新 command 共 2，合計 8；加上 SDK 對租約的 VerifyMutation 1 次，今日訂餐整筆 19。過去日的補登交易多查一次補登標記，為 20；`ChangeStudentCode` 也是 20，都已用滿上限，沒有餘裕。新建目標用 exists-before 取代 get-before，不額外疊加；Rules helper 不得重複 get；菜單／帳戶驗證共用已讀 day/student，不能任意加第 11 個存取。正常交易 day 必須先由 EnsureDay 建立。各命令的次數與量法見 [Rules 預算](../../ops/p05-rules-budget.md)。
 
 **改 Rules 時必須在 Emulator 用最複雜的 command 與完整對抗測試，證明每寫入≤10、每 transaction≤20、expression limits 與所有 counterpart 檢查仍成立**；計入 get/exists/getAfter 各呼叫，不靠 caching 省略上限證明。若超限，先在相同 Spark 架構內減少投影／重分檢查並更新本文；不得刪驗證、改成只信任 JS 或啟用 Blaze。仍不能成立就停下並提出具體失敗證據，該寫入不得開放。
 
