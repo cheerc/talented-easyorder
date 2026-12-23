@@ -1,54 +1,47 @@
-# Contributing to EasyOrder POS
+# 開 PR、審查與合併
 
-Thank you for your interest in contributing to EasyOrder POS! This guide will help you get started.
+commit、PR、審查、合併的規則只寫在這裡。開發環境見 [README](README.md#getting-started)，安全與操作邊界見 [CLAUDE.md](CLAUDE.md)，前端與測試命令見 [frontend/CLAUDE.md](frontend/CLAUDE.md)。
 
-## Fork & Setup
+## 分支與 commit
 
-See the [Getting Started section in README.md](./README.md#getting-started) for environment setup instructions.
+- 從最新的 `main` 開分支，PR 目標也是 `main`。外部貢獻者先 fork。
+- 一個 PR 只做一件事，盡量小。
+- commit 與 PR 的標題、內文用中文，描述使用者看得到的效果或修正；可加 `docs:`、`fix:` 等前綴，不強制。
+- 有對應 issue 時在標題末尾加編號，例如 `日結頁備份後不再誤報「其他裝置已更新資料」（#596）`；squash merge 會用 PR 標題當 commit 標題。
 
-## Branch Flow
+## 程式與測試
 
-1. **Fork** this repository
-2. Create a **feature branch** from the current default branch (`main`): `git checkout -b feat/your-feature main`
-3. Make your changes with clear, focused commits
-4. Open a **Pull Request** targeting the current default branch (`main`)
-
-For the formal backend, read the current [development handoff](./docs/DEVELOPMENT-HANDOFF.md) first; its phase and authorization boundaries take precedence over historical instructions.
-
-## CI Requirements
-
-PR validation is determined by the current [CI workflow](./.github/workflows/ci.yml). Its npm commands run with working directory `frontend/`; the workflow also runs project-specific Emulator proofs on non-docs changes. A docs-only PR (every changed path is a Markdown file, a `.graphifyignore` file, or a `pdf|png|jpg|jpeg|gif|svg|txt` file under `docs/`; renames count as delete plus add; any other file, such as `docs/**/*.json`, runs full CI) is classified separately and skips build, lint, and test steps; required CI success for that path is not evidence that app checks ran. A docs-only merge on `main` also skips them when the previous `main` commit (the push's `before`) already has a successful push run; that success means the parent commit's full validation is inherited, not re-run for this commit. The docs check (`node scripts/check-docs.mjs`: relative links, anchors, backticked repo paths, and a 24 KB limit on every `CLAUDE.md`) is never skipped: it runs on every PR and every push to `main`, including docs-only ones. To run a command locally, first use `cd frontend`; select the checks applicable to your change and report skipped or unrun checks accurately.
-
-## Code Review
-
-- PR 由獨立的 reviewer（subagent 或另開的 session，不是作者本身）依 [REVIEW.md](./REVIEW.md) 審查最新 head；reviewer 要先讀 `REVIEW.md` 與變更區域的 `CLAUDE.md`。
-- 合併條件：最新 head 的 review 沒有未解的 🔴 Important finding，且 required CI 通過。符合時以 squash merge 合併到 `main`。
-- 合併前須取得使用者授權之工作流程對該 PR 最新 head 的合併核可（不是 GitHub Actions 的 workflow／Environment 核准）；未取得不得合併；作者不自行決定合併，除非使用者對該 PR 明確指示。一般合併以 squash merge 進行，不使用 `--admin`；`--admin` 只在使用者對該 PR 另行授權時使用，見 [正式後端交接](./docs/DEVELOPMENT-HANDOFF.md)。由誰執行合併不在本 repo 規範，交給各環境自己的工作流程決定。
+- TypeScript 維持 strict，不用 `any`；型別不明時用 `unknown` 加型別檢查，測試假資料用 `Record<string, unknown>`。
+- 新功能與行為變更要有測試，且驅動實際入口；沿用附近 `__tests__/` 的寫法。先 commit 會失敗的測試（RED），再 commit 實作（GREEN）；純文件與不改行為的重構除外。
 - 不以 skip、停用測試或重開 PR 的方式換取綠燈。
-- 外部貢獻者的 PR 需 maintainer 審核同意。
-- 一個 PR 只做一件事。
 
-## Commit 與 PR 標題
+## PR 內文
 
-- Commit message 與 PR 標題、內文使用中文，描述使用者看得到的效果或修正；可加 `docs:`、`fix:` 等前綴，但不強制。
-- 對應 issue 時在標題末尾加上編號，例如 `日結頁備份後不再誤報「其他裝置已更新資料」（#596）`；squash merge 以 PR 標題作為 commit 標題。
-- 不寫真實姓名、餘額或其他個資。
-- PR 內文依 [PR template](./.github/PULL_REQUEST_TEMPLATE.md) 填寫，必填欄位與 [正式後端交接](./docs/DEVELOPMENT-HANDOFF.md) 的要求一致。
+依 [PR template](.github/PULL_REQUEST_TEMPLATE.md) 填寫，不刪欄位：
 
-## Code Quality
+- 如實記錄 base／head SHA、對應的 spec 章節或驗收案例、精確命令與結果、RED／GREEN、CI run、已知限制、是否部署。沒跑的就寫沒跑。
+- `docs-check: arch=? adr=? area=?`：這次變更有沒有讓規格（arch）、[決策紀錄](docs/decisions.md)（adr）或該區域的 `CLAUDE.md`（area）過期；有就在同一個 PR 更新。環境狀態或待辦改變時更新 [STATUS](docs/STATUS.md)。
+- 不複製角色、模型或 effort 等工作流程設定。
 
-- **TypeScript strict mode** — all code must be fully typed
-- **No `any`** — use proper types or `unknown` with type guards
-- **Lint clean** — run `npm run lint` before committing
-- **No secrets** — never commit credentials, API keys, or service account files
+## CI
 
-## Testing
+必跑項目以 [CI workflow](.github/workflows/ci.yml) 為準。
 
-- New features must include tests
-- Use [Vitest](https://vitest.dev/) for unit tests
-- Follow existing test patterns in `__tests__/` directories
-- Mock data should use `Record<string, unknown>` instead of `any`
+- **只改文件的 PR**：所有變更都是 Markdown、`.graphifyignore`，或 `docs/` 下的 `pdf|png|jpg|jpeg|gif|svg|txt`（改名算刪除加新增；其他檔案如 `docs/**/*.json` 會跑完整 CI）。這種 PR 跳過 build、lint、測試與 E2E，綠燈**不代表**跑過 app 檢查，PR 也不能這樣寫。
+- **合併到 `main` 的文件變更**：前一個 `main` commit 已有成功的 push run 時，繼承它的結果，不重跑。
+- **文件檢查永遠會跑**：`node scripts/check-docs.mjs`（相對連結、錨點、反引號裡的 repo 路徑、每份 `CLAUDE.md` 24 KB 上限）。
+- **`e2e` 彙總檢查**：所有分組都成功才通過；分類失敗、分組失敗、取消或缺少都不算通過。
 
-## Questions?
+## 審查
 
-Open a [GitHub Issue](https://github.com/cheerc/talented-easyorder/issues) if you have questions about contributing.
+- 由獨立的 reviewer（subagent 或另開的 session，不是作者）依 [REVIEW.md](REVIEW.md) 審查最新 head。`REVIEW.md` 不會自動載入，派工時要明說先讀它和變更區域的 `CLAUDE.md`。
+- 外部貢獻者的 PR 另需 maintainer 同意。
+
+## 合併
+
+- 條件：最新 head 的審查沒有未解的 🔴，且 required CI 通過。
+- 合併前，該 PR 的最新 head 要取得「使用者授權的工作流程」核可（不是 GitHub Actions 或 Environment 的核准）；沒有核可不得合併。作者不自行決定合併，除非使用者對該 PR 明確指示。
+- 用 squash merge 合併到 `main`，不用 `--admin`；只有使用者對該 PR 另行授權時才能用。
+- 由誰執行合併、採用哪些角色，由各環境自己的工作流程決定，不寫進本 repo。
+
+有問題請開 [GitHub Issue](https://github.com/cheerc/talented-easyorder/issues)。
