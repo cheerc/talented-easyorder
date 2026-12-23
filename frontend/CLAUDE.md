@@ -1,39 +1,44 @@
-# Frontend guidance
+# Frontend 指引
 
-本指引適用於 `frontend/`。Node 版本以 [`../.nvmrc`](../.nvmrc) 與 [`package.json`](package.json) 的 engines 為準；修改前端區域檔案時載入本檔。
+適用於 `frontend/`；改 root 的 `firestore.rules`、`scripts/` 或 CI 時也要讀。Node 版本以 [`../.nvmrc`](../.nvmrc) 與 [`package.json`](package.json) 的 engines 為準。安全邊界與資料相容規則在[根目錄指引](../CLAUDE.md)，這裡只寫前端怎麼做。
 
-## 開發與檢查命令
+## 命令
 
-以下命令的工作目錄皆為 `frontend/`：
+工作目錄皆為 `frontend/`：
 
 ```bash
-npm run dev                 # 一般模式
+npm run dev                 # 需要 .env（範本 .env.example）
 npm run lint
 npm run build
-npx vitest run              # 一般單元測試；Emulator-only suites 未設定時可能 skip
-npm run test:cloud-backup   # demo-easyorder Firestore Emulator 備份驗證
-npm run test:e2e            # demo-easyorder Auth/Firestore Emulator + cloud E2E
+npx vitest run              # 單元測試；Emulator 專用的 suite 會 skip
+npm run test:cloud-backup   # 備份與重播，用 Firestore Emulator
+npm run test:e2e            # 完整 E2E，用 Auth／Firestore Emulator
 ```
 
-CI 的 `build-and-test` 與穩定的 `e2e` 彙總檢查各自依獨立變更分類執行；`e2e` 僅在八個 Playwright 設定及 Hosting smoke 分組全部成功時通過。文件專用變更明確跳過分組；分類失敗、分組失敗／取消或缺少分組都不能當作通過。每組使用獨立 `demo-easyorder` Emulator；`npm run test:e2e` 仍是原本本機完整入口。
+其他 Emulator suite 見 [`package.json`](package.json) 的 `test:*`；PR 必跑哪些以 [CI workflow](../.github/workflows/ci.yml) 為準。
 
-Cloud Rules／command 證明需在 `demo-easyorder` Emulator 中實際執行；Vitest skip 不是 Emulator pass。App project TypeScript baseline、required gates 及 docs-only CI 分類以 [workflow](../.github/workflows/ci.yml) 和 [正式後端 handoff](../docs/DEVELOPMENT-HANDOFF.md) 為準；bare `tsc` 或 Vite build 不能取代 App project baseline。只改文件時做 diff、連結與路徑核對即可，不能宣稱跑過 app suites。
+- **帳務、command、Rules 的證明要在 Emulator 實際執行。** 一般 Vitest 會把這些 suite 標成 skip，skip 不是通過。
+- **型別要檢查 App project：** `npx tsc --noEmit -p tsconfig.app.json`。不帶 `-p` 的 `npx tsc --noEmit` 不會檢查任何檔案，Vite build 也不做型別檢查，兩者都不能代替。App project 有既有錯誤，以 [baseline](../docs/ops/baselines/75e7a96-tsc-app.txt) 和 base commit 的輸出對照，不可新增。
+- **依賴帶 install script 時 `npm ci` 會失敗**（`.npmrc` 的 `strict-allow-scripts`，刻意如此）：先 `npm ci --ignore-scripts`，用 `npm install-scripts ls` 列出，以 `npm install-scripts approve|deny <pkg>` 判定並在 PR 寫理由，再重跑 `npm ci`。
 
-`frontend/.npmrc` 開 `strict-allow-scripts`：新增或升級的依賴若帶 install script，`npm ci` 會以 ESTRICTALLOWSCRIPTS 失敗（設計行為）；先 `npm ci --ignore-scripts`，再用 `npm install-scripts ls` 列出、`npm install-scripts approve|deny <pkg>` 判定並在 PR 寫理由，最後重跑 `npm ci`。
+## 程式導航
 
-## Mode 與程式導航
+| 位置 | 內容 |
+|---|---|
+| `src/appMode.ts`、`src/App.tsx` | 判定 Firebase 設定、組裝應用 |
+| `src/providers/`、`src/auth/` | Firebase 初始化、登入、使用權 |
+| `src/domain/` | 領域契約與算式 |
+| `src/firebase/` | 雲端 repository、command、備份 |
+| `src/store/`、`src/components/` | 狀態與畫面 |
 
-- `src/appMode.ts` 判定 Firebase 設定並 fail closed；`src/App.tsx` 組裝應用；`src/providers/`、`src/auth/` 管理 Firebase 與登入；`src/domain/` 放領域契約，`src/firebase/` 放 cloud repository，`src/store/` 與 `src/components/` 放狀態及介面。沿用附近的測試與分層，不在 UI 繞過 repository。
-- 只有雲端正式版：沒有 prototype／local 模式。缺 Firebase 設定必須 fail closed（畫面只顯示標題與錯誤訊息，`main` 的 aria-label 為「Firebase 設定錯誤」），不得新增本機業務資料模式或退回 local POS。
-- Cloud 業務寫入經 typed command／repository，Firestore Rules 是授權邊界；不得恢復裸寫、legacy sync、離線排隊或以登入 UI 代替 Rules。租約是否有效以伺服器確認及 Rules 為準，不用本機倒數授權。
-- 未知提交結果時保留原 command ID，先確認 receipt／server state；不可當失敗換 ID 重送或重複收款。讀取須遵循 server confirmation、新鮮度及 fail-closed 契約。詳見 [正式後端 spec](../docs/superpowers/specs/2026-10-13-free-production-backend-spec.md)，不要在此複製完整 schema／流程。
+沿用附近的分層與測試寫法。
 
-## UI 風格
+## 動到下列行為前，先讀規格
 
-改雲端頁或 `src/components/ui/` 的畫面前，先讀 [`../docs/FRONTEND-UI-STYLE.md`](../docs/FRONTEND-UI-STYLE.md)（字級／間距 token、等比放大、共用元件、HelpTip 與 Callout 分類、版面原則）。
+規則全文在[後端 spec](../docs/superpowers/specs/2026-10-13-free-production-backend-spec.md)，這裡只列一句提醒：
 
-## 驗收與相容
-
-- 帳務、command 或 Rules 變更依適用 unit、真 Emulator 與 UI/E2E gates 驗證；照 handoff／CI 的實際適用範圍選命令並記錄結果，不以一般 Vitest 的 skip 代替安全證明。
-- 新增或改變 command kind 時，同步檢查 `src/firebase/cloudBackup.ts` decoder/replay 與備份相容測試；不相容資料須 fail closed。細節以後端 spec 的備份章節與備份測試為準。
-- 不建立泛用或空白的 firebase、domain、store、components、docs 子目錄指引。只有穩定且區域專屬的規則才新增更深層文件。
+- **寫入**（§6、§8）：業務寫入只經 typed command／repository，UI 不直接寫 Firestore，也不離線排隊；授權由 Rules 決定，不是登入畫面。
+- **使用權**（§4.2）：是否有效由伺服器與 Rules 判定，不用本機倒數。
+- **結果未知**（§6.2、§8、[命令復原契約](../docs/superpowers/specs/2026-10-21-cloud-command-recovery-contract.md)）：保留原 command ID，先查 receipt；不可當成失敗換 ID 重送或再收一次款。
+- **讀取**（§8）：以伺服器確認過的資料為準；過期、不完整或讀不到時停下來，不猜。
+- **缺 Firebase 設定**（§5、§8）：只顯示標題與錯誤訊息（`main` 的 aria-label 為「Firebase 設定錯誤」），不得退回或新增任何本機業務資料模式。
