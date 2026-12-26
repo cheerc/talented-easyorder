@@ -5,7 +5,7 @@
 //     backup while any other command is unresolved, and the navigation lock keeps the operator on this page while the
 //     backup itself is unresolved, so no other page can start a command meanwhile;
 //  3. the page shows no server data, so it has no data-updated notice (#596). F2 reads the server again on entry.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
 import { BackupScreen } from '../screens/BackupScreen';
 import './CloudBackupPage.css';
 
@@ -19,7 +19,9 @@ export interface CloudBackupPageProps {
 export function CloudBackupPage({ identityKey, onNavigationStateChange, hasUnresolvedPendingCommands = false }: CloudBackupPageProps) {
   const [backupRecovering, setBackupRecovering] = useState(false);
   const onRecoveryChange = useCallback((active: boolean) => setBackupRecovering(active), []);
-  useEffect(() => {
+  // Before paint, not after: the lock must be gone in the same commit that brings the form back, or an F key pressed in
+  // between is ignored (#813).
+  useLayoutEffect(() => {
     onNavigationStateChange?.(identityKey, backupRecovering ? 'recovering' : 'resolved');
   }, [backupRecovering, identityKey, onNavigationStateChange]);
 

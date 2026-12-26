@@ -789,8 +789,9 @@ export function CloudDayClosePage({
   }, [authorizationScopeKey, loadSnapshot, scopeKey]);
 
   const hasRecovery = page.recovery !== null;
-  // The only reporter of the navigation state of this page.
-  useEffect(() => {
+  // The only reporter of the navigation state of this page. Before paint, not after: the lock must be gone in the same
+  // commit that brings the form back, or an F key pressed in between is ignored (#813).
+  useLayoutEffect(() => {
     onNavigationStateChange?.(
       identityKey,
       page.authorizationRevoked ? 'revoked' : hasRecovery ? 'recovering' : 'resolved',

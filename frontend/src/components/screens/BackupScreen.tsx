@@ -167,7 +167,8 @@ export const BackupScreen = React.memo(function BackupScreen({ onRecoveryChange,
 
   const recoveryActive = recovery !== null;
   const hostLockNeeded = recoveryActive || verifying;
-  useEffect(() => { onRecoveryChangeRef.current?.(hostLockNeeded); }, [hostLockNeeded]);
+  // The host passes this on to the navigation lock, so it must not lag behind the controls (#813).
+  useLayoutEffect(() => { onRecoveryChangeRef.current?.(hostLockNeeded); }, [hostLockNeeded]);
   useEffect(() => () => { onRecoveryChangeRef.current?.(false); }, []);
 
   const ownsOperation = (operation: BackupOperation): operation is BackupOperation & { intent: Readonly<RecordBackupIntent> } => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
 import type { Firestore } from 'firebase/firestore';
 import type { CommandReceipt, CommandResult } from '../../domain/cloudCommands';
 import { normalizeStudentCodeOrThrow } from '../../domain/student';
@@ -639,7 +639,9 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
   }, [identityKey, repository, loadSnapshot, scopeVersion]);
 
   const hasRecovery = page.recovery !== null;
-  useEffect(() => {
+  // Before paint, not after: the lock must be gone in the same commit that brings the form back, or an F key pressed in
+  // between is ignored (#813).
+  useLayoutEffect(() => {
     onNavigationStateChange?.(
       identityKey,
       page.authorizationRevoked ? 'revoked' : hasRecovery ? 'recovering' : 'resolved',
