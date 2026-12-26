@@ -13,15 +13,15 @@ permissions:
 
 # 手動與排程分開分組：手動執行不取消正在跑的每日執行。
 concurrency:
-  group: e2e-proof-fail-${{ github.event_name }}-${{ github.ref }}
+  group: e2e-proof-timeout-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
   e2e-shards:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 1
     steps:
-      - run: exit 1
+      - run: sleep 300
 
   e2e:
     needs: [e2e-shards]
