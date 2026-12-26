@@ -27,10 +27,12 @@ commit、PR、審查、合併的規則只寫在這裡。開發環境見 [README]
 
 必跑項目以 [CI workflow](.github/workflows/ci.yml) 為準。
 
-- **只改文件的 PR**：所有變更都是 Markdown、`.graphifyignore`，或 `docs/` 下的 `pdf|png|jpg|jpeg|gif|svg|txt`（改名算刪除加新增；其他檔案如 `docs/**/*.json` 會跑完整 CI）。這種 PR 跳過 build、lint、測試與 E2E，綠燈**不代表**跑過 app 檢查，PR 也不能這樣寫。
+- **只改文件的 PR**：所有變更都是 Markdown、`.graphifyignore`，或 `docs/` 下的 `pdf|png|jpg|jpeg|gif|svg|txt`（改名算刪除加新增；其他檔案如 `docs/**/*.json` 會跑完整 CI）。這種 PR 跳過 build、lint 與測試，綠燈**不代表**跑過 app 檢查，PR 也不能這樣寫。
 - **合併到 `main` 的文件變更**：前一個 `main` commit 已有成功的 push run 時，繼承它的結果，不重跑。
 - **文件檢查永遠會跑**：`node scripts/check-docs.mjs`（相對連結、錨點、反引號裡的 repo 路徑、每份 `CLAUDE.md` 24 KB 上限）。
-- **`e2e` 彙總檢查**：所有分組都成功才通過；分類失敗、分組失敗、取消或缺少都不算通過。
+- **E2E 不在 PR 上跑**：[E2E workflow](.github/workflows/e2e-tests.yml) 每天在 `main` 執行，也可手動執行，不是合併條件。所有分組都成功，`e2e` 彙總才通過；分組失敗、取消或缺少都不算通過。
+- **要手動跑 E2E 的 PR**：改到 E2E 檔案，或改到送出與結果不明的復原流程時，作者合併前跑一次 `gh workflow run e2e-tests.yml --ref <PR 分支>`，把 run 連結放進 PR。
+- **有未關閉的 `nightly-e2e` issue 時**：先處理它，再合併其他改到程式的 PR。
 
 ## 審查
 
