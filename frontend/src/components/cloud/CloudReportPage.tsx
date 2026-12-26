@@ -48,7 +48,7 @@ export interface CloudReportPageProps {
   identityKey: string;
   /** 目前操作員；沒有 email 的紀錄用它判斷「是不是自己」（#668），不新增任何讀取。 */
   operatorSelf?: OperatorSelf | null;
-  onNavigationStateChange?: (identityKey: string, state: 'recovering' | 'revoked' | 'resolved') => void;
+  onNavigationStateChange?: ((identityKey: string, state: 'recovering' | 'revoked' | 'resolved') => void) | undefined;
   onOpenDayClose?: (dayId: string) => void;
   onOpenAccountHistory?: (studentId: string, range: CloudLedgerDateRange) => void;
 }

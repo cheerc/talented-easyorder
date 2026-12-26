@@ -208,9 +208,9 @@ interface CloudDayMenuFormProps {
   onSubmit: (value: CloudDayMenuDraft) => void;
   disabled?: boolean;
   /** #686: reads last week's menus on demand. Without it the 「複製上週菜單」 button is not offered. */
-  loadLastWeekMenus?: () => Promise<CloudLastWeekMenuItem[]>;
+  loadLastWeekMenus?: (() => Promise<CloudLastWeekMenuItem[]>) | undefined;
   /** P3：這天已存的菜單用的供應商已刪除或停用時，它在菜單上的店名；表單會提示改選。 */
-  unavailableVendorName?: string | null;
+  unavailableVendorName?: string | null | undefined;
 }
 
 type LastWeekState =

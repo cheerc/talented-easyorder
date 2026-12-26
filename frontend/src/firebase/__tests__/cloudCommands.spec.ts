@@ -934,7 +934,7 @@ async function rawP07DayArtifacts(input: {
   dayId: string;
   payload: RawMap;
   expectedRevision?: number;
-  expectedHeadSeq?: number;
+  expectedHeadSeq?: number | undefined;
 }): Promise<RawP07Artifacts> {
   const [headSnapshot, daySnapshot] = await withAdmin(async db => Promise.all([
     getDoc(doc(db, 'system/dataHead')),
@@ -1212,7 +1212,7 @@ function replaceRawCommandId(artifacts: RawOrderArtifacts, commandId: string): v
 }
 
 type ForgedEntry = {
-  kind?: 'other' | 'payment';
+  kind?: 'other' | 'payment' | undefined;
   day?: string;
   /** Puts the server into the state under test (`broken`), then back into an acceptable one for the control. */
   state?: (broken: boolean) => Promise<void>;

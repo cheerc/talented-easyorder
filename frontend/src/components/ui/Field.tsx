@@ -4,8 +4,8 @@ import './Field.css';
 interface FieldProps {
   label: string;
   htmlFor?: string;
-  help?: string;
-  error?: string;
+  help?: string | undefined;
+  error?: string | undefined;
   children: React.ReactNode;
   className?: string;
 }

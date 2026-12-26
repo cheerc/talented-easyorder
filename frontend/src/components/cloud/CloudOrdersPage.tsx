@@ -53,7 +53,7 @@ export interface CloudOrdersPageProps {
   identityKey: string;
   onNavigationStateChange?: (identityKey: string, state: 'recovering' | 'revoked' | 'resolved') => void;
   /** 第一次載入時要顯示的回填營業日（例如從日結頁或異常頁帶過來）；沒提供則顯示伺服器今天。 */
-  initialBackfillDayId?: string;
+  initialBackfillDayId?: string | undefined;
   onDraftCleared?: () => void;
   /** 櫃台頁「到今日設定」連結；由外殼決定實際分頁（P3 只提供入口，不改導覽行為）。 */
   onOpenSettings?: () => void;

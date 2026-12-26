@@ -6,7 +6,7 @@ import './LedgerUnclosedBanner.css';
 /** 開帳區與日結頁共用：過去有未關帳的日子時，每次開帳、關帳都看得到的警示（契約 §11）。 */
 export function LedgerUnclosedBanner({ ledger, onOpenAnomalies }: {
   ledger: CloudLedgerView | undefined;
-  onOpenAnomalies?: () => void;
+  onOpenAnomalies?: (() => void) | undefined;
 }) {
   const days = unclosedPastDayIds(ledger);
   if (days.length === 0) return null;

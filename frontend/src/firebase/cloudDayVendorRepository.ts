@@ -186,7 +186,7 @@ export interface SetOpeningCashInput {
    * Required (1–500 characters) when openingCash differs from the counted cash of the last closed day
    * before dayId; the writer enforces this, not the Rules (contract §11). Omit it otherwise.
    */
-  reason?: string;
+  reason?: string | undefined;
 }
 
 export type CloudDayVendorCommandIntent =

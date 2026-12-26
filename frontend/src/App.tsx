@@ -58,7 +58,7 @@ function CloudSections({ db, leaseEpoch, identityKey, operatorUid, operatorEmail
   /** 目前操作員的 Google email；帳號頁用來擋「邀請自己」。 */
   operatorEmail: string;
   hasUnresolvedPendingCommands: boolean;
-  recoveryScope?: CloudPendingRecoveryScopeInfo;
+  recoveryScope?: CloudPendingRecoveryScopeInfo | undefined;
 }) {
   const [cloudSection, setCloudSection] = useState<CloudSection>(() => isCounterStart() ? 'orders' : 'students');
   const pageGenerationRef = useRef(0);
@@ -67,7 +67,7 @@ function CloudSections({ db, leaseEpoch, identityKey, operatorUid, operatorEmail
   const [accountTab, setAccountTab] = useState<CloudSection>('day-close');
   const [dayVendorGeneration, setDayVendorGeneration] = useState(0);
   const [ordersGeneration, setOrdersGeneration] = useState(0);
-  const [leaveTarget, setLeaveTarget] = useState<{ section: CloudSection; dayId?: string; postCloseEntry?: OpeningMismatchAnomaly; reload?: true } | null>(null);
+  const [leaveTarget, setLeaveTarget] = useState<{ section: CloudSection; dayId?: string | undefined; postCloseEntry?: OpeningMismatchAnomaly | undefined; reload?: true } | null>(null);
   const dirtyRef = useRef(false);
   const operator = useOperator();
   const { autoSignOutDue, noteAutoSignOut } = useFirebase();

@@ -136,7 +136,7 @@ export interface ExecuteOptions {
   /** Most documents this run may write; the run stops at the batch boundary that would pass it (R10). */
   maxWrites: number;
   /** Emulator-only test seam: called after a batch committed and before its progress is recorded. */
-  afterCommit?: (batchIndex: number) => void;
+  afterCommit?: ((batchIndex: number) => void) | undefined;
 }
 
 export interface ExecuteResult {

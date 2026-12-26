@@ -18,11 +18,11 @@ export interface CloudTransactionInput {
   businessDate: string;
   createdAt: string;
   type: 'order' | 'payment' | 'expense' | 'refund';
-  mealKind?: 'bento' | 'other' | null;
-  mealPrice?: number;
-  paidAmount?: number;
-  amount?: number;
-  status?: 'active' | 'voided' | string;
+  mealKind?: 'bento' | 'other' | null | undefined;
+  mealPrice?: number | undefined;
+  paidAmount?: number | undefined;
+  amount?: number | undefined;
+  status?: 'active' | 'voided' | string | undefined;
   otherItemName?: string;
   note?: string;
   [key: string]: unknown;

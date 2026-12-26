@@ -83,7 +83,7 @@ export interface PreviousClosedDay {
   dayId: string;
   countedCash: number;
   /** 目前日結版本的關帳後補記淨額（契約 §15.3）；省略視為 0。 */
-  postCloseNet?: number;
+  postCloseNet?: number | undefined;
 }
 
 /** 有效關帳現金：實點加上目前日結版本的關帳後補記淨額。 */

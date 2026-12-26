@@ -21,7 +21,7 @@ export interface AuthGateProps {
   db: Firestore;
   access: OperatorAccess;
   lease?: ActiveLeaseState;
-  onAcquireLease?: (options?: AcquireLeaseOptions) => Promise<LeaseResult>;
+  onAcquireLease?: ((options?: AcquireLeaseOptions) => Promise<LeaseResult>) | undefined;
   onReleaseLease?: () => Promise<boolean>;
   /** #691: this tab was taken over by another operator; shown until acknowledged. Defaults to the FirebaseProvider's. */
   kicked?: KickedNotice | null;

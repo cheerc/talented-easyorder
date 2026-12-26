@@ -18,9 +18,9 @@ function deferred<T = void>() {
 
 interface WriteGate {
   mode: 'before-server' | 'after-server';
-  intercepted: ReturnType<typeof deferred>;
-  release: ReturnType<typeof deferred>;
-  completed: ReturnType<typeof deferred>;
+  intercepted: ReturnType<typeof deferred<void>>;
+  release: ReturnType<typeof deferred<void>>;
+  completed: ReturnType<typeof deferred<void>>;
   requests: number;
 }
 
@@ -859,8 +859,8 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
         const locksWhileRemoteCheckPending = await navigator.locks.query();
         return {
           peerCompletedBeforeRemoteCheck,
-          heldForNamespace: locksWhileRemoteCheckPending.held.some(lock => lock.name === lockName),
-          peerPendingForNamespace: locksWhileRemoteCheckPending.pending.some(lock => lock.name === lockName),
+          heldForNamespace: locksWhileRemoteCheckPending.held?.some(lock => lock.name === lockName),
+          peerPendingForNamespace: locksWhileRemoteCheckPending.pending?.some(lock => lock.name === lockName),
         };
       }, { peerRecord: second, lockName });
 
