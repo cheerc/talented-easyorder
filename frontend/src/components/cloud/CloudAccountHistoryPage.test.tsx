@@ -292,6 +292,32 @@ describe('CloudAccountHistoryPage', () => {
     expect(candidates).not.toHaveTextContent('林小明');
   });
 
+  it('#799: picking the already selected account reads it again instead of staying on loading', async () => {
+    render(<CloudAccountHistoryPage db={{} as never} leaseEpoch={4} identityKey="operator-a:4:p799" initialStudentId={studentId} initialRange={range} />);
+    await screen.findByTestId('account-history-ready');
+    fireEvent.change(screen.getByRole('textbox', { name: '搜尋目前學生帳戶' }), { target: { value: '001' } });
+    fireEvent.click(screen.getByRole('button', { name: /林小明/ }));
+    expect(await screen.findByTestId('account-history-ready')).toBeInTheDocument();
+    expect(mocks.readAccountHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('#799: querying before any account is selected does not load, and the range is used once one is picked', async () => {
+    render(<CloudAccountHistoryPage db={{} as never} leaseEpoch={4} identityKey="operator-a:4:p799-none" />);
+    const submit = screen.getByRole('button', { name: '查詢完整歷史' });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.change(screen.getByRole('combobox', { name: '查帳日期範圍' }), { target: { value: 'custom' } });
+    fireEvent.change(screen.getByLabelText('查帳開始日期'), { target: { value: date } });
+    fireEvent.change(screen.getByLabelText('查帳結束日期'), { target: { value: date } });
+    fireEvent.click(submit);
+    expect(submit).toBeEnabled();
+    expect(screen.getByText('請搜尋並選取目前學生名單中的帳戶。')).toBeInTheDocument();
+    expect(mocks.readAccountHistory).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole('textbox', { name: '搜尋目前學生帳戶' }), { target: { value: '001' } });
+    fireEvent.click(screen.getByRole('button', { name: /林小明/ }));
+    expect(await screen.findByTestId('account-history-ready')).toBeInTheDocument();
+    expect(mocks.readAccountHistory).toHaveBeenCalledExactlyOnceWith({ range, studentId, leaseEpoch: 4 });
+  });
+
   it('clears the account content and candidates after a read loses the lease', async () => {
     const navigation = vi.fn();
     render(<CloudAccountHistoryPage db={{} as never} leaseEpoch={4} identityKey="operator-a:4"

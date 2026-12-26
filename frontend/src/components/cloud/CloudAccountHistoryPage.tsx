@@ -252,12 +252,13 @@ export function CloudAccountHistoryPage({
       const next = rangeKind === 'custom' ? validateCloudLedgerRange({ kind: 'custom', startDate, endDate })
         : createCloudLedgerDateRange(rangeKind, anchorDate || leaseToday);
       setFormError('');
-      setLoading(true);
+      // Without a selected account nothing reads this range yet, so there is nothing to wait for (#799).
+      setLoading(selectedId !== null);
       setSnapshot(null);
       setLoadError('');
       setRange(next);
     } catch (error) { setFormError(errorText(error)); }
-  }, [anchorDate, endDate, leaseToday, rangeKind, startDate]);
+  }, [anchorDate, endDate, leaseToday, rangeKind, selectedId, startDate]);
 
   const accountDeleted = snapshot?.account.studentStatus === 'deleted';
   /** A past, never-closed row can still be corrected, but only from the day-close backfill view. */
@@ -287,6 +288,8 @@ export function CloudAccountHistoryPage({
         {search.trim() && candidateStudents.length > 0 && <div aria-label="目前帳戶候選">{candidateStudents.map(student => <button type="button" key={student.studentId}
           disabled={loading} onClick={() => {
             setSelectedId(student.studentId); setSnapshot(null); setLoading(true); setLoadError('');
+            // Reselecting the current account changes no other input of the read effect (#799).
+            setRefresh(value => value + 1);
           }}>
           {student.displayName}（{student.studentCode}）
         </button>)}</div>}

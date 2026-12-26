@@ -40,10 +40,11 @@ import './CloudDayVendorsPage.css';
 import { operatorDisplayLabel, type OperatorSelf } from '../../domain/operatorDisplay';
 import { formatBusinessDate } from '../../utils/businessDate';
 
+/** `key` names the request a result answers: day, server load of the page and ledger snapshot (#797). */
 type PreviousClosedLookupView =
   | { status: 'idle' }
-  | { status: 'ready'; dayId: string; context: CloudOpeningContextLookup }
-  | { status: 'error'; dayId: string; message: string };
+  | { status: 'ready'; key: string; context: CloudOpeningContextLookup }
+  | { status: 'error'; key: string; message: string };
 
 export interface CloudDayVendorsPageProps {
   view?: 'combined' | 'day' | 'vendors';
@@ -131,6 +132,8 @@ interface PageState {
   scopeKey: string;
   authorizationRevoked: boolean;
   snapshot: CloudDayVendorSnapshot | null;
+  /** Which page load `snapshot` came from. The opening chain replacing the snapshot after its own re-read keeps it. */
+  snapshotLoad: number;
   /**
    * The server-confirmed snapshot from before the command in flight and the one re-read that follows its receipt (#585). Display
    * only: the old content stays in place, locked with `inert`, instead of vanishing behind a text panel. Never used to build a
@@ -243,6 +246,7 @@ function initialPageState(scopeKey: string): PageState {
     scopeKey,
     authorizationRevoked: false,
     snapshot: null,
+    snapshotLoad: 0,
     refreshingSnapshot: null,
     loading: true,
     loadError: '',
@@ -447,6 +451,7 @@ export function CloudDayVendorsPage({
   const [previousLookup, setPreviousLookup] = useState<PreviousClosedLookupView>({ status: 'idle' });
   /** Bumped by the retry button so a failed previous-closed-day lookup can run again without reloading the page. */
   const [lookupAttempt, setLookupAttempt] = useState(0);
+  const lookupKeyRef = useRef<string | null>(null);
   const authorizationScopeKey = `${identityKey}:${leaseEpoch}`;
   const authorizationScopeRef = useRef(authorizationScopeKey);
   const revokedScopeRef = useRef<string | null>(null);
@@ -665,6 +670,7 @@ export function CloudDayVendorsPage({
           ...chainDrafts,
           openingChain: chainAfter === undefined ? previous.openingChain : chainAfter,
           snapshot,
+          snapshotLoad: requestId,
           refreshingSnapshot: null,
           dayIdDraft: snapshot.dayId,
           loading: false,
@@ -1308,9 +1314,17 @@ export function CloudDayVendorsPage({
   };
 
   const readLatestOpening = async (dayId: string) => {
+    const lookupKey = lookupKeyRef.current;
     const latest = await repository.loadSnapshot(dayId);
     const context = await repository.findOpeningContext(dayId);
-    return { snapshot: latest, context };
+    return { snapshot: latest, context, lookupKey };
+  };
+
+  /** The chain's own re-read answers the form too, unless the form has since asked a newer question. */
+  const keepLatestLookup = ({ context, lookupKey }: Awaited<ReturnType<typeof readLatestOpening>>) => {
+    if (lookupKey !== null && lookupKeyRef.current === lookupKey) {
+      setPreviousLookup({ status: 'ready', key: lookupKey, context });
+    }
   };
 
   /** Everything after an await in the chain must still belong to the same page, user, lease and chain. */
@@ -1382,7 +1396,7 @@ export function CloudDayVendorsPage({
         || latestOffer.targetDayId !== input.offer.targetDayId;
       if (midnight || changed) {
         chainRef.current = null;
-        setPreviousLookup({ status: 'ready', dayId, context: latest.context });
+        keepLatestLookup(latest);
         guard.update(previous => ({
           ...previous,
           snapshot: latest.snapshot,
@@ -1421,9 +1435,9 @@ export function CloudDayVendorsPage({
     const guard = chainGuard(chain.token);
     guard.setChain({ ...chain, phase: 'opening-check' });
     const entry = chain.entry!;
-    const stop = (message: string, latest?: { snapshot: CloudDayVendorSnapshot; context: CloudOpeningContextLookup }) => {
+    const stop = (message: string, latest?: Awaited<ReturnType<typeof readLatestOpening>>) => {
       if (!guard.owned()) return;
-      if (latest) setPreviousLookup({ status: 'ready', dayId: chain.dayId, context: latest.context });
+      if (latest) keepLatestLookup(latest);
       guard.setChain({ ...chain, phase: 'stopped', message });
       if (latest) guard.update(previous => ({ ...previous, snapshot: latest.snapshot }));
     };
@@ -1482,11 +1496,11 @@ export function CloudDayVendorsPage({
     }
     let reason: string | undefined;
     if (ledger) {
-      if (previousLookup.status !== 'ready' || previousLookup.dayId !== snapshot.dayId) {
+      if (!lookupContext) {
         updatePage(previous => ({ ...previous, actionError: '尚未確認上一個已關帳日的實點現金，請稍候或重新整理後再開帳。' }));
         return;
       }
-      if (openingDifference(previousLookup.context.previous, openingCash) !== null) {
+      if (openingDifference(lookupContext.previous, openingCash) !== null) {
         reason = page.openingReasonText.trim();
         if (reason.length < 1 || reason.length > 500) {
           updatePage(previous => ({ ...previous, actionError: '開帳現金與上次有效關帳現金不同，必須填寫 1 至 500 字的差額原因。' }));
@@ -1557,23 +1571,26 @@ export function CloudDayVendorsPage({
   // 開帳表單只需要「上一個已關帳日」：依日期分段往回找，不依賴整段帳務異常掃描（契約 §11.2）。
   const lookupDayId = ledger && canSetOpeningCash && snapshot ? snapshot.dayId : null;
   const ledgerKey = ledger?.status === 'ready' ? `seq:${ledger.snapshot.seq}` : (ledger?.status ?? 'none');
+  // #797: an earlier result for the same day is not ready once the page has been re-read or the ledger has moved.
+  const lookupKey = lookupDayId === null ? null : `${lookupDayId}|${page.snapshotLoad}|${ledgerKey}`;
+  lookupKeyRef.current = lookupKey;
   useEffect(() => {
-    if (lookupDayId === null) return undefined;
+    if (lookupDayId === null || lookupKey === null) return undefined;
     let cancelled = false;
     repository.findOpeningContext(lookupDayId).then(
-      result => { if (!cancelled) setPreviousLookup({ status: 'ready', dayId: lookupDayId, context: result }); },
+      result => { if (!cancelled) setPreviousLookup({ status: 'ready', key: lookupKey, context: result }); },
       (error: unknown) => {
         if (cancelled) return;
         setPreviousLookup({
-          status: 'error', dayId: lookupDayId, message: error instanceof Error ? error.message : '無法讀取上一個已關帳日',
+          status: 'error', key: lookupKey, message: error instanceof Error ? error.message : '無法讀取上一個已關帳日',
         });
       },
     );
     return () => { cancelled = true; };
-  }, [repository, lookupDayId, ledgerKey, lookupAttempt]);
-  const lookupReady = previousLookup.status === 'ready' && previousLookup.dayId === lookupDayId;
+  }, [repository, lookupDayId, lookupKey, lookupAttempt]);
+  const lookupReady = previousLookup.status === 'ready' && previousLookup.key === lookupKey;
   const lookupContext = lookupReady ? previousLookup.context : null;
-  const lookupError = previousLookup.status === 'error' && previousLookup.dayId === lookupDayId;
+  const lookupError = previousLookup.status === 'error' && previousLookup.key === lookupKey;
   const postCloseOffer = offerFor(page.openingCashText);
   const postCloseChecked = page.openingPostCloseChecked && postCloseOffer !== null;
   const chain = page.openingChain;
