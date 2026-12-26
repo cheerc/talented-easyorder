@@ -1290,6 +1290,7 @@ const forgedEntries: Array<[string, ForgedEntry]> = [
   ['transaction date other than the command target', {
     day: yesterday, state: () => seedMarkedDay(yesterday), forge: artifacts => { artifacts.transactionAfter.businessDate = today; },
   }],
+  ['maintenance mode', { state: broken => withAdmin(db => updateDoc(doc(db, 'system/dataHead'), { maintenance: broken })) }],
   ['negative meal price', {
     kind: 'other', state: () => withAdmin(db => updateDoc(doc(db, `days/${dayId}`), { 'totals.mealTotal': 500 })),
     forge: artifacts => reprice(artifacts, { mealPrice: -1 }),
@@ -1696,6 +1697,15 @@ describeWithEmulator('P05 production command repository and Rules', () => {
     await seedBase({ withBusinessDocs: true });
     const artifacts = await rawOrderArtifacts(orderInput('dcdddddd-dddd-4ddd-8ddd-dddddddddddd', 'p05-non-holder'));
     await expectRawBatchDeniedUnchanged(authedDb(operatorB), artifacts);
+  });
+
+  it('P05.38: a holder signed in with another email than the operator document cannot write a raw command closure', async () => {
+    await seedBase({ withBusinessDocs: true });
+    const other = { ...operatorA, email: 'p05-other@example.test' };
+    const artifacts = await rawOrderArtifacts();
+    artifacts.command.actor.email = other.email;
+    artifacts.transactionAfter.operatorEmail = other.email;
+    await expectRawBatchDeniedUnchanged(authedDb(other), artifacts);
   });
 
   it('P7.691: after another operator takes over a live lease, the displaced holder\'s full raw command closure (old epoch) is denied atomically and the new holder\'s command commits', async () => {

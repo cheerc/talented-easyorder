@@ -589,6 +589,8 @@ describeWithEmulator('P11 CloseDay／ReopenDay: repository, receipt and producti
     ['the previous settlement snapshot is altered', a => {
       a.command.before = { ...a.command.before, previousSettlement: { ...a.previous, countedCash: 1100 } };
     }],
+    ['the reopened version names another previous revision', a => { a.settlement.previousRevision = 9; syncSnapshots(a); }],
+    ['the reopened version is written at another revision path', a => { a.settlementPath = `days/${a.dayId}/settlements/3`; }],
   ])('P11.11: a raw ReopenDay is denied atomically when %s', async (_label, attack) => {
     ok(await repository().closeDay(await closeInput({ countedCash: 1170 })));
     const raw = await rawSettlement('ReopenDay', { reason: '補登' });

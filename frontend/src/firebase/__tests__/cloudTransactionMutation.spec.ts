@@ -362,11 +362,11 @@ function syncSnapshots(a: RawMutation) {
     : { head: a.headAfter, day: a.dayAfter, transaction: a.transactionAfter };
 }
 
-type BatchOptions = { omitDay?: boolean; omitStudent?: boolean; omitTransaction?: boolean };
+type BatchOptions = { omitHead?: boolean; omitDay?: boolean; omitStudent?: boolean; omitTransaction?: boolean };
 
 function rawMutationBatch(db: Firestore, a: RawMutation, options: BatchOptions = {}) {
   const batch = writeBatch(db);
-  batch.update(doc(db, 'system/dataHead'), a.headAfter);
+  if (!options.omitHead) batch.update(doc(db, 'system/dataHead'), a.headAfter);
   if (!options.omitDay) batch.update(doc(db, `days/${a.dayId}`), a.dayAfter);
   if (a.studentAfter && !options.omitStudent) batch.update(doc(db, `students/${a.studentId}`), a.studentAfter);
   if (!options.omitTransaction) batch.update(doc(db, `transactions/${a.transactionId}`), a.transactionAfter);
@@ -810,6 +810,18 @@ describeWithEmulator('P10a transaction corrections, voids, cancels and undo: rep
     await expectRawDenied(await rawMutationArtifacts(meal.transactionId, spec), { omitTransaction: true });
     await expectRawDenied(await rawMutationArtifacts(meal.transactionId, spec), { omitStudent: true });
     await expectRawDenied(await rawMutationArtifacts(meal.transactionId, spec), { omitDay: true });
+
+    // The write is still required when the command claims that document did not change.
+    const voided: TransactionMutationPayload = { kind: 'VoidTransaction', payload: { reason: '點錯' } };
+    const skipped = [['head', 'omitHead'], ['transaction', 'omitTransaction'], ['student', 'omitStudent'], ['day', 'omitDay']] as const;
+    for (const attempt of [spec, voided]) {
+      for (const [projection, option] of skipped) {
+        const raw = await rawMutationArtifacts(meal.transactionId, attempt);
+        raw.command.after = { ...raw.command.after, [projection]: raw.command.before[projection] };
+        await expectRawDenied(raw, { [option]: true });
+      }
+    }
+    await assertSucceeds(rawMutationBatch(authedDb(operatorA), await rawMutationArtifacts(meal.transactionId, voided)).commit());
   });
 
   it('P10.21 (L09): a transaction cannot be updated or deleted without a command, even by the holder', async () => {
