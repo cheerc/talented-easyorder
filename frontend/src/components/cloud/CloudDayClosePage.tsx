@@ -663,6 +663,9 @@ export function CloudDayClosePage({
       let acceptedCommand: PreparedCommand | null = null;
       let planFollowUp: BackfillPlan | null = backfillPlanRef.current;
       if (planFollowUp && snapshot.datasetId !== planFollowUp.datasetId) planFollowUp = null;
+      // Another day is on screen: the plan stops running by itself (and locking the navigation); back on its own day the
+      // operator continues or drops it.
+      if (planFollowUp && snapshot.dayId !== planFollowUp.dayId) planFollowUp = { ...planFollowUp, auto: false };
       let planDone = false;
       if (resolvesOperation && boundOperation) {
         const completedOperation: DayCloseCommandOperation = boundOperation;
