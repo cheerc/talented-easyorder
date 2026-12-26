@@ -6,10 +6,12 @@ import { fileURLToPath } from 'node:url';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
 const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+const e2eWorkflow = readFileSync(new URL('../../.github/workflows/e2e-tests.yml', import.meta.url), 'utf8');
+const jobSection = (name) => e2eWorkflow.split(`\n  ${name}:\n`)[1]?.split(/\n  (?=[\w-]+:\n)/)[0] ?? '';
 const pkg = JSON.parse(readFileSync(new URL('../../frontend/package.json', import.meta.url), 'utf8'));
 const gate = fileURLToPath(new URL('../e2e-ci-gate.mjs', import.meta.url));
 
-test('CI runs every existing Playwright configuration and Hosting smoke in isolated shards', () => {
+test('the E2E workflow runs every existing Playwright configuration and Hosting smoke in isolated shards', () => {
   const script = pkg.scripts['test:e2e'];
   const expected = ['playwright.config.ts', ...script.matchAll(/--config\s+(playwright\.[\w-]+\.config\.ts)/g)].map(x => typeof x === 'string' ? x : x[1]).sort();
   const required = [
@@ -17,27 +19,56 @@ test('CI runs every existing Playwright configuration and Hosting smoke in isola
     'playwright.p13a.config.ts', 'playwright.p13a-dev.config.ts', 'playwright.p13a-no-config.config.ts',
     'playwright.p13b1.config.ts', 'playwright.p13b2.config.ts', 'playwright.keyboard.config.ts',
   ].sort();
-  const actual = [...workflow.matchAll(/^\s+- config: (playwright(?:\.[\w-]+)?\.config\.ts)$/gm)].map(x => x[1]).sort();
+  const actual = [...e2eWorkflow.matchAll(/^\s+- config: (playwright(?:\.[\w-]+)?\.config\.ts)$/gm)].map(x => x[1]).sort();
   assert.deepEqual(expected, required);
   assert.deepEqual(actual, required);
-  assert.match(workflow, /- config: hosting\s*$/m);
-  assert.match(workflow, /fail-fast: false/);
-  const shards = workflow.split('  e2e-shards:\n')[1]?.split('  e2e:\n')[0] ?? '';
-  const aggregate = workflow.split('  e2e:\n')[1] ?? '';
-  assert.match(shards, /needs: change-scope/);
-  assert.doesNotMatch(shards, /needs:.*build-and-test/);
-  assert.match(shards, /needs\.change-scope\.outputs\.docs_only == 'false'/);
+  assert.match(e2eWorkflow, /- config: hosting\s*$/m);
+  assert.match(e2eWorkflow, /fail-fast: false/);
+  const shards = jobSection('e2e-shards');
+  const aggregate = jobSection('e2e');
+  assert.doesNotMatch(shards, /^    (needs|if):/m, 'the nightly shards always run');
   assert.match(shards, /firebase emulators:exec --project demo-easyorder --only auth,firestore/);
-  assert.match(aggregate, /needs: \[change-scope, e2e-shards\]/);
+  assert.match(aggregate, /needs: \[e2e-shards\]/);
   assert.match(aggregate, /if: always\(\)/);
   assert.match(aggregate, /node --test scripts\/__tests__\/e2e-ci\.test\.mjs/);
-  assert.match(aggregate, /node scripts\/e2e-ci-gate\.mjs/);
-  assert.match(workflow, /name: playwright-report-\$\{\{ matrix\.config \}\}/);
-  assert.match(workflow, /name: test-results-\$\{\{ matrix\.config \}\}/);
+  assert.match(aggregate, /node scripts\/e2e-ci-gate\.mjs "\$SHARDS_RESULT"/);
+  assert.match(e2eWorkflow, /name: playwright-report-\$\{\{ matrix\.config \}\}/);
+  assert.match(e2eWorkflow, /name: test-results-\$\{\{ matrix\.config \}\}/);
+});
+
+test('pull requests and main pushes no longer run browser suites', () => {
+  assert.doesNotMatch(workflow, /^  e2e(-shards)?:$/m);
+  assert.doesNotMatch(workflow, /playwright/i);
+});
+
+test('E2E runs only on the daily schedule or by hand, and a manual run never cancels the nightly one', () => {
+  const on = /^on:\n((?:(?: {2}.*)?\n)+?)(?=\S)/m.exec(e2eWorkflow)?.[1] ?? '';
+  assert.deepEqual([...on.matchAll(/^ {2}([\w_]+):/gm)].map(x => x[1]).sort(), ['schedule', 'workflow_dispatch']);
+  const group = /^concurrency:\n  group: (.*)$/m.exec(e2eWorkflow)?.[1] ?? '';
+  const resolve = (event) => group.replaceAll('${{ github.event_name }}', event).replaceAll('${{ github.ref }}', 'refs/heads/main');
+  assert.notEqual(resolve('schedule'), resolve('workflow_dispatch'));
+  assert.match(e2eWorkflow, /cancel-in-progress: \$\{\{ github\.event_name == 'workflow_dispatch' \}\}/);
+});
+
+test('a separate last job opens the nightly issue whenever the aggregate is not successful', () => {
+  const notify = jobSection('notify-nightly-failure');
+  assert.match(notify, /needs: \[e2e\]/);
+  const condition = /^    if: (.*)$/m.exec(notify)?.[1] ?? '';
+  // Without a status function GitHub adds success(), which would skip the job exactly when it is needed.
+  assert.match(condition, /^always\(\) &&/);
+  const runs = (result, event) => new Function('always', 'github', 'needs', `return (${condition});`)(
+    () => true, { event_name: event }, { e2e: { result } });
+  for (const result of ['failure', 'cancelled', 'skipped']) assert.equal(runs(result, 'schedule'), true, result);
+  assert.equal(runs('success', 'schedule'), false);
+  for (const result of ['failure', 'cancelled', 'success']) assert.equal(runs(result, 'workflow_dispatch'), false, result);
+  assert.match(notify, /issues: write/);
+  assert.equal(e2eWorkflow.match(/issues: write/g)?.length, 1, 'only the notify job may write issues');
+  for (const kept of [/likely-flaky/, /possible-regression/, /gh issue list --label nightly-e2e --state open/,
+    /gh issue comment/, /gh issue create/]) assert.match(notify, kept);
 });
 
 test('browser shard budget leaves execution time after observed slow dependency installation', () => {
-  const shards = workflow.split('  e2e-shards:\n')[1]?.split('  e2e:\n')[0] ?? '';
+  const shards = jobSection('e2e-shards');
   const jobMinutes = Number(shards.match(/^    timeout-minutes: (\d+)$/m)?.[1]);
   // run 42058577173: browser/dependency installation was cancelled after 559s.
   // run 42055665921: npm ci 53s, PDF tools 5s, longest browser suite 238s.
@@ -54,11 +85,10 @@ test('browser shard budget leaves execution time after observed slow dependency 
   assert.doesNotMatch(shards, /continue-on-error:/);
 });
 
-test('aggregate gate accepts only a successful full run or an explicit docs-only bypass', () => {
+test('aggregate gate accepts only a fully successful shard matrix', () => {
   const run = (...args) => spawnSync(process.execPath, [gate, ...args], { cwd: repo }).status;
-  assert.equal(run('success', 'false', 'success'), 0);
-  assert.equal(run('success', 'true', 'skipped'), 0);
-  for (const args of [[], ['failure', 'true', 'skipped'], ['success', '', 'skipped'], ['success', 'false', 'skipped'], ['success', 'false', 'failure'], ['success', 'false', 'cancelled'], ['success', 'true', 'success']]) {
+  assert.equal(run('success'), 0);
+  for (const args of [[], [''], ['failure'], ['cancelled'], ['skipped'], ['success', 'success']]) {
     assert.notEqual(run(...args), 0, args.join(' '));
   }
 });
@@ -70,7 +100,7 @@ test('change-scope classifies via the tested script with rename detection off', 
   assert.match(scope, /node scripts\/ci-change-scope\.mjs/);
   assert.doesNotMatch(scope, /grep -v '\^docs\/'/);
   assert.doesNotMatch(scope, /event_name }}" != "pull_request"/);
-  const build = workflow.split('  build-and-test:\n')[1]?.split('  e2e-shards:\n')[0] ?? '';
+  const build = workflow.split('  build-and-test:\n')[1] ?? '';
   assert.match(build, /node --test \.\.\/scripts\/__tests__\/ci-change-scope\.test\.mjs/);
 });
 
@@ -84,7 +114,7 @@ test('change-scope inherits the parent push result only on push, never on workfl
   // gh/diff failure must fail closed to full CI
   assert.match(scope, /parent_green=false/);
   assert.match(scope, /workflow_dispatch\)[\s\S]*docs_only=false/);
-  const build = workflow.split('  build-and-test:\n')[1]?.split('  e2e-shards:\n')[0] ?? '';
+  const build = workflow.split('  build-and-test:\n')[1] ?? '';
   assert.doesNotMatch(build, /Docs-only PR detected/);
 });
 
@@ -93,7 +123,7 @@ test('change-scope inherits the parent push result only on push, never on workfl
 // 20-minute job timeout. Evidence: runs 42757108002, 42759804425, 42760681241.
 // Contract: every install sub-step is its own named step, is bounded below the job
 // budget, and may retry at most once (install commands only, never tests).
-const shardsSection = () => workflow.split('  e2e-shards:\n')[1]?.split('  e2e:\n')[0] ?? '';
+const shardsSection = () => jobSection('e2e-shards');
 const shardSteps = () => shardsSection().split(/\n      - (?=\w+:)/).slice(1);
 const stepName = (s) => s.match(/^name: (.*)$/m)?.[1] ?? '';
 const stepNamed = (re) => shardSteps().find(s => re.test(stepName(s)));
