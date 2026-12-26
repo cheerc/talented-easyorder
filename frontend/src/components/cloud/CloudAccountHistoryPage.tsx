@@ -252,12 +252,13 @@ export function CloudAccountHistoryPage({
       const next = rangeKind === 'custom' ? validateCloudLedgerRange({ kind: 'custom', startDate, endDate })
         : createCloudLedgerDateRange(rangeKind, anchorDate || leaseToday);
       setFormError('');
-      setLoading(true);
+      // Without a selected account nothing reads this range yet, so there is nothing to wait for (#799).
+      setLoading(selectedId !== null);
       setSnapshot(null);
       setLoadError('');
       setRange(next);
     } catch (error) { setFormError(errorText(error)); }
-  }, [anchorDate, endDate, leaseToday, rangeKind, startDate]);
+  }, [anchorDate, endDate, leaseToday, rangeKind, selectedId, startDate]);
 
   const accountDeleted = snapshot?.account.studentStatus === 'deleted';
   /** A past, never-closed row can still be corrected, but only from the day-close backfill view. */
