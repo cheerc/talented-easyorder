@@ -3,7 +3,8 @@ import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { AuthGate } from '../AuthGate';
 import type { OperatorAccess } from '../../firebase/authService';
 import type { ActiveLeaseState } from '../../firebase/activeAccountLease';
-import { signInWithGoogle } from '../../firebase/authService';
+import { signInWithGoogle, signOutOperator } from '../../firebase/authService';
+import { clearSensitivePosData } from '../../store/clearSensitivePosData';
 import { readLeaseTakerEmail } from '../../firebase/activeAccountLease';
 
 vi.mock('../../firebase/authService', () => ({
@@ -382,6 +383,31 @@ describe('AuthGate: 授權閘門與白名單畫面', () => {
     expect(document.body.textContent).not.toMatch(/Epoch|租約|使用權|世代/);
     expect(screen.getByRole('button', { name: '登出' })).toBeTruthy();
     expect(screen.getByTestId('business-content')).toBeTruthy();
+  });
+
+  it('both sign-out paths hand the local sensitive-data cleanup to the auth service', async () => {
+    vi.mocked(signOutOperator).mockClear();
+    const profile = { uid: 'uid-me', email: 'me@example.com', displayName: '操作員 1' };
+    const rejected = render(
+      <AuthGate auth={mockAuth} db={mockDb} access={{ ok: false, reason: 'not_whitelisted', profile }}>
+        <span>business</span>
+      </AuthGate>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '登出 / 切換帳號' }));
+    expect(signOutOperator).toHaveBeenLastCalledWith(mockAuth, clearSensitivePosData);
+    rejected.unmount();
+
+    const lease: ActiveLeaseState = {
+      holderUid: 'uid-me', epoch: 3, updatedAt: new Date(), isKnown: true, isHolder: true, isExpired: false,
+    };
+    render(
+      <AuthGate auth={mockAuth} db={mockDb} access={{ ok: true, profile }} lease={lease}>
+        <span>business</span>
+      </AuthGate>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '登出' }));
+    await waitFor(() => expect(signOutOperator).toHaveBeenCalledTimes(2));
+    expect(signOutOperator).toHaveBeenLastCalledWith(mockAuth, clearSensitivePosData);
   });
 
   const approved: OperatorAccess = { ok: true, profile: { uid: 'uid-me', email: 'me@example.com', displayName: '我' } };

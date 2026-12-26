@@ -1,0 +1,24 @@
+// 死碼檢查：CI 執行 `npx knip --production`，結果必須是 0。只看正式程式會走到什麼，所以只有測試在用的
+// 檔案與 export 也算死碼。要加例外時在這裡寫原因；單一 export 用 JSDoc 的 `@public` 加原因標在宣告上。
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  // `src/main.tsx` 由 index.html 帶出，knip 的 Vite 支援會找到；下面是它找不到的正式入口。
+  "entry": [
+    // 由 vite.config.ts 的 workbox `importScripts` 掛進 service worker。
+    "public/retire-pos-network-cache.js!",
+    // 維護 CLI：repo 根目錄的 scripts/easyorder-data-maintenance.mjs 用路徑動態載入。
+    "src/maintenance/cli.ts!",
+    "src/maintenance/nodeIo.ts!"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx}!",
+    "public/**/*.js!",
+    "!src/**/__tests__/**!",
+    "!src/**/*.{test,spec}.{ts,tsx}!",
+    "!src/test/**!",
+    // 不是正式入口用的：一致性測試拿它和維護工具的 operatorDoc 比對（operatorDocParity.test.ts）。
+    "!src/firebase/operatorAdmin.ts!"
+  ],
+  // 同一個檔案內還在用的 export 是活的程式，只是多寫了 `export`。
+  "ignoreExportsUsedInFile": true
+}

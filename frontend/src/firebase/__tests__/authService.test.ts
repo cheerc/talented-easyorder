@@ -28,11 +28,8 @@ vi.mock('../firebaseModules', () => ({
   }),
 }));
 
-vi.mock('../../store/clearSensitivePosData', () => ({
-  clearSensitivePosData: mocks.mockClearSensitiveData,
-}));
-
-vi.mock('../../errors/errorBus', () => ({
+vi.mock('../../errors/errorBus', async importOriginal => ({
+  ...await importOriginal<typeof import('../../errors/errorBus')>(),
   emitError: mocks.mockEmitError,
 }));
 
@@ -55,10 +52,36 @@ beforeEach(() => {
 describe('signOutOperator', () => {
   it('clears sensitive data then signs out', async () => {
     const auth = {} as Parameters<typeof signOutOperator>[0];
-    await signOutOperator(auth);
+    await signOutOperator(auth, mocks.mockClearSensitiveData);
 
     expect(mocks.mockClearSensitiveData).toHaveBeenCalledOnce();
     expect(mocks.mockSignOut).toHaveBeenCalledWith(auth);
+  });
+
+  it('does not sign out until the cleanup handed in by the caller has completed', async () => {
+    const auth = {} as Parameters<typeof signOutOperator>[0];
+    let finishCleanup!: () => void;
+    const cleanup = vi.fn(() => new Promise<void>(resolve => { finishCleanup = resolve; }));
+
+    let signedOut = false;
+    const pending = signOutOperator(auth, cleanup).then(() => { signedOut = true; });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(mocks.mockSignOut).not.toHaveBeenCalled();
+    expect(signedOut).toBe(false);
+
+    finishCleanup();
+    await pending;
+    expect(mocks.mockSignOut).toHaveBeenCalledWith(auth);
+    expect(signedOut).toBe(true);
+  });
+
+  it('still signs out when the cleanup fails, and reports the failure', async () => {
+    const auth = {} as Parameters<typeof signOutOperator>[0];
+    await signOutOperator(auth, () => Promise.reject(new Error('清除失敗')));
+
+    expect(mocks.mockSignOut).toHaveBeenCalledWith(auth);
+    expect(mocks.mockEmitError).toHaveBeenCalledWith({ source: 'storage', message: '清除失敗' });
   });
 });
 
