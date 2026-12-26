@@ -48,7 +48,8 @@ describe('P10a mutation arithmetic (same as Rules)', () => {
     const after = applyTransactionMutation(tx(), { kind: 'CancelKeepDeposit', payload: { reason: '請假' } });
     expect(after).toMatchObject({ type: 'payment', status: 'active', mealKind: null, mealPrice: 0, paidAmount: 100, amount: 100, menuNameSnapshot: '' });
     expect(totalsContribution(after)).toMatchObject({ bentoCount: 0, mealTotal: 0, retainedReceipts: 100 });
-    expect(mutationCashEffect('CancelKeepDeposit', tx(), after).delta).toBe(0);
+    expect(mutationCashEffect('CancelKeepDeposit', tx(), after)).toEqual({ before: 100, after: 100, delta: 0, reasonKind: 'none', refundAmount: 0 });
+    expect(effect(tx({ paidAmount: 0, amount: -90 }), { kind: 'VoidTransaction', payload: { reason: '重複' } }).reasonKind).toBe('none');
   });
 
   it('L04 / zero-paid: cancelling with a refund voids and returns the paid cash once; a zero-paid cancel is a void, never a zero payment', () => {
@@ -84,8 +85,27 @@ describe('P10a mutation arithmetic (same as Rules)', () => {
     ['an inconsistent amount', tx(), { kind: 'CorrectTransaction', payload: { mealPrice: 90, paidAmount: 100, amount: 0, note: '', reason: 'x' } }],
     ['nothing changed', tx(), { kind: 'CorrectTransaction', payload: { mealPrice: 90, paidAmount: 100, amount: 10, note: '', reason: 'x' } }],
     ['cancelling a payment', payment(10), { kind: 'CancelRefund', payload: { reason: 'x' } }],
+    ['a refund given a meal price', refund(60), { kind: 'CorrectTransaction', payload: { mealPrice: 10, paidAmount: 0, amount: 60, note: 'x', reason: 'x' } }],
+    ['a refund given a paid amount', refund(60), { kind: 'CorrectTransaction', payload: { mealPrice: 0, paidAmount: 10, amount: 60, note: 'x', reason: 'x' } }],
+    ['a refund with a blank note', refund(60), { kind: 'CorrectTransaction', payload: { mealPrice: 0, paidAmount: 0, amount: 50, note: ' ', reason: 'x' } }],
+    ['a payment given a meal price', payment(10), { kind: 'CorrectTransaction', payload: { mealPrice: 5, paidAmount: 20, amount: 15, note: '', reason: 'x' } }],
+    ['income given a meal price', expense(0, 50), { kind: 'CorrectTransaction', payload: { mealPrice: 10, paidAmount: 60, amount: 50, note: 'x', reason: 'x' } }],
+    ['income corrected to zero', expense(0, 50), { kind: 'CorrectTransaction', payload: { mealPrice: 0, paidAmount: 0, amount: 0, note: 'x', reason: 'x' } }],
+    ['a payout given a paid amount', expense(80, 0), { kind: 'CorrectTransaction', payload: { mealPrice: 80, paidAmount: 10, amount: -70, note: 'x', reason: 'x' } }],
+    ['a payout corrected to zero', expense(80, 0), { kind: 'CorrectTransaction', payload: { mealPrice: 0, paidAmount: 0, amount: 0, note: 'x', reason: 'x' } }],
   ] as const)('refuses %s', (_label, before, mutation) => {
     expect(() => applyTransactionMutation(before as MutableTransaction, mutation as TransactionMutationPayload)).toThrow(TransactionMutationRejected);
+  });
+
+  it.each([
+    ['a payment of 1', payment(10), { mealPrice: 0, paidAmount: 1, amount: 1, note: '' }],
+    ['a refund of 1 with a one-character note', refund(60), { mealPrice: 0, paidAmount: 0, amount: 1, note: 'x' }],
+    ['income of 1 with a one-character note', expense(0, 50), { mealPrice: 0, paidAmount: 1, amount: 1, note: 'x' }],
+    ['a payout of 1', expense(80, 0), { mealPrice: 1, paidAmount: 0, amount: -1, note: 'x' }],
+    ['only the note', tx(), { mealPrice: 90, paidAmount: 100, amount: 10, note: '改備註' }],
+  ] as const)('accepts a correction to %s', (_label, before, values) => {
+    const after = applyTransactionMutation(before as MutableTransaction, { kind: 'CorrectTransaction', payload: { ...values, reason: 'x' } });
+    expect(after).toEqual({ ...before, ...values });
   });
 });
 

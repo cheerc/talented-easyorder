@@ -317,6 +317,29 @@ describe('cloudLedgerProjection: 投影數學與帳務計算', () => {
     }
   });
 
+  it('先比營業日、再比時間，和交易 ID 的順序無關', () => {
+    const row = (transactionId: string, businessDate: string, createdAt: string): CloudTransactionInput =>
+      ({ transactionId, studentId: 'stu-001', businessDate, createdAt, type: 'payment', paidAmount: 1, status: 'active' });
+    const sorted = sortTransactionsChronologically([
+      row('a', '2026-10-15', '2026-10-15T09:00:00.000Z'),
+      row('b', '2026-10-14', '2026-10-16T09:00:00.000Z'),
+      row('c', '2026-10-14', '2026-10-14T09:00:00.000Z'),
+    ]);
+    expect(sorted.map(tx => tx.transactionId)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('缺頁時仍給每筆增減：已作廢與櫃台收支是 0', () => {
+    const row = (transactionId: string, rest: Partial<CloudTransactionInput>): CloudTransactionInput => ({
+      transactionId, studentId: 'stu-001', businessDate: '2026-10-14', createdAt: '', type: 'order', mealPrice: 90, paidAmount: 100, status: 'active', ...rest,
+    });
+    const result = deriveStudentBalance(100, [
+      row('1-order', {}), row('2-voided', { status: 'voided' }),
+      row('3-cashier', { studentId: '__cashier__', type: 'expense', mealPrice: 0 }),
+      row('4-refund', { type: 'refund', amount: 30 }),
+    ], { complete: false });
+    expect(result.transactions.map(tx => tx.delta)).toEqual([10, 0, 0, -30]);
+  });
+
   // 缺頁不算 afterBalance（incomplete 標示）
   it('缺頁不算 afterBalance：complete: false 時不回精確數字', () => {
     const tx: CloudTransactionInput = {
