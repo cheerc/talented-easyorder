@@ -5,11 +5,6 @@ export function getTaiwanDate(): string {
   return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' });
 }
 
-/** Get Taiwan ISO string with +08:00 offset */
-export function getTaiwanISOString(): string {
-  return new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Taipei' }).replace(' ', 'T') + '+08:00';
-}
-
 const TAIPEI_DATE_TIME = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Taipei',
   year: 'numeric', month: '2-digit', day: '2-digit',

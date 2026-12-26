@@ -39,7 +39,7 @@
 - F3 按日菜單與當日開帳。每天只有晚餐；菜單表單先選供應商（只列使用中），再從這家的便當清單挑一道帶入名稱與價格（仍可修改），清單裡沒有的選「其他」自己輸入；當天仍只有一道，以 `SetDayMenu` 直接設定。換供應商會清掉名稱與價格；已存菜單的供應商已刪除或停用時表單不預選並提示改選。另提供「複製上週菜單」（列出上一個自然週一～五各日的菜單供挑選，帶入後仍可修改，以直接設定儲存；名稱與價格符合清單中某道便當時選那道，否則選「其他」），F1 提醒未設定菜單但不阻擋；尚無任何菜單時擋今日餐點，仍可繳費與明確輸入的其他餐點。
 - F1 保留 Q/W/E，新增 R 開啟其他餐點、重複訂餐確認、每次一份、其他餐點、繳費、櫃台現金收入／支出、成功後 5 秒撤回；換人與取消不殘留金額。正式版必須等待雲端確認才顯示成功。
 - F2 今日／本週／本月，份數分今日餐點與其他餐點，餐費、實際收現、支出、淨現金、筆數；依帳戶合併／原始明細；全日點現金、差異、關帳與重開。
-- F5 按帳戶與日期查交易、作廢原單、前後值與理由、結帳所有版次。匯出 CSV 與列印維持 `domain/ledgerExport.ts` 的既有欄位／兩種模式。
+- F5 按帳戶與日期查交易、作廢原單、前後值與理由、結帳所有版次。匯出 CSV 與列印維持 `domain/cloudLedgerExport.ts` 的既有欄位／兩種模式。
 - 每個業務異動、關帳／重開、應用內 CSV 匯出／列印發起、備份匯出皆有操作者 UID、email 快照、伺服器時間與結果。列印僅能記「發起」，不能聲稱印表機已印出；無法監控瀏覽器自有列印或截圖。
 
 ### 3.2 不包含
@@ -88,13 +88,13 @@ Firestore 時間為伺服器 Timestamp，repository adapter 輸出 UTC ISO `…Z
 | `system/accessLease` | §4 使用權 | AuthGate／登入交接 |
 | `accessEvents/{epoch}` | immutable：kind、holderUid、previousHolderUid、actorUid、actorEmail、at；編號等於租約新 epoch，與租約變更同交易寫入（§4.2） | 使用權稽核紀錄；App 只讀目前 epoch 那一筆以顯示占用者，不是授權來源 |
 | `system/dataHead` | schemaVersion、datasetId、seq、lastCommandId、maintenance、goLiveDate | 全域 command 序號與復原隔離 |
-| `students/{studentId}` | studentId（UUID）、studentCode（正規化編號）、displayName、aliases、status（`active`／`inactive`／`deleted`；`deleted` 只由 DeleteStudent 寫入，為終局墓碑，文件保留供報表與歷史解析）、openingBalance `{amount,asOfDate,note,createdAt}`、currentBalance、createdAt、revision | `StudentAccount`；face 欄預設 none/0、不接受裝置寫入 |
+| `students/{studentId}` | studentId（UUID）、studentCode（正規化編號）、displayName、aliases、status（`active`／`inactive`／`deleted`；`deleted` 只由 DeleteStudent 寫入，為終局墓碑，文件保留供報表與歷史解析）、openingBalance `{amount,asOfDate,note,createdAt}`、currentBalance、createdAt、revision | `CloudStudentRecord` |
 | `studentCodes/{studentCode}` | 唯一索引：studentId（UUID）、lastCommandId、updatedAt；保證 studentCode 不重複 | 唯一索引，CreateStudent 建立、ChangeStudentCode 原子換新刪舊、DeleteStudent 原子刪除（代號即可重用） |
 | `vendors/{vendorId}` | name、phone、note、status、deleted、createdAt、revision；menuItems（0–10 道 `{name, price}`，舊文件沒有此欄，讀成空清單） | `Vendor`；正常清單排除 deleted。menuItems 是開帳選菜用的便當清單，不是日帳來源 |
-| `days/{YYYY-MM-DD}` | status、revision、menu 或 null、openingCash 或 null、開帳人／時間、totals、lastSettlementRevision | `menusByDate`、`DailyCashSession`、businessDateStatuses 的唯一雲端來源 |
-| `transactions/{transactionId}` | 現行有效交易欄位＋`status:active\|voided`、revision、createdAt、createdSeq、operatorUid/email、source、cash metadata | `LedgerTransaction`；不保存 afterBalance／同步佇列狀態為權威 |
+| `days/{YYYY-MM-DD}` | status、revision、menu 或 null、openingCash 或 null、開帳人／時間、totals、lastSettlementRevision | `CloudDayRecord`；菜單、開帳現金與營業日狀態的唯一雲端來源 |
+| `transactions/{transactionId}` | 現行有效交易欄位＋`status:active\|voided`、revision、createdAt、createdSeq、operatorUid/email、source、cash metadata | `CloudOrderTransactionRecord`；不保存 afterBalance／同步佇列狀態為權威 |
 | `commands/{commandId}` | immutable：kind、seq、actor、leaseEpoch、committedAt、businessDate（nullable）、studentId（nullable）、固定型別 targets、before/after、reason、cashEffect、inputFingerprint | LedgerAuditEvent 投影＋新增／設定異動稽核＋冪等 receipt |
-| `days/{date}/settlements/{revision}` | immutable：closed/reopened、當時 totals、opening/expected/counted/difference、note、actor、sourceSeq、時間、前版參照 | `DailySettlement`；重開亦新增一版 |
+| `days/{date}/settlements/{revision}` | immutable：closed/reopened、當時 totals、opening/expected/counted/difference、note、actor、sourceSeq、時間、前版參照 | `CloudSettlementVersion`；重開亦新增一版 |
 | `backfillDays/{YYYY-MM-DD}` | immutable：dayId、reason、startedBy、startedAt、commandId；只由 StartBackfill 建立（[日結契約 §12](2026-10-17-cloud-day-close-contract.md)） | 補登標記；有標記的過去日才能補登交易 |
 | `postCloseEntries/{commandId}` | immutable：entryId、dayId、settlementRevision、direction、amount、reason、createdBy、createdAt、commandId；只由 RecordPostCloseEntry 建立（[日結契約 §15](2026-10-17-cloud-day-close-contract.md)） | 關帳後補記；不改營業日、交易、學生與日結版本 |
 

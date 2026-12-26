@@ -8,7 +8,13 @@
  * operators 的 update 仍一律 false，client 不能改 active。
  */
 
-import type { CloudOperatorDoc } from './firestoreSchema';
+/** operators/{uid} */
+export interface CloudOperatorDoc {
+  uid: string;
+  email: string;
+  displayName: string;
+  active: boolean;
+}
 
 export interface BootstrapOperatorInput {
   uid: string;

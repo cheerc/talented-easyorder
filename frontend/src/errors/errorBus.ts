@@ -32,13 +32,6 @@ export function onError(listener: ErrorListener): () => void {
   return () => listeners.delete(listener);
 }
 
-/**
- * Remove a previously subscribed listener.
- */
-export function offError(listener: ErrorListener): void {
-  listeners.delete(listener);
-}
-
 /** @internal — test-only reset */
 export function _resetForTest(): void {
   listeners.clear();

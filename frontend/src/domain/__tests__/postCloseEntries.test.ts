@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { effectiveClosingCash, isPostCloseEntryCounted, postCloseNet } from '../postCloseEntries';
+import { postCloseNet } from '../postCloseEntries';
 
 const entry = (settlementRevision: number, direction: 'income' | 'expense', amount: number) => ({ settlementRevision, direction, amount });
 
@@ -13,13 +13,11 @@ describe('關帳後補記的有效關帳現金（契約 §15.3）', () => {
 
   it('重開再關帳後（版號往後），舊補記不再計入', () => {
     const entries = [entry(1, 'expense', 50)];
-    expect(effectiveClosingCash(1000, entries, 1)).toBe(950);
-    expect(effectiveClosingCash(950, entries, 3)).toBe(950);
-    expect(isPostCloseEntryCounted({ settlementRevision: 1 }, 1)).toBe(true);
-    expect(isPostCloseEntryCounted({ settlementRevision: 1 }, 3)).toBe(false);
+    expect(postCloseNet(entries, 1)).toBe(-50);
+    expect(postCloseNet(entries, 3)).toBe(0);
   });
 
-  it('沒有補記時有效關帳現金就是實點', () => {
-    expect(effectiveClosingCash(1000, [], 1)).toBe(1000);
+  it('沒有補記時淨額是 0', () => {
+    expect(postCloseNet([], 1)).toBe(0);
   });
 });

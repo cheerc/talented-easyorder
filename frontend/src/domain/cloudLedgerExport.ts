@@ -1,4 +1,3 @@
-import { SETTLEMENT_CSV_COLUMNS, TRANSACTION_CSV_COLUMNS } from './ledgerExport';
 import type {
   CloudAuditRow,
   CloudMergedTransaction,
@@ -9,6 +8,51 @@ import type {
 } from './cloudLedgerReport';
 
 export type CloudCsvCell = { type: 'text'; value: string } | { type: 'number'; value: number };
+
+const TRANSACTION_CSV_COLUMNS = [
+  'business_date',
+  'transaction_id',
+  'created_at',
+  'student_id',
+  'student_name_snapshot',
+  'type',
+  'meal_price',
+  'paid_amount',
+  'amount',
+  'after_balance',
+  'menu_name_snapshot',
+  'vendor_name_snapshot',
+  'source_device',
+  'operator_id',
+  'sync_status',
+  'revision',
+  'note',
+  'voided_at',
+  'voided_by',
+  'void_reason',
+  'deposit_amount',
+  'unpaid_amount',
+  'bento_count',
+  'other_meal_items',
+] as const;
+
+const SETTLEMENT_CSV_COLUMNS = [
+  'business_date',
+  'settlement_revision',
+  'status',
+  'order_count',
+  'transaction_count',
+  'expected_cash',
+  'counted_cash',
+  'difference',
+  'note',
+  'closed_by',
+  'closed_at',
+  'reopened_by',
+  'reopened_at',
+  'reopen_reason',
+  'sync_status',
+] as const;
 
 export const CLOUD_TRANSACTION_CSV_COLUMNS = [
   ...TRANSACTION_CSV_COLUMNS,

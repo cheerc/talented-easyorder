@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
-import { emitError, onError, offError, _resetForTest } from '../errorBus';
+import { emitError, onError, _resetForTest } from '../errorBus';
 import type { ErrorLogEntry } from '../errorLogger';
 
 type ErrorInput = Omit<ErrorLogEntry, 'id' | 'createdAt'>;
@@ -32,16 +32,6 @@ describe('errorBus', () => {
     expect(listenerB).toHaveBeenCalledTimes(1);
   });
 
-  it('removes listener via offError', () => {
-    const listener = vi.fn();
-    onError(listener);
-    offError(listener);
-
-    emitError({ source: 'storage', message: 'removed' });
-
-    expect(listener).not.toHaveBeenCalled();
-  });
-
   it('returns unsubscribe function from onError', () => {
     const listener = vi.fn();
     const unsubscribe = onError(listener);
@@ -60,8 +50,8 @@ describe('errorBus', () => {
     const kept = vi.fn();
     const removed = vi.fn();
     onError(kept);
-    onError(removed);
-    offError(removed);
+    const unsubscribe = onError(removed);
+    unsubscribe();
 
     emitError({ source: 'auth', message: 'partial' });
 

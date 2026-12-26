@@ -31,12 +31,3 @@ export function postCloseNet(entries: readonly EntryAmount[], settlementRevision
   }
   return net;
 }
-
-/** 補記是否仍計入有效關帳現金。 */
-export function isPostCloseEntryCounted(entry: Pick<PostCloseEntry, 'settlementRevision'>, lastSettlementRevision: number): boolean {
-  return entry.settlementRevision === lastSettlementRevision;
-}
-
-export function effectiveClosingCash(countedCash: number, entries: readonly EntryAmount[], settlementRevision: number): number {
-  return countedCash + postCloseNet(entries, settlementRevision);
-}

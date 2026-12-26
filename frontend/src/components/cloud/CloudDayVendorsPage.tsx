@@ -1910,5 +1910,3 @@ export function CloudDayVendorsPage({
     </main>
   );
 }
-
-export default CloudDayVendorsPage;

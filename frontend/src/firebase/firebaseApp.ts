@@ -425,6 +425,3 @@ export function ensureFirebaseInitialized(
   );
   return pending;
 }
-
-export const firebaseConfigState = getFirebaseConfigState(import.meta.env as FirebaseEnv);
-export const isConfigured = firebaseConfigState.configured;

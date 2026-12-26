@@ -1,26 +1,3 @@
-export type StudentStatus = 'active' | 'inactive' | 'deleted';
-export type FaceEnrollmentStatus = 'none' | 'enrolled' | 'disabled' | 'needs_review';
-
-export interface StudentAccount {
-  studentId: string;
-  studentCode?: string;
-  displayName: string;
-  status: StudentStatus;
-  currentBalance: number;
-  aliases: string[];
-  className?: string;
-  groupName?: string;
-  faceProfileId?: string;
-  faceEnrollmentStatus: FaceEnrollmentStatus;
-  /** 平板上這個帳戶註冊了幾張臉（共用帳戶的兄弟姊妹各一張）；平板回報才有。 */
-  faceCount?: number;
-  /** M0：開帳前的期初餘額。獨立於交易，重算餘額時作為起點。 */
-  openingBalance?: OpeningBalance;
-  createdAt: string;
-  updatedAt: string;
-  revision: number;
-}
-
 // ─── M0 / U3 / P06b：學員編號正規化 ───
 
 export const STUDENT_CODE_REGEX = /^(00[1-9]|0[1-9][0-9]|[1-9][0-9]{2,5})$/;
@@ -90,12 +67,4 @@ export function normalizeStudentCodeOrThrow(input: unknown): string {
     throw new Error(result.reason);
   }
   return result.code;
-}
-
-/** 期初餘額：有自己的日期、備註與建立時間，不偽裝成收款交易。 */
-export interface OpeningBalance {
-  amount: number;
-  asOfDate: string;
-  note: string;
-  createdAt: string;
 }

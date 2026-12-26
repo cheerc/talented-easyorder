@@ -135,8 +135,6 @@ vi.mock('../firebase/firebaseApp', () => ({
   readFirebaseConfig: () => ({}),
   getFirebaseConfigState: () => ({ configured: false, error: 'Mocked config' }),
   isFirebaseConfigured: () => true,
-  firebaseConfigState: { configured: false, error: 'Mocked config' },
-  isConfigured: true,
 }));
 
 vi.mock('../firebase/authService', () => ({

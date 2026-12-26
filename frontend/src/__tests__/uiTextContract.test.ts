@@ -115,7 +115,7 @@ describe('P5 焦點外框', () => {
 
   it('沒有元件 CSS 宣告 outline: none／0 而缺少替代焦點樣式', () => {
     // 輸入框被外層容器包住時，由容器的 :focus-within 負責焦點外框／陰影。
-    const wrappedInputs = new Set(['.num-input', '.search-input', '.pay-input-main', '.cloud-orders__search-input', '.student-search__input']);
+    const wrappedInputs = new Set(['.search-input', '.pay-input-main', '.cloud-orders__search-input', '.student-search__input']);
     const offenders: string[] = [];
     for (const file of cssFiles) {
       const css = readFileSync(file, 'utf8') as string;
@@ -132,7 +132,6 @@ describe('P5 焦點外框', () => {
 
   it('包住輸入框的容器在 :focus-within 時有可見的外框或陰影', () => {
     const wrappers: Array<{ file: string; selector: string }> = [
-      { file: 'components/ui/NumberField.css', selector: '.num-input-wrap:focus-within' },
       { file: 'styles/pos.css', selector: '.search:focus-within' },
       { file: 'styles/pos.css', selector: '.pay-input-container:focus-within' },
       { file: 'components/cloud/CloudOrdersPage.css', selector: '.cloud-orders__search-field:focus-within' },

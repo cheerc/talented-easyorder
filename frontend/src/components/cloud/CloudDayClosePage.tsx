@@ -2259,5 +2259,3 @@ export function CloudDayClosePage({
     </main>
   );
 }
-
-export default CloudDayClosePage;

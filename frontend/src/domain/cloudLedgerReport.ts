@@ -47,18 +47,6 @@ export interface CloudReportStudent {
   status: 'active' | 'inactive' | 'deleted';
 }
 
-export interface CloudReportGroup {
-  businessDate: string;
-  studentId: string;
-  studentNameSnapshot: string;
-  transactionIds: string[];
-  transactions: CloudReportTransaction[];
-  activeCount: number;
-  voidedCount: number;
-  activeMealTotal: number;
-  activePaidTotal: number;
-  activeNetAmount: number;
-}
 
 export interface CloudMergedTransaction {
   kind: 'merged-order' | 'payment' | 'refund' | 'cashier' | 'voided';
@@ -340,32 +328,6 @@ export function createCloudLedgerDateRange(
 
 function compareAscii(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
-}
-
-export function buildCloudLedgerGroups(transactions: readonly CloudReportTransaction[]): CloudReportGroup[] {
-  const groups = new Map<string, CloudReportTransaction[]>();
-  for (const transaction of transactions) {
-    const key = `${transaction.businessDate}\u0000${transaction.studentId}`;
-    const group = groups.get(key);
-    if (group) group.push(transaction);
-    else groups.set(key, [transaction]);
-  }
-  return [...groups.values()].map(rows => {
-    const active = rows.filter(row => row.status === 'active');
-    return {
-      businessDate: rows[0].businessDate,
-      studentId: rows[0].studentId,
-      studentNameSnapshot: rows.at(-1)?.studentNameSnapshot ?? '',
-      transactionIds: rows.map(row => row.transactionId),
-      transactions: [...rows],
-      activeCount: active.length,
-      voidedCount: rows.length - active.length,
-      activeMealTotal: active.reduce((sum, row) => sum + (row.type === 'order' ? row.mealPrice : 0), 0),
-      activePaidTotal: active.reduce((sum, row) => sum + row.paidAmount, 0),
-      activeNetAmount: active.reduce((sum, row) => sum + (row.type === 'refund' ? -row.amount : row.amount), 0),
-    };
-  }).sort((left, right) => compareAscii(left.businessDate, right.businessDate)
-    || compareAscii(left.studentId, right.studentId));
 }
 
 function standaloneMergedRow(transaction: CloudReportTransaction): CloudMergedTransaction {
