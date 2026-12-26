@@ -102,7 +102,7 @@ chmod 600 "$HOME/.easyorder-private/web-config.json"
 
 ## 3. 建立並核對 release
 
-先完成適用檢查，記 exact revision／CI；未提交工作目錄會標 sourceDirty=true，不能稱 upstream CI 已驗本地版本。
+先完成適用檢查，記 exact revision／CI，並確認這份程式跑過成功的 E2E（條件同 2.1 節；本機 `deploy` 不會自動檢查）；未提交工作目錄會標 sourceDirty=true，不能稱 upstream CI 已驗本地版本。
 
 ~~~bash
 ./deploy.sh prepare --project <easyorder-project-id> \
