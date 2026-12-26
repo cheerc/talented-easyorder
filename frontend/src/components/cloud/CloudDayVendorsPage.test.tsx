@@ -2263,6 +2263,54 @@ describe('CloudDayVendorsPage: opening also records the difference on the previo
     view.rerender(openingPage(newerLedger));
     expect(within(form).getByText(/正在確認上一個已關帳日/)).toBeInTheDocument();
     expect(within(form).getByRole('button', { name: '確認開帳金額' })).toBeDisabled();
+    await waitFor(() => expect(repository.findOpeningContext).toHaveBeenCalledTimes(2));
+  });
+
+  it('#805: the ledger catching up with data already looked up leaves the confirmed opening editable', async () => {
+    // The lookup made after the confirmation reads the head the opening wrote; the ledger reload arrives later with it.
+    repository.findOpeningContext.mockImplementation(async () => contextOf({ seq: opened ? 11 : 10 }));
+    const view = renderOpening();
+    const form = await typeAmount('1000');
+    fireEvent.click(within(form).getByRole('button', { name: '確認開帳金額' }));
+    const update = await screen.findByRole('button', { name: '更新開帳金額' });
+    await waitFor(() => expect(update).toBeEnabled());
+    const lookups = repository.findOpeningContext.mock.calls.length;
+    view.rerender(openingPage(newerLedger));
+    expect(update).toBeEnabled();
+    expect(screen.queryByText(/正在確認上一個已關帳日/)).not.toBeInTheDocument();
+    expect(repository.findOpeningContext).toHaveBeenCalledTimes(lookups);
+  });
+
+  it('#805: the first ledger read finishing with the looked-up data does not disable the opening again', async () => {
+    const view = render(openingPage({ status: 'loading' }));
+    const form = await openingForm();
+    view.rerender(openingPage(readyLedger));
+    expect(within(form).getByRole('button', { name: '確認開帳金額' })).toBeEnabled();
+    expect(repository.findOpeningContext).toHaveBeenCalledOnce();
+  });
+
+  it('retries a failed lookup when the ledger reads newer data', async () => {
+    repository.findOpeningContext.mockRejectedValueOnce(new Error('離線')).mockResolvedValue(contextOf({ seq: 11 }));
+    const view = renderOpening();
+    const form = await screen.findByRole('form', { name: formName });
+    expect(await within(form).findByText(/離線/)).toBeInTheDocument();
+    view.rerender(openingPage(newerLedger));
+    await waitFor(() => expect(within(form).getByRole('button', { name: '確認開帳金額' })).toBeEnabled());
+    expect(repository.findOpeningContext).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a lookup that fails after the ledger read newer data while it was running', async () => {
+    let fail!: (error: Error) => void;
+    repository.findOpeningContext
+      .mockImplementationOnce(() => new Promise<CloudOpeningContextLookup>((_resolve, reject) => { fail = reject; }))
+      .mockResolvedValue(contextOf({ seq: 11 }));
+    const view = renderOpening();
+    const form = await screen.findByRole('form', { name: formName });
+    await waitFor(() => expect(repository.findOpeningContext).toHaveBeenCalledOnce());
+    view.rerender(openingPage(newerLedger));
+    await act(async () => fail(new Error('離線')));
+    await waitFor(() => expect(within(form).getByRole('button', { name: '確認開帳金額' })).toBeEnabled());
+    expect(repository.findOpeningContext).toHaveBeenCalledTimes(2);
   });
 
   it('#797: the pre-send re-read never replaces a lookup made for newer ledger data', async () => {
@@ -2275,7 +2323,7 @@ describe('CloudDayVendorsPage: opening also records the difference on the previo
     await waitFor(() => expect(repository.loadSnapshot).toHaveBeenCalledTimes(2));
     // The ledger moves while the chain is still reading; the newer lookup answers first, the chain's older context second.
     repository.findOpeningContext
-      .mockResolvedValueOnce(withPrevious({ countedCash: 870 }))
+      .mockResolvedValueOnce({ ...withPrevious({ countedCash: 870 }), seq: 11 })
       .mockResolvedValueOnce(contextOf());
     await act(async () => view.rerender(openingPage(newerLedger)));
     await act(async () => finishRead(snapshot({ selectionDate: today, day: { ...snapshot().day!, revision: 4 } })));
