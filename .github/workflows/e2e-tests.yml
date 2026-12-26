@@ -13,15 +13,121 @@ permissions:
 
 # 手動與排程分開分組：手動執行不取消正在跑的每日執行。
 concurrency:
-  group: e2e-proof-timeout-${{ github.event_name }}-${{ github.ref }}
+  group: e2e-tests-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
   e2e-shards:
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    # 系統依賴安裝曾耗盡 10m；保留最長 browser suite 與 artifact 收尾預算。
+    # 此為有限 job 上限，不重試或略過任何 suite；安裝步驟另有 step timeout（#674），時間契約見 e2e-ci.test.mjs。
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - config: hosting
+          - config: playwright.config.ts
+          - config: playwright.p12c.config.ts
+          - config: playwright.p13a.config.ts
+          - config: playwright.p13a-dev.config.ts
+          - config: playwright.p13a-no-config.config.ts
+          - config: playwright.p13b1.config.ts
+          - config: playwright.p13b2.config.ts
+          - config: playwright.keyboard.config.ts
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      VITE_FIREBASE_API_KEY: "dummy-api-key"
+      VITE_FIREBASE_AUTH_DOMAIN: "dummy-auth-domain"
+      VITE_FIREBASE_PROJECT_ID: "dummy-project-id"
+      VITE_FIREBASE_APP_ID: "dummy-app-id"
+      VITE_FIREBASE_MESSAGING_SENDER_ID: "000000000000"
+      VITE_FIREBASE_STORAGE_BUCKET: "dummy-bucket"
+      VITE_FIREBASE_USE_EMULATOR: "true"
+      VITE_FIRESTORE_EMULATOR_HOST: "127.0.0.1"
+      VITE_FIRESTORE_EMULATOR_PORT: "8080"
+      VITE_FIREBASE_AUTH_EMULATOR_URL: "http://127.0.0.1:9099"
     steps:
-      - run: sleep 300
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Setup Java (for Firebase emulators)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Dependencies
+        run: npm ci
+      # #674：apt（Playwright 系統依賴 + poppler-utils）與瀏覽器下載分成各自命名、各自有逾時的步驟，
+      # 卡住時由步驟名與 ::error:: 即可辨識是哪一段；兩者皆遠低於 job 上限，且不重試任何測試步驟。
+      # 觀察到的卡點在 `apt-get update`（azure 鏡像逾時後，Packages 階段無輸出直到 job 被取消）；成因為 Hypothesis。
+      # 設 apt 短逾時／重試，並以 `timeout` 限制每次嘗試；安裝命令最多重試一次（共 2 次嘗試）。
+      - name: Install system packages via apt (Playwright deps and PDF tools)
+        timeout-minutes: 9
+        run: |
+          printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "20";' 'Acquire::https::Timeout "20";' 'DPkg::Lock::Timeout "60";' | sudo tee /etc/apt/apt.conf.d/99ci-bounded
+          for attempt in 1 2; do
+            echo "::group::apt attempt $attempt/2: playwright install-deps chromium + poppler-utils"
+            timeout 240 bash -c 'npx playwright install-deps chromium && sudo apt-get install --no-install-recommends -y poppler-utils' && { echo "::endgroup::"; exit 0; }
+            status=$?
+            echo "::endgroup::"
+            # timeout 只對自己的 process group 送訊號；root 的 apt-get 子行程會殘留並握有 dpkg lock（PR #680 run 42806819173），
+            # 先清掉並修復中斷的 dpkg 狀態，已下載的 .deb 留在 apt cache，重試只補剩下的。
+            sudo pkill -TERM -x apt-get || true
+            sleep 3
+            sudo dpkg --configure -a || true
+            if [ "$status" -eq 124 ]; then reason="timed out after 240s"; else reason="exit $status"; fi
+            echo "::warning::apt attempt $attempt/2 failed ($reason)"
+          done
+          echo "::error::apt install (playwright install-deps chromium + poppler-utils) failed after 2 attempts"
+          exit 1
+      - name: Install Playwright Chromium
+        timeout-minutes: 4
+        run: npx playwright install chromium
+      - name: P17 demo Hosting release and browser smoke (CSP enforced)
+        if: matrix.config == 'hosting'
+        run: |
+          node ../scripts/easyorder-release.mjs prepare --project demo-easyorder --web-config ../docs/ops/firebase-web-config.demo.json --out /tmp/easyorder-p17-ci-release --emulator
+          node ../scripts/p17-auth-navigation-smoke.mjs /tmp/easyorder-p17-ci-release/public
+          ./node_modules/.bin/firebase emulators:exec --project demo-easyorder --config /tmp/easyorder-p17-ci-release/firebase.json --only auth,firestore,hosting "node ../scripts/p17-hosting-smoke.mjs --release /tmp/easyorder-p17-ci-release"
+          node -e 'const fs=require("fs");const c=JSON.parse(fs.readFileSync("../docs/ops/firebase-web-config.demo.json"));c.authDomain="auth.example.test";fs.writeFileSync("/tmp/easyorder-p17-custom-auth.json",JSON.stringify(c));'
+          node ../scripts/easyorder-release.mjs prepare --project demo-easyorder --web-config /tmp/easyorder-p17-custom-auth.json --out /tmp/easyorder-p17-custom-auth-release --emulator
+          node ../scripts/p17-auth-domain-csp-smoke.mjs /tmp/easyorder-p17-custom-auth-release
+
+
+      - name: Verify FaceOrder E2E spec discovery in main Playwright shard
+        if: matrix.config == 'playwright.config.ts'
+        run: |
+          set -o pipefail
+          list_output=$(npx playwright test --config playwright.config.ts e2e/cloud-face-bridge.spec.ts --list)
+          printf '%s\n' "$list_output"
+          node -e 'const out = process.argv[1]; const hasFile = /cloud-face-bridge\.spec\.ts/.test(out); const match = out.match(/Total:\s*(\d+)\s+tests?/i); const total = match ? Number(match[1]) : 0; if (!hasFile || !Number.isInteger(total) || total < 1) { console.error(`FaceOrder E2E discovery guard failed: hasFile=${hasFile}, total=${total}`); process.exit(1); }' "$list_output"
+      - name: Run isolated browser suite
+        if: matrix.config != 'hosting'
+        env:
+          PLAYWRIGHT_CONFIG: ${{ matrix.config }}
+        run: npx firebase emulators:exec --project demo-easyorder --only auth,firestore "npx playwright test --config $PLAYWRIGHT_CONFIG"
+      - name: Upload Playwright Report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-${{ matrix.config }}
+          path: frontend/playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Upload Test Results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-${{ matrix.config }}
+          path: frontend/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
 
   e2e:
     needs: [e2e-shards]
@@ -33,6 +139,7 @@ jobs:
         env:
           SHARDS_RESULT: ${{ needs.e2e-shards.result }}
         run: |
+          node --test scripts/__tests__/e2e-ci.test.mjs
           node scripts/e2e-ci-gate.mjs "$SHARDS_RESULT"
 
   # 獨立的最後一個工作：測試工作逾時或被取消時仍會通知。手動執行的人自己看結果，不開 issue。
