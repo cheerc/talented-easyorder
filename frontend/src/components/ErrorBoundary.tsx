@@ -21,9 +21,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     return { error };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
+  override componentDidCatch(error: Error, info: ErrorInfo) {
     const sanitized = new Error(sanitizeMessage(error.message));
-    sanitized.stack = error.stack;
+    if (error.stack === undefined) delete sanitized.stack;
+    else sanitized.stack = error.stack;
     this.props.onError?.(sanitized, info);
   }
 
@@ -31,7 +32,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     this.setState({ error: null });
   };
 
-  render() {
+  override render() {
     if (this.state.error) {
       return (
         <div>

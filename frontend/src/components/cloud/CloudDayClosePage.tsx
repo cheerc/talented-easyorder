@@ -41,21 +41,21 @@ export interface CloudDayClosePageProps {
   identityKey: string;
   /** 目前操作員；沒有 email 的紀錄用它判斷「是不是自己」（#668），不新增任何讀取。 */
   operatorSelf?: OperatorSelf | null;
-  onNavigationStateChange?: (identityKey: string, state: 'recovering' | 'revoked' | 'resolved') => void;
+  onNavigationStateChange?: ((identityKey: string, state: 'recovering' | 'revoked' | 'resolved') => void) | undefined;
   onDraftCleared?: () => void;
   /** 帳務異常快照（契約 §11）。#648 R8：本頁的未關帳日自己列出警示，不再顯示共用橫幅；prop 保留給上層相容。 */
-  ledger?: CloudLedgerView;
+  ledger?: CloudLedgerView | undefined;
   onOpenAnomalies?: () => void;
   /** 開帳補登、關帳或重開命令確認成功後呼叫，讓上層重讀帳務異常。 */
-  onLedgerChanged?: () => void;
+  onLedgerChanged?: (() => void) | undefined;
   /** 第一次載入時要選到的營業日（例如從異常頁帶過來）；沒提供則用伺服器租約日期。 */
-  initialDayId?: string;
+  initialDayId?: string | undefined;
   /** 從帳務異常頁帶來的差額快照；只帶方向與金額，原因仍須由操作者輸入。 */
-  initialPostCloseEntry?: OpeningMismatchAnomaly;
+  initialPostCloseEntry?: OpeningMismatchAnomaly | undefined;
   /** 回填中的日子要補登交易時，切到訂餐頁並選到那一天（契約 §13）。 */
   onOpenOrders?: (dayId: string) => void;
   /** Pending command recovery manual continuation never lifts the §7.4 close restriction. */
-  hasUnresolvedPendingCommands?: boolean;
+  hasUnresolvedPendingCommands?: boolean | undefined;
 }
 
 type PreparedCommand =

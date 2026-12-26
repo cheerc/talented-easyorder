@@ -110,7 +110,7 @@ function emptyTotals() {
   };
 }
 
-function dayDoc(options: { status?: 'open' | 'closed' | 'reopened'; openingCash?: number | null; date?: string } = {}) {
+function dayDoc(options: { status?: 'open' | 'closed' | 'reopened' | undefined; openingCash?: number | null; date?: string } = {}) {
   const openingCash = options.openingCash === undefined ? 1000 : options.openingCash;
   return {
     status: options.status ?? 'open', revision: 1,

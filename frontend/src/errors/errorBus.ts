@@ -7,7 +7,7 @@ export interface ErrorLogEntry {
   createdAt: string;
   source: 'react' | 'window-error' | 'unhandled-rejection' | 'storage' | 'sync' | 'auth' | 'firebase' | 'settlement' | 'runtime';
   message: string;
-  stack?: string;
+  stack?: string | undefined;
   context?: Record<string, string | number | boolean | null>;
 }
 

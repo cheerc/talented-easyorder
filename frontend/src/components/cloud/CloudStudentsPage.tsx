@@ -29,7 +29,7 @@ export interface CloudStudentsPageProps {
   db: Firestore;
   leaseEpoch: number;
   identityKey: string;
-  onNavigationStateChange?: (identityKey: string, state: 'recovering' | 'revoked' | 'resolved') => void;
+  onNavigationStateChange?: ((identityKey: string, state: 'recovering' | 'revoked' | 'resolved') => void) | undefined;
   onDraftCleared?: () => void;
 }
 

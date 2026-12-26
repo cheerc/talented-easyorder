@@ -187,6 +187,12 @@ function parseCsv(source: string): string[][] {
   return rows;
 }
 
+async function readDay(closing: ReturnType<typeof createCloudDayCloseRepository>, dayId: string) {
+  const state = await closing.read(dayId);
+  if (!state) throw new Error(`Day ${dayId} does not exist`);
+  return state;
+}
+
 function exportedTransactionIds(rows: string[][]): string[] {
   const header = rows[0] ?? [];
   const index = header.indexOf('source_transaction_ids');
@@ -270,24 +276,24 @@ test.describe('P12c cloud report and account history acceptance', () => {
 
       const ensureAndOpen = async (dayId: string, openingCash: number, reason?: string) => {
         ok(await closing.ensureDay({ commandId: randomUUID(), leaseEpoch: lease.epoch, dayId }), `EnsureDay ${dayId}`);
-        const state = await closing.read(dayId);
+        const state = await readDay(closing, dayId);
         ok(await days.setOpeningCash({
           commandId: randomUUID(), leaseEpoch: lease.epoch, dayId, expectedRevision: state.revision,
           openingCash, ...(reason ? { reason } : {}),
         }), `SetOpeningCash ${dayId}`);
-        return closing.read(dayId);
+        return readDay(closing, dayId);
       };
       const ensureBackfillAndOpen = async (dayId: string, openingCash: number) => {
         ok(await closing.ensureDay({ commandId: randomUUID(), leaseEpoch: lease.epoch, dayId }), `EnsureDay ${dayId}`);
-        let state = await closing.read(dayId);
+        let state = await readDay(closing, dayId);
         ok(await closing.backfillOpening({
           commandId: randomUUID(), leaseEpoch: lease.epoch, dayId, expectedDayRevision: state.revision,
           openingCash, reason: `P12c synthetic opening ${dayId}`,
         }), `BackfillOpeningCash ${dayId}`);
-        state = await closing.read(dayId);
+        state = await readDay(closing, dayId);
         ok(await closing.startBackfill({ commandId: randomUUID(), leaseEpoch: lease.epoch, dayId,
           expectedDayRevision: state.revision, reason: `P12c synthetic backfill ${dayId}` }), `StartBackfill ${dayId}`);
-        return closing.read(dayId);
+        return readDay(closing, dayId);
       };
       const addOrder = async (
         dayId: string, dayRevision: number, studentRevision: number, mealPrice: number, paidAmount: number, note: string,
@@ -312,7 +318,7 @@ test.describe('P12c cloud report and account history acceptance', () => {
         return { transactionId, dayRevision: dayRevision + 1, studentRevision: studentRevision + 1 };
       };
       const closeExpected = async (dayId: string, align: boolean) => {
-        const state = await closing.read(dayId);
+        const state = await readDay(closing, dayId);
         if (state.expectedCash === null) throw new Error(`Day ${dayId} has no expected cash to close`);
         ok(await closing.closeDay({
           commandId: randomUUID(), leaseEpoch: lease.epoch, dayId, expectedDayRevision: state.revision,
@@ -334,33 +340,33 @@ test.describe('P12c cloud report and account history acceptance', () => {
       }), 'EditStudent');
       currentStudent = (await students.list()).students.find(value => value.studentId === STUDENT_ID);
       if (!currentStudent) throw new Error('Renamed P12c synthetic account disappeared');
-      d1State = await closing.read(d1);
+      d1State = await readDay(closing, d1);
       await closeExpected(d1, true);
-      d1State = await closing.read(d1);
+      d1State = await readDay(closing, d1);
       ok(await closing.recordPostCloseEntry({ commandId: randomUUID(), leaseEpoch: lease.epoch, dayId: d1,
         expectedDayRevision: d1State.revision, expectedSettlementRevision: d1State.lastSettlementRevision,
         direction: 'income', amount: 7, reason: 'P12c obsolete revision adjustment' }), 'RecordPostCloseEntry old');
-      d1State = await closing.read(d1);
+      d1State = await readDay(closing, d1);
       ok(await closing.reopenDay({ commandId: randomUUID(), leaseEpoch: lease.epoch, dayId: d1,
         expectedDayRevision: d1State.revision, expectedSettlementRevision: d1State.lastSettlementRevision,
         reason: 'P12c synthetic settlement recalculation' }), 'ReopenDay D1');
-      d1State = await closing.read(d1);
+      d1State = await readDay(closing, d1);
       await closeExpected(d1, true);
-      d1State = await closing.read(d1);
+      d1State = await readDay(closing, d1);
       ok(await closing.recordPostCloseEntry({ commandId: randomUUID(), leaseEpoch: lease.epoch, dayId: d1,
         expectedDayRevision: d1State.revision, expectedSettlementRevision: d1State.lastSettlementRevision,
         direction: 'expense', amount: 3, reason: 'P12c current revision adjustment' }), 'RecordPostCloseEntry current');
 
       // D2 remains genuinely open and historical so its active account payment can be corrected from the backfill view.
       currentStudent = (await students.list()).students.find(value => value.studentId === STUDENT_ID)!;
-      const d2State = await ensureBackfillAndOpen(d2, (await closing.read(d1)).effectiveCash ?? 1_000);
+      const d2State = await ensureBackfillAndOpen(d2, (await readDay(closing, d1)).effectiveCash ?? 1_000);
       let d2Revision = d2State.revision;
       const d2Active = await addPayment(d2, d2Revision, currentStudent.revision, 80, 'P12c eligible historical payment');
       d2Revision = d2Active.dayRevision;
       currentStudent = (await students.list()).students.find(value => value.studentId === STUDENT_ID)!;
       const d2Voided = await addPayment(d2, d2Revision, currentStudent.revision, 30, 'P12c voided historical payment');
       d2Revision = d2Voided.dayRevision;
-      const d2StateAfterTransactions = await closing.read(d2);
+      const d2StateAfterTransactions = await readDay(closing, d2);
       currentStudent = (await students.list()).students.find(value => value.studentId === STUDENT_ID)!;
       ok(await orders.mutateTransaction({
         commandId: randomUUID(), leaseEpoch: lease.epoch, kind: 'VoidTransaction', transactionId: d2Voided.transactionId,
@@ -370,7 +376,7 @@ test.describe('P12c cloud report and account history acceptance', () => {
       }), 'VoidTransaction D2');
 
       // D3 has 201 current-day meal orders and its own cash settlement.
-      const latestClosedCash = (await closing.read(d1)).effectiveCash ?? 1_000;
+      const latestClosedCash = (await readDay(closing, d1)).effectiveCash ?? 1_000;
       ok(await students.createStudent({
         commandId: randomUUID(), leaseEpoch: lease.epoch, studentId: SECOND_STUDENT_ID, studentCode: SECOND_STUDENT_CODE,
         displayName: SECOND_STUDENT_NAME, aliases: ['P12c第二別名'],
@@ -775,7 +781,7 @@ test.describe('P12c cloud report and account history acceptance', () => {
         openingBalance: { amount: 100, asOfDate: today, note: 'P12c timestamp ordering fixture' },
       }), 'CreateStudent timestamp fixture');
       ok(await closing.ensureDay({ commandId: randomUUID(), leaseEpoch: lease.epoch, dayId: today }), 'EnsureDay timestamp fixture');
-      const openingDay = await closing.read(today);
+      const openingDay = await readDay(closing, today);
       ok(await days.setOpeningCash({
         commandId: randomUUID(), leaseEpoch: lease.epoch, dayId: today,
         expectedRevision: openingDay.revision, openingCash: 0,
@@ -783,7 +789,7 @@ test.describe('P12c cloud report and account history acceptance', () => {
 
       let currentStudent = (await students.list()).students.find(value => value.studentId === NANOS_STUDENT_ID);
       if (!currentStudent) throw new Error('Timestamp fixture account was not listed after creation');
-      let day = await closing.read(today);
+      let day = await readDay(closing, today);
       const createOrder = async (mealPrice: number, note: string) => {
         const transactionId = randomUUID();
         transactionIds.push(transactionId);

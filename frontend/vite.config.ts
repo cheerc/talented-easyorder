@@ -64,6 +64,7 @@ export default defineConfig(async () => ({
           if (id.includes('node_modules/firebase')) {
             return 'vendor-firebase-shared';
           }
+          return undefined;
         },
       },
     },

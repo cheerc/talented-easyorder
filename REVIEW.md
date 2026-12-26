@@ -41,7 +41,7 @@ review 結果先寫一行結論（有無 🔴 Important），再逐條列 findin
 
 ## 不要回報
 
-- CI 已檢查的項目：ESLint、格式、`tsc` 型別錯誤（不在任何 tsconfig project 內的 `frontend/e2e/`、`playwright*.config.ts`、`vite.p13a-no-config.config.ts` 除外）、build 失敗。
+- CI 已檢查的項目：ESLint、格式、`tsc` 型別錯誤、build 失敗。
 - 沒有具體失敗情境的主觀風格、命名、檔案拆分或重構建議。
 - 純 UI 文案、樣式或版面調整缺少單元測試。
 - Commit message 是否加 `docs:`、`fix:` 等前綴（`CONTRIBUTING.md` 不強制）。

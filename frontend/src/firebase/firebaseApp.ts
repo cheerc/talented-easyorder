@@ -23,7 +23,7 @@ export interface FirebaseEnv {
   VITE_FIREBASE_MESSAGING_SENDER_ID?: string;
   VITE_FIREBASE_STORAGE_BUCKET?: string;
   VITE_FIREBASE_USE_EMULATOR?: string;
-  VITE_FIRESTORE_ENDPOINT?: string;
+  VITE_FIRESTORE_ENDPOINT?: string | undefined;
   VITE_FIRESTORE_EMULATOR_HOST?: string;
   VITE_FIRESTORE_EMULATOR_PORT?: string;
   VITE_FIREBASE_AUTH_EMULATOR_URL?: string;
@@ -77,7 +77,7 @@ let initPromise: Promise<FirebaseServices> | null = null;
 let selectedFirestoreEndpoint: FirestoreEndpoint | null = null;
 interface FirestoreCleanupSubscriber {
   callback: () => void;
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
   detach: () => void;
 }
 

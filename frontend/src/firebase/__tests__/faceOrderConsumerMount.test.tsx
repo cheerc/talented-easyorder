@@ -22,7 +22,7 @@ import { FaceBridgeRepositoryError, type FaceEventPage, type SubscribePendingEve
 
 interface FakeLockEntry {
   name: string;
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
   callback: (lock: { name: string; mode: 'exclusive' } | null) => Promise<unknown>;
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
