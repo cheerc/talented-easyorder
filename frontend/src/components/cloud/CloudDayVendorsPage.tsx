@@ -40,11 +40,11 @@ import './CloudDayVendorsPage.css';
 import { operatorDisplayLabel, type OperatorSelf } from '../../domain/operatorDisplay';
 import { formatBusinessDate } from '../../utils/businessDate';
 
-/** `key` names the request a result answers: day, server load of the page and ledger snapshot (#797). */
+/** `key` names the request a result answers: day and server load of the page (#797). `seq` is the ledger data a failed request had seen. */
 type PreviousClosedLookupView =
   | { status: 'idle' }
   | { status: 'ready'; key: string; context: CloudOpeningContextLookup }
-  | { status: 'error'; key: string; message: string };
+  | { status: 'error'; key: string; message: string; seq: number };
 
 export interface CloudDayVendorsPageProps {
   view?: 'combined' | 'day' | 'vendors';
@@ -452,6 +452,7 @@ export function CloudDayVendorsPage({
   /** Bumped by the retry button so a failed previous-closed-day lookup can run again without reloading the page. */
   const [lookupAttempt, setLookupAttempt] = useState(0);
   const lookupKeyRef = useRef<string | null>(null);
+  const ledgerSeqRef = useRef<number | null>(null);
   const authorizationScopeKey = `${identityKey}:${leaseEpoch}`;
   const authorizationScopeRef = useRef(authorizationScopeKey);
   const revokedScopeRef = useRef<string | null>(null);
@@ -1322,7 +1323,7 @@ export function CloudDayVendorsPage({
 
   /** The chain's own re-read answers the form too, unless the form has since asked a newer question. */
   const keepLatestLookup = ({ context, lookupKey }: Awaited<ReturnType<typeof readLatestOpening>>) => {
-    if (lookupKey !== null && lookupKeyRef.current === lookupKey) {
+    if (lookupKey !== null && lookupKeyRef.current === lookupKey && context.seq >= (ledgerSeqRef.current ?? 0)) {
       setPreviousLookup({ status: 'ready', key: lookupKey, context });
     }
   };
@@ -1570,9 +1571,10 @@ export function CloudDayVendorsPage({
     && snapshot.day.status !== 'closed';
   // 開帳表單只需要「上一個已關帳日」：依日期分段往回找，不依賴整段帳務異常掃描（契約 §11.2）。
   const lookupDayId = ledger && canSetOpeningCash && snapshot ? snapshot.dayId : null;
-  const ledgerKey = ledger?.status === 'ready' ? `seq:${ledger.snapshot.seq}` : (ledger?.status ?? 'none');
-  // #797: an earlier result for the same day is not ready once the page has been re-read or the ledger has moved.
-  const lookupKey = lookupDayId === null ? null : `${lookupDayId}|${page.snapshotLoad}|${ledgerKey}`;
+  const ledgerSeq = ledger?.status === 'ready' ? ledger.snapshot.seq : null;
+  ledgerSeqRef.current = ledgerSeq;
+  // #797: an earlier result for the same day is not ready once the page has been re-read.
+  const lookupKey = lookupDayId === null ? null : `${lookupDayId}|${page.snapshotLoad}`;
   lookupKeyRef.current = lookupKey;
   useEffect(() => {
     if (lookupDayId === null || lookupKey === null) return undefined;
@@ -1583,14 +1585,22 @@ export function CloudDayVendorsPage({
         if (cancelled) return;
         setPreviousLookup({
           status: 'error', key: lookupKey, message: error instanceof Error ? error.message : '無法讀取上一個已關帳日',
+          seq: ledgerSeqRef.current ?? -1,
         });
       },
     );
     return () => { cancelled = true; };
   }, [repository, lookupDayId, lookupKey, lookupAttempt]);
-  const lookupReady = previousLookup.status === 'ready' && previousLookup.key === lookupKey;
+  // Nor once the ledger has read newer data than it did (#797). A ledger re-read of the same data changes nothing (#805).
+  const answeredSeq = previousLookup.status === 'idle' || previousLookup.key !== lookupKey ? null
+    : previousLookup.status === 'ready' ? previousLookup.context.seq : previousLookup.seq;
+  const lookupOutdated = answeredSeq !== null && ledgerSeq !== null && ledgerSeq > answeredSeq;
+  useEffect(() => {
+    if (lookupOutdated) setLookupAttempt(value => value + 1);
+  }, [lookupOutdated, ledgerSeq]);
+  const lookupReady = !lookupOutdated && previousLookup.status === 'ready' && previousLookup.key === lookupKey;
   const lookupContext = lookupReady ? previousLookup.context : null;
-  const lookupError = previousLookup.status === 'error' && previousLookup.key === lookupKey;
+  const lookupError = !lookupOutdated && previousLookup.status === 'error' && previousLookup.key === lookupKey;
   const postCloseOffer = offerFor(page.openingCashText);
   const postCloseChecked = page.openingPostCloseChecked && postCloseOffer !== null;
   const chain = page.openingChain;
