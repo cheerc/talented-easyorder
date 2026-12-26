@@ -287,6 +287,8 @@ export function CloudAccountHistoryPage({
         {search.trim() && candidateStudents.length > 0 && <div aria-label="目前帳戶候選">{candidateStudents.map(student => <button type="button" key={student.studentId}
           disabled={loading} onClick={() => {
             setSelectedId(student.studentId); setSnapshot(null); setLoading(true); setLoadError('');
+            // Reselecting the current account changes no other input of the read effect (#799).
+            setRefresh(value => value + 1);
           }}>
           {student.displayName}（{student.studentCode}）
         </button>)}</div>}
