@@ -10,7 +10,8 @@
     // 維護 CLI：repo 根目錄的 scripts/easyorder-data-maintenance.mjs 用路徑動態載入。
     "src/maintenance/cli.ts!",
     "src/maintenance/nodeIo.ts!",
-    // 容量量測與放行試算工具：只由 Emulator 容量測試（cloudCapacity*.spec.ts）使用，不進前端打包。
+    // 容量量測與放行試算工具：只有測試使用（cloudCapacity*.spec.ts 與 maintenance/__tests__），不進前端打包。
+    // 列為 entry 的檔案，knip 不檢查它們的 export。
     "src/maintenance/capacityGate.ts!",
     "src/maintenance/capacityModel.ts!",
     "src/maintenance/loadFit.ts!"

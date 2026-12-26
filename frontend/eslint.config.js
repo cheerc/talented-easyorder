@@ -8,8 +8,10 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 // 模組界線只管正式程式；測試可以跨層組裝。
 const testFiles = ['**/__tests__/**', '**/*.{test,spec}.{ts,tsx}', 'src/test/**']
 
-/** 指向 `src/` 下某個目錄的相對路徑（套件名稱不算，`firebase/firestore` 是 SDK 不是本專案目錄）。 */
-const localDirs = (...dirs) => `^(\\.{1,2}/)+(${dirs.join('|')})(/|$)`
+/** 指向 `src/` 下某個目錄或模組的相對路徑（套件名稱不算，`firebase/firestore` 是 SDK 不是本專案目錄）。 */
+const localPaths = (...names) => `^(\\.{1,2}/)+(${names.join('|')})(\\.tsx?)?(/|$)`
+// 畫面與組裝 React 的那一層；domain 和 firebase 都不能引用。
+const UI = ['components', 'auth', 'providers', 'App']
 const FIREBASE_SDK = '^(@firebase/|firebase(/|$))'
 
 const restrictImports = (...patterns) => ({
@@ -17,7 +19,7 @@ const restrictImports = (...patterns) => ({
 })
 
 const domainLayers = {
-  regex: localDirs('firebase', 'components', 'store', 'hooks'),
+  regex: localPaths('firebase', 'store', 'hooks', ...UI),
   message: 'domain 不依賴 firebase、畫面、store、hooks；需要的型別放在 domain。',
 }
 const domainSdk = {
@@ -75,7 +77,7 @@ export default defineConfig([
     files: ['src/firebase/**/*.{ts,tsx}'],
     ignores: testFiles,
     rules: restrictImports({
-      regex: localDirs('components', 'store', 'hooks'),
+      regex: localPaths('store', 'hooks', ...UI),
       message: 'firebase 不依賴畫面、store、hooks；需要的行為由呼叫端傳入。',
     }),
   },
