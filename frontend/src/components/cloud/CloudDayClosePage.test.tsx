@@ -13,6 +13,7 @@ import type {
 import type { CloudLedgerView } from '../../hooks/useCloudLedger';
 import { CloudDayClosePage } from './CloudDayClosePage';
 import { withWeekday } from '../../test/withWeekday';
+import { atFirstCommit } from '../../test/atFirstCommit';
 
 const repository = vi.hoisted(() => {
   const isAuthorizationLoss = (error: unknown) => ['LEASE_LOST', 'UNAUTHORIZED', 'ACCESS_BUSY']
@@ -226,6 +227,20 @@ describe('CloudDayClosePage', () => {
     repository.findPreviousClosed.mockResolvedValue({ previous: null, seq: 20 });
     repository.readCommand.mockResolvedValue(null);
     repository.readLedger.mockResolvedValue({ today, goLiveDate: '2026-10-01', anomalies: [], closedDays: [], seq: 20 });
+  });
+
+  it('has released navigation by the time the closed day is on screen (#813)', async () => {
+    const report = renderPage();
+    const form = await closeForm();
+    fireEvent.change(within(form).getByRole('textbox', { name: '實點現金（元）' }), { target: { value: '1170' } });
+    fireEvent.submit(form);
+    expect(report).toHaveBeenLastCalledWith('uid-a:4', 'recovering');
+
+    const reported = atFirstCommit(
+      () => screen.queryByText(/已確認 2026-10-17 關帳 完成/) !== null,
+      () => report.mock.lastCall,
+    );
+    expect(await reported()).toEqual(['uid-a:4', 'resolved']);
   });
 
   it('L05: expected 1,170 and counted 1,160 needs a non-blank reason, then closes with the server numbers', async () => {
