@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CloudBackupPage } from './CloudBackupPage';
+import { atFirstCommit } from '../../test/atFirstCommit';
 
 // #649 P3: the backup page is the host of the real BackupScreen (it was embedded in the day-close page before).
 // Only the Firebase edges are replaced. These cases carry over the single-flight and navigation-lock behaviours that
@@ -103,6 +104,28 @@ describe('CloudBackupPage (F3 資料備份)', () => {
     expect(mocks.commitRecordBackupIntent).toHaveBeenCalledTimes(1);
     // the RecordBackup result is unknown, so the lock stays until it is confirmed
     expect(report).toHaveBeenLastCalledWith('uid-a:4', 'recovering');
+  });
+
+  it('has released navigation by the time the page is usable again after the record is confirmed (#813)', async () => {
+    mocks.commitRecordBackupIntent.mockImplementation(async (intent: { commandId: string }) => ({
+      ok: true,
+      receipt: { commandId: intent.commandId, seq: 1, committedAt: '2026-10-17T03:00:00.000Z', kind: 'RecordBackup', targets: {}, result: {} },
+    }));
+    mocks.cleanupConfirmedIntent.mockResolvedValue(true);
+    const { report, user } = await renderReadyPage();
+    const reselect = await generate(user);
+    const verification = deferred<typeof manifest>();
+    mocks.verifyBackupFile.mockReturnValueOnce(verification.promise);
+    fireEvent.change(reselect, { target: { files: [new File(['fixture'], 'backup.eobackup')] } });
+    expect(report).toHaveBeenLastCalledWith('uid-a:4', 'recovering');
+
+    const reported = atFirstCommit(
+      () => screen.queryByLabelText('備份密碼')?.matches(':enabled') === true,
+      () => report.mock.lastCall,
+    );
+    verification.resolve(manifest);
+    expect(await reported()).toEqual(['uid-a:4', 'resolved']);
+    expect(mocks.commitRecordBackupIntent).toHaveBeenCalledTimes(1);
   });
 
   it('releases the lock when the file verification fails, without any command', async () => {

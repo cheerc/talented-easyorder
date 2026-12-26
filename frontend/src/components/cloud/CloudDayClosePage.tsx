@@ -663,6 +663,9 @@ export function CloudDayClosePage({
       let acceptedCommand: PreparedCommand | null = null;
       let planFollowUp: BackfillPlan | null = backfillPlanRef.current;
       if (planFollowUp && snapshot.datasetId !== planFollowUp.datasetId) planFollowUp = null;
+      // Another day is on screen: the plan stops running by itself (and locking the navigation); back on its own day the
+      // operator continues or drops it.
+      if (planFollowUp && snapshot.dayId !== planFollowUp.dayId) planFollowUp = { ...planFollowUp, auto: false };
       let planDone = false;
       if (resolvesOperation && boundOperation) {
         const completedOperation: DayCloseCommandOperation = boundOperation;
@@ -789,13 +792,17 @@ export function CloudDayClosePage({
   }, [authorizationScopeKey, loadSnapshot, scopeKey]);
 
   const hasRecovery = page.recovery !== null;
-  // The only reporter of the navigation state of this page.
-  useEffect(() => {
+  // A backfill plan that is about to run its next step by itself stays locked between the commands, or the eight-hour
+  // sign-out (and the navigation) would get in between.
+  const planRunning = page.backfillPlan?.auto === true;
+  // The only reporter of the navigation state of this page. Before paint, not after: the lock must be gone in the same
+  // commit that brings the form back, or an F key pressed in between is ignored (#813).
+  useLayoutEffect(() => {
     onNavigationStateChange?.(
       identityKey,
-      page.authorizationRevoked ? 'revoked' : hasRecovery ? 'recovering' : 'resolved',
+      page.authorizationRevoked ? 'revoked' : hasRecovery || planRunning ? 'recovering' : 'resolved',
     );
-  }, [hasRecovery, identityKey, onNavigationStateChange, page.authorizationRevoked]);
+  }, [hasRecovery, identityKey, onNavigationStateChange, page.authorizationRevoked, planRunning]);
 
   const clearOperationTimer = (operation: DayCloseCommandOperation) => {
     if (operation.timerId !== null) window.clearTimeout(operation.timerId);

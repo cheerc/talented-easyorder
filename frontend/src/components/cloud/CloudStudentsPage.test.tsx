@@ -7,6 +7,7 @@ import type { CloudStudentList, CloudStudentRecord } from '../../firebase/cloudS
 import type { CommandReceipt, CommandResult } from '../../domain/cloudCommands';
 import { FaceBridgeRepositoryError } from '../../firebase/faceBridgeRepository';
 import { CloudStudentsPage } from './CloudStudentsPage';
+import { atFirstCommit } from '../../test/atFirstCommit';
 
 const repository = vi.hoisted(() => ({
   list: vi.fn(),
@@ -215,6 +216,22 @@ describe('CloudStudentsPage', () => {
     expect(zeroRow).not.toHaveTextContent('NT$');
     expect(within(zeroRow).queryByText('欠款')).toBeNull();
     expect(within(zeroRow).getByText('已停用')).toHaveClass('badge-ui', 'badge-neutral');
+  });
+
+  it('has released navigation by the time the list is usable again after a write (#813)', async () => {
+    const report = vi.fn();
+    renderPage({}, report);
+    await screen.findByText(/目前伺服器名單是空的/);
+    openCreateForm();
+    fillCreateForm({});
+    fireEvent.click(screen.getByRole('button', { name: '建立學生' }));
+    expect(report).toHaveBeenLastCalledWith('uid-a:4', 'recovering');
+
+    const reported = atFirstCommit(
+      () => screen.queryByText(/已確認 新增 001 完成/) !== null,
+      () => report.mock.lastCall,
+    );
+    expect(await reported()).toEqual(['uid-a:4', 'resolved']);
   });
 
   describe('P3 新增學生只填編號與姓名，期初一律 0', () => {

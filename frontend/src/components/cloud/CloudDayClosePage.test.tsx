@@ -13,6 +13,7 @@ import type {
 import type { CloudLedgerView } from '../../hooks/useCloudLedger';
 import { CloudDayClosePage } from './CloudDayClosePage';
 import { withWeekday } from '../../test/withWeekday';
+import { atFirstCommit } from '../../test/atFirstCommit';
 
 const repository = vi.hoisted(() => {
   const isAuthorizationLoss = (error: unknown) => ['LEASE_LOST', 'UNAUTHORIZED', 'ACCESS_BUSY']
@@ -226,6 +227,20 @@ describe('CloudDayClosePage', () => {
     repository.findPreviousClosed.mockResolvedValue({ previous: null, seq: 20 });
     repository.readCommand.mockResolvedValue(null);
     repository.readLedger.mockResolvedValue({ today, goLiveDate: '2026-10-01', anomalies: [], closedDays: [], seq: 20 });
+  });
+
+  it('has released navigation by the time the closed day is on screen (#813)', async () => {
+    const report = renderPage();
+    const form = await closeForm();
+    fireEvent.change(within(form).getByRole('textbox', { name: '實點現金（元）' }), { target: { value: '1170' } });
+    fireEvent.submit(form);
+    expect(report).toHaveBeenLastCalledWith('uid-a:4', 'recovering');
+
+    const reported = atFirstCommit(
+      () => screen.queryByText(/已確認 2026-10-17 關帳 完成/) !== null,
+      () => report.mock.lastCall,
+    );
+    expect(await reported()).toEqual(['uid-a:4', 'resolved']);
   });
 
   it('L05: expected 1,170 and counted 1,160 needs a non-blank reason, then closes with the server numbers', async () => {
@@ -867,7 +882,10 @@ describe('CloudDayClosePage: backfill (contract §13)', () => {
     repository.findNextOpened.mockResolvedValue({ next: null, seq: 20 });
   });
 
-  function renderAt(dayId: string, extra: { onOpenOrders?: (dayId: string) => void } = {}) {
+  function renderAt(dayId: string, extra: {
+    onOpenOrders?: (dayId: string) => void;
+    onNavigationStateChange?: (key: string, state: 'recovering' | 'revoked' | 'resolved') => void;
+  } = {}) {
     render(
       <CloudDayClosePage
         db={{} as Firestore}
@@ -917,6 +935,59 @@ describe('CloudDayClosePage: backfill (contract §13)', () => {
     expect(screen.getByTestId('backfill-info')).toHaveTextContent('那天斷線');
     expect(screen.queryByTestId('backfill-plan-panel')).not.toBeInTheDocument();
     expect(screen.queryByTestId('backfill-start')).not.toBeInTheDocument();
+  }, 15_000);
+
+  it('keeps navigation locked until the last automatic step is confirmed (#813)', async () => {
+    repository.readOverview
+      .mockResolvedValueOnce(gapOverview())
+      .mockResolvedValueOnce(gapOverview(null, true))
+      .mockResolvedValueOnce(gapOverview(null, true))
+      .mockResolvedValue(gapOverview(marker, true));
+    repository.read
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(gapDay(1, null))
+      .mockResolvedValueOnce(gapDay(2, 870))
+      .mockResolvedValue(gapDay(3, 870));
+    const report = vi.fn();
+    renderAt(gap, { onNavigationStateChange: report });
+    const form = await startForm();
+    fireEvent.change(within(form).getByRole('textbox', { name: /補登原因/ }), { target: { value: '那天斷線' } });
+    report.mockClear();
+    fireEvent.click(within(form).getByRole('button', { name: '確認開始補登這一天' }));
+
+    await screen.findByText(/已開始補登這一天/, undefined, { timeout: 5_000 });
+    expect(repository.startBackfill).toHaveBeenCalledTimes(1);
+    const states = report.mock.calls.map(call => call[1] as string);
+    expect(states[0]).toBe('recovering');
+    // One release, after the third step: an earlier one lets the eight-hour sign-out cut the plan in half.
+    expect(states.indexOf('resolved')).toBe(states.length - 1);
+  }, 15_000);
+
+  it('stops running by itself and releases navigation when another day is opened between two steps (#813)', async () => {
+    const other = '2026-10-13';
+    repository.readOverview.mockResolvedValue(overview({
+      unclosedDays: [{ dayId: other, status: 'open', openingCash: 870, activeTransactionCount: 2, kind: 'needs-close', backfill: null }],
+    }));
+    let gapReads = 0;
+    repository.read.mockImplementation(async (dayId: string) => {
+      if (dayId !== gap) return dayState({ dayId });
+      return gapReads++ === 0 ? null : gapDay(1, null);
+    });
+    const report = vi.fn();
+    renderAt(gap, { onNavigationStateChange: report });
+    const form = await startForm();
+    fireEvent.change(within(form).getByRole('textbox', { name: /補登原因/ }), { target: { value: '那天斷線' } });
+    fireEvent.click(within(form).getByRole('button', { name: '確認開始補登這一天' }));
+
+    const switched = atFirstCommit(
+      () => screen.queryByTestId(`cloud-unclosed-${other}`)?.matches(':enabled') === true,
+      () => fireEvent.click(screen.getByTestId(`cloud-unclosed-${other}`)),
+    );
+    await switched();
+
+    await waitFor(() => expect(report).toHaveBeenLastCalledWith('uid-a:4', 'resolved'));
+    expect(repository.ensureDay).toHaveBeenCalledTimes(1);
+    expect(repository.backfillOpening).not.toHaveBeenCalled();
   }, 15_000);
 
   it('defaults the opening cash to the previous day\'s effective closing cash when it has post-close entries (contract §15)', async () => {
@@ -993,12 +1064,15 @@ describe('CloudDayClosePage: backfill (contract §13)', () => {
       .mockResolvedValueOnce(gapDay(1, null))
       .mockResolvedValueOnce(gapDay(2, 870))
       .mockResolvedValue(gapDay(3, 870));
-    renderAt(gap);
+    const report = vi.fn();
+    renderAt(gap, { onNavigationStateChange: report });
     const form = await startForm();
     fireEvent.change(within(form).getByRole('textbox', { name: /補登原因/ }), { target: { value: '那天斷線' } });
     fireEvent.click(within(form).getByRole('button', { name: '確認開始補登這一天' }));
 
     expect(await screen.findByText(/2026-10-14 補開帳未完成.*開始補登 2026-10-14 停在這一步/, undefined, { timeout: 5_000 })).toBeInTheDocument();
+    // The plan stopped, so the operator can leave the page (#813).
+    expect(report).toHaveBeenLastCalledWith('uid-a:4', 'resolved');
     expect(repository.ensureDay).toHaveBeenCalledTimes(1);
     expect(repository.startBackfill).not.toHaveBeenCalled();
 

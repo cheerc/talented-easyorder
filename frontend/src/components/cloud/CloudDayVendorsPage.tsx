@@ -759,7 +759,9 @@ export function CloudDayVendorsPage({
   const hasRecovery = page.recovery !== null;
   // The two steps of "opening + record the difference" lock the form and the navigation, even between the commands.
   const chainBusy = chainInFlight(page.openingChain);
-  useEffect(() => {
+  // Before paint, not after: the lock must be gone in the same commit that brings the form back, or an F key pressed in
+  // between is ignored (#813).
+  useLayoutEffect(() => {
     onNavigationStateChange?.(
       identityKey,
       page.authorizationRevoked ? 'revoked' : hasRecovery || chainBusy ? 'recovering' : 'resolved',

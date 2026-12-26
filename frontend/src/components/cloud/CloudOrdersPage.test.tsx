@@ -7,6 +7,7 @@ import type { CloudOrderSnapshot, CloudOrderTransactionRecord } from '../../fire
 import type { CommandResult } from '../../domain/cloudCommands';
 import { CloudOrdersPage, type CloudOrdersPageProps } from './CloudOrdersPage';
 import { withWeekday } from '../../test/withWeekday';
+import { atFirstCommit } from '../../test/atFirstCommit';
 
 const repositoryMock = vi.hoisted(() => ({
   loadSnapshot: vi.fn(),
@@ -1338,6 +1339,21 @@ describe('CloudOrdersPage', () => {
       observer.disconnect();
     }
     expect(await screen.findByTestId('cash-movement-card')).toHaveTextContent('櫃台收支');
+  });
+
+  it('has released navigation by the time the page is usable again after a write (#813)', async () => {
+    renderComponent();
+    fireEvent.click(await screen.findByTestId('open-cash-movement-button'));
+    fireEvent.change(screen.getByLabelText(/金額（必填）/), { target: { value: '80' } });
+    fireEvent.click(screen.getByRole('button', { name: '付餐費給廠商' }));
+    fireEvent.click(screen.getByTestId('submit-cash-movement-button'));
+    expect(onNavigationStateChange).toHaveBeenLastCalledWith('uid-1:1', 'recovering');
+
+    const reported = atFirstCommit(
+      () => screen.queryByTestId('open-cash-movement-button')?.matches(':enabled') === true,
+      () => onNavigationStateChange.mock.lastCall,
+    );
+    expect(await reported()).toEqual(['uid-1:1', 'resolved']);
   });
 
   it('requires a counter cash reason and a positive whole amount', async () => {
