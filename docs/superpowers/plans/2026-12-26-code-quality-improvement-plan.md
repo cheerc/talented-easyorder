@@ -9,7 +9,7 @@
 這個系統的底子已經不錯：TypeScript strict 沒有錯誤、ESLint 沒有問題、來源碼沒有 `any`、帳務寫入有 Rules 和 Emulator 測試把關。所以不需要大改，也不需要形式化驗證工具。值得做的是下面四件事，依重要性排列：
 
 1. **有些 Rules 檢查沒有測試看著。** 實際放寬 Rules 後，既有測試照樣通過（§3.1、§3.2）。這是本計畫最重要的發現。
-2. **沒人用的舊程式還留著**，其中包含第二套應有現金算式。之後的人或 agent 容易照抄錯的那一套（§3.3）。
+2. **沒人用的舊程式還留著**，其中包含一套多餘的應有現金算式；正式程式裡也還有兩套並存。之後的人或 agent 容易只改到其中一套（§3.3）。
 3. **可以由工具判斷的事，現在靠人記**：死碼、模組界線、E2E 的型別、漏接的 Promise（§3.4）。
 4. **三個大畫面各自抄了一份「送出、結果不明、查詢、重試」流程**，改一處要記得改三處（§3.5）。
 
@@ -29,15 +29,17 @@
 | D2 | 要不要把 `e2e` 設成 `main` 的必要檢查？ | 不要，E2E 每日執行就好。做法見 Phase 8A；分支保護設定不用改 |
 | D3 | 新增 `knip` 和 `fast-check` 兩個開發用套件？ | 同意 |
 
+Phase 8A 的「部署前檢查」**不是**使用者的決定，是本計畫為了補回 D2 移走的保障而加的，已告知使用者；使用者不要的話，只拿掉那一步，其餘不受影響。
+
 ## 2. 目標、範圍與不做的事
 
 ### 2.1 目標
 
-- 放寬任何一條訂餐或平板時限的 Rules 檢查，CI 會變紅。
+- 放寬 §3.1 列出的任何一條建立訂餐／儲值檢查，或改動平板的 10 秒、45 秒時限，CI 會變紅。其他命令的 Rules 檢查不在這次的保證內。
 - 來源碼只剩正式程式會走到的東西，新的死碼由 CI 擋下。
 - 模組界線、E2E 型別、漏接 Promise 由 CI 檢查，不再靠審查者記得。
 - 程式與測試的總行數下降。PR 從送出到 CI 有結果的時間縮短。
-- E2E 每日失敗時一定有人知道，而且沒跑過 E2E 的 commit 不會被部署。
+- E2E 每日失敗時一定有人知道，而且經部署 workflow 或本機 `firebase-test` 入口部署的程式都跑過 E2E（使用者自己在本機部署正式環境的路徑不改）。
 
 ### 2.2 不在範圍
 
@@ -53,35 +55,51 @@
 
 ### 3.1 訂餐 Rules 有檢查沒被測到
 
-做法：在 repo 外複製一份 `firestore.rules`，一次放寬建立訂餐與儲值的下列檢查，用 `EASYORDER_TEST_RULES_PATH` 指向它，跑 10 個 Emulator 測試檔共 721 項。
+做法：在 repo 外複製一份 `firestore.rules`，放寬建立訂餐與儲值的檢查，用 `EASYORDER_TEST_RULES_PATH` 指向它跑 Emulator 測試。分兩次做，第二次是計畫審查時補做的：
 
-| 放寬的檢查 | 位置（`firestore.rules`） |
-|---|---|
-| 交易上的學生姓名、菜名、菜單價格、供應商 ID 與名稱必須等於當時資料 | 966–970 |
-| 訂餐帶的菜單版本必須是目前版本 | 1077 |
-| 訂餐日不得早於學生期初日 | 1018、1091 |
-| 餐費必須是 0 到 1,000,000 的整數 | 961、1071 |
-| 儲值金額必須大於 0 | 963、1085 |
-| 交易文件不得多出未知欄位 | 947 |
+| 放寬的檢查 | 位置（`firestore.rules`） | 舊副本有測 |
+|---|---|---|
+| **第一次** | | |
+| 學生姓名、菜名、菜單價格、供應商 ID 與名稱必須等於當時資料 | 966–970 | 部分 |
+| 菜單版本必須是目前版本 | 1077 | 有 |
+| 日期不得早於學生期初日 | 1018、1091 | 有 |
+| 餐費必須是 0 到 1,000,000 的整數 | 961、1071 | 有 |
+| 儲值金額必須大於 0 | 963、1085 | 有 |
+| 交易文件不得多出未知欄位 | 947 | 有 |
+| **第二次** | | |
+| 實收金額不得超過 1,000,000 | 963、965、1072、1085 | 有 |
+| 日期不得早於啟用日 | 956、1003、1093 | 有 |
+| 便當餐費必須等於當天菜單價格 | 1078 | 有 |
+| 交易的伺服器時間與建立序號 | 974–975、981、1120–1121 | 有（時間） |
+| 交易金額等於實收減餐費 | 964 | 沒有 |
+| 交易的實收與餐費等於命令內容 | 960、962 | 沒有 |
+| 交易類型與餐別 | 958–959 | 沒有 |
+| 交易狀態與版本 | 972–973 | 沒有 |
+| 交易的操作者 | 976–977、1123–1124 | 沒有 |
+| 備註、來源裝置、其他餐點名稱 | 971、978–979 | 沒有 |
+| 命令記錄的現金變動 | 1089 | 沒有 |
+| 命令記錄的學生與日期版本 | 995–996 | 沒有 |
 
-結果：**沒有任何一項測試因為 Rules 變鬆而失敗。** 跑的檔案是 `cloudCommands`、`cloudOrderRepository`、`cloudDayClose`、`cloudRefund`、`cloudRulesMatrix`、`cloudCashMovement`、`cloudTransactionMutation`、`faceOrderConsumer`、`cloudStudentRepository`、`cloudReportActions`。每個 Emulator 的第一項測試曾因冷啟動超過 5 或 10 秒而逾時，放寬逾時後都通過。備份、還原、容量等測試檔沒有跑。
+結果：**沒有任何一項測試因為 Rules 變鬆而失敗。** 第一次 10 個測試檔 721 項，第二次 11 個測試檔 759 項；第二次每一列還各用一筆違規訂餐確認：正式 Rules 拒絕，放寬後接受。每個 Emulator 的第一項測試可能因冷啟動逾時，放寬逾時設定後都通過。還原、備份、容量等測試檔沒有跑。
 
-現在的正式 Rules 是對的，這不是漏洞；問題是以後有人改壞了，CI 不會發現。唯一測這些情況的是 `frontend/src/firebase/__tests__/cloudRulesProof.spec.ts`，但它測的是一份早期的 Rules 副本，不是正式的 `firestore.rules`。
+現在的正式 Rules 是對的，這不是漏洞；問題是以後有人改壞了，CI 不會發現。表中標「有」的，只有 `frontend/src/firebase/__tests__/cloudRulesProof.spec.ts` 在測，但它測的是一份早期的 Rules 副本，不是正式的 `firestore.rules`。
 
-這份副本加測試共 2,255 行、36 項。對照後，其餘情況在正式 Rules 的測試都有對應：
+這份副本加測試共 2,255 行、36 項。除了上表標「有」的各列，其餘主題在正式 Rules 的測試有對應：
 
 | 舊測試的主題 | 正式 Rules 的對應測試 |
 |---|---|
 | 訂餐與儲值整批寫入、重送、夾帶兩筆命令、缺少任一文件 | P05.2、P05.3、P05.12–P05.16、P05.34 |
-| 假造序號、操作者、時間、租約 | P05.28、P05.29、P05.35、`cloudRulesMatrix.spec.ts` |
-| 實收金額上下限、快照不符、已關帳日、直接寫入 | P05.9、P05.17、P05.18、P05.30、P05.31 |
+| 假造命令上的序號、操作者、時間、租約 | P05.28、P05.29、P05.35、`cloudRulesMatrix.spec.ts` |
+| 實收金額為負、學生與日期快照不符、已關帳日、直接寫入 | P05.9、P05.17、P05.18、P05.30、P05.31 |
 | 更正、作廢、取消退款 | P10.3、P10.4、P10.19、P10.20 |
 | 關帳、重開、不可改寫 | P11.1、P11.2、P11.7、P11.10–P11.12 |
 | 身分與租約 | A01、A02、A04 系列、P05.22 |
 
+P05.31 也有一筆 1,000,001 的案例，但它是被餘額檢查擋下，不能證明金額上限有測到。
+
 ### 3.2 平板契約的時限沒被測到
 
-契約規定事件 10 秒失效、櫃台 45 秒內要有心跳。`firestore.rules:2552`、`firestore.rules:2573`、`firestore.rules:2617` 直接寫死數字。把它們改成 5 秒與 25 秒後，三個橋接測試檔共 46 項**全部通過**。原因是測試只用 11 秒和很舊的心跳驗證「太晚要拒絕」，沒有驗證「還在時限內要接受」。
+契約規定事件 10 秒失效、櫃台 45 秒內要有心跳。`firestore.rules:2552`、`firestore.rules:2573`、`firestore.rules:2617` 直接寫死數字。把它們改成 5 秒與 25 秒後，三個橋接測試檔共 46 項**全部通過**（改長則會有 2 項失敗）。原因是測試只用 11 秒和很舊的心跳驗證「太晚要拒絕」，沒有驗證「還在時限內要接受」。
 
 若有人誤改這些數字，學生會在正常等待時間內被拒絕，CI 不會發現。
 
@@ -91,10 +109,12 @@
 
 用 knip 的正式模式掃描，約有 51 個只有測試在用的 export、10 個沒人用的檔案、16 個沒人用的型別。主要是：
 
-- `frontend/src/domain/cashClose.ts`、`frontend/src/domain/cashSession.ts`、`frontend/src/domain/ledgerReport.ts`：執行期函式只有測試在用，正式程式只用到型別。前兩個檔案含**第二套應有現金算式**，違反根目錄 `CLAUDE.md`「金額只有一套算式」。
+- `frontend/src/domain/cashClose.ts`、`frontend/src/domain/cashSession.ts`、`frontend/src/domain/ledgerReport.ts`：執行期函式只有測試在用，正式程式只用到型別。前兩個檔案含一套沒人用的應有現金算式。
 - `frontend/src/domain/ledgerExport.ts`：正式程式只用兩個欄名常數。
 - `frontend/src/firebase/firestoreSchema.ts`（326 行）：早期的 schema，正式程式只用兩個型別。
 - `frontend/src/components/ui/` 的 `NumberField`、`NumericInput`、`PageSkeleton`、`ReasonField`、`Tabs`，以及 `frontend/src/hooks/useConnectionStatus.ts`。
+
+另外，**正式程式本身有兩套應有現金算式**，目前結果相同：`frontend/src/domain/cloudCommandSchema.ts:1490` 的 `settlementExpectedCash` 用於寫入關帳、核對收據和日結頁；`frontend/src/domain/cloudLedgerProjection.ts:212` 的 `expectedCashFromTotals` 用於訂餐頁。只改其中一套，訂餐頁和日結就會對不上。加上死碼那套，都違反根目錄 `CLAUDE.md`「金額只有一套算式」。
 
 有些看似沒人用但**不能刪**：`frontend/src/firebase/operatorAdmin.ts`（與維護工具做一致性比對）、`frontend/src/maintenance/`（由 `scripts/easyorder-data-maintenance.mjs` 和容量測試使用）。
 
@@ -190,7 +210,7 @@ cd .. && node scripts/check-docs.mjs
 丙  P9（等乙批完成）→ P10 → P11 → P12
 ```
 
-P2、P3、P8A、P8B 碰到 Rules 測試或把關，P10–P12 碰到送出與復原。這幾個用另開的 reviewer 審查；P8A、P8B 與 P10–P12 不和其他 PR 同時進行。
+P2、P3、P8A、P8B 碰到 Rules 測試或把關，P4 碰到關帳算式，P10–P12 碰到送出與復原。這幾個用另開的 reviewer 審查；P8A、P8B 與 P10–P12 不和其他 PR 同時進行。
 
 **E2E 怎麼跑**：Phase 8A 合併前，每個 PR 仍會照現況跑 E2E。合併後 PR 不再自動跑，改成每日執行。只有動到 E2E 檔案本身，或送出與復原流程的 PR（本計畫是 P10–P12），由作者合併前手動跑一次，並把 run 連結放進 PR：
 
@@ -209,11 +229,12 @@ gh workflow run e2e-tests.yml --ref <PR 分支>
 **做法方向**：查詢結果連同「是哪一次請求」一起存，請求不同就視為尚未就緒。查帳頁重按同一帳戶時要重新讀取。不為此建立通用查詢框架。
 
 **RED**
-1. 日結與供應商頁：資料序號改變且 `findOpeningContext` 尚未回來時，開帳表單必須顯示讀取中，不能送出；回來後使用新結果。
+1. 日期與供應商頁：重新載入後，直到**那次重新載入所觸發的** `findOpeningContext` 回來為止，開帳表單必須顯示讀取中，不能送出；回來後使用新結果。不能只用帳務資料的序號判斷：頁面快照和帳務資料各有自己的序號，而且分開載入，仍會留下空窗。
 2. 查帳頁：再按一次已選取的帳戶，讀取完成後要再次顯示明細，且讀取確實多一次。
 
 **驗收**
 - 兩項新測試先失敗後通過，兩頁既有測試不改斷言。
+- 補記後一鍵開帳流程直接寫入查詢結果的兩處（`CloudDayVendorsPage.tsx` 約 1385、1426 行）也納入，不會被誤判為過期，也不會蓋掉較新的結果。
 - 把上一關帳日查詢延遲 200 毫秒時，§3.8 那項測試仍通過。
 - 掃過其他雲端頁面是否有同類寫法，把結果寫在 PR；有的話一起修，或說明為什麼不會發生。
 - PR 關閉 #797、#799。
@@ -231,26 +252,25 @@ npx vitest run src/components/cloud/CloudDayVendorsPage.test.tsx src/components/
 
 ### Phase 2：正式 Rules 補測試，刪除舊 Rules 副本
 
-**目標**：§3.1 表中六類檢查任一條放寬，測試就會失敗；然後刪掉 2,255 行舊副本。
+**目標**：§3.1 表中 18 列檢查任一列放寬，測試就會失敗；然後刪掉 2,255 行舊副本。
 
 **檔案**
 - 改 `frontend/src/firebase/__tests__/cloudCommands.spec.ts`：用既有的「擷取正式寫入，再竄改一處」工具加表格式案例。
 - 刪 `frontend/src/firebase/__tests__/cloudRulesProof.spec.ts` 與 `frontend/src/firebase/__tests__/fixtures/cloudRulesProof.rules`。
 - 改 `.github/workflows/ci.yml`：移除 P01 步驟。
 
-**案例**（每項都要求整批被拒、序號不變，並有一筆未竄改的正向對照）
-1. 五個快照欄位各自被改。
-2. 菜單版本不是目前版本。
-3. 訂餐日早於學生期初日，訂餐與儲值各一；日期為 2026-02-30。
-4. 「其他」餐點的餐費為負數、小數、超過上限。
-5. 儲值金額為 0。
-6. 交易文件多一個欄位。
+**案例**：全部放進同一個表格式測試，原則上一列一到三行。每項都要求整批被拒、序號不變，並有一筆未竄改的正向對照。
 
-**RED**：在 repo 外做放寬版 Rules，**一次只放寬一類**，用 `EASYORDER_TEST_RULES_PATH` 執行，對應案例必須失敗；換回正式 Rules 必須通過。PR 附每類的命令與結果。同一件事若有兩處檢查（例如 961 與 1071），要兩處一起放寬；若放寬後仍被別層擋下，寫明是哪一層，該案例可以不加。
+- §3.1 表中 18 列各至少一項；五個快照欄位各一項。
+- 日期早於學生期初日、早於啟用日各測訂餐與儲值；另加不存在的日期 2026-02-30。
+- 餐費測負數、小數、超過上限；便當餐費測 101 元對 100 元菜單這類不一致。
+- **除了要測的那一條，其他數字要一致。** 例如實收 1,000,001 時，餘額、日合計、現金變動都要跟著算對，否則會像現在的 P05.31 一樣被別的檢查擋下，測不到目標。
+
+**RED**：在 repo 外做放寬版 Rules，**一次只放寬一列**，用 `EASYORDER_TEST_RULES_PATH` 執行，對應案例必須失敗；換回正式 Rules 必須通過。PR 附每列的命令與結果。同一件事若有多處檢查（例如 961 與 1071），要一起放寬。
 
 **驗收**
-- 六類都有上述證據。
-- §3.1 對照表逐列核對過，刪除前沒有新的缺口；有的話先補。
+- 18 列都有上述證據。
+- 舊副本的 36 項測試逐項列出「由哪個正式 Rules 測試取代」，沒有取代的先補再刪。只有編號相近不算，要看案例實際被哪一條檢查擋下。
 - 測試碼淨行數減少至少 2,000 行。
 - `scripts/__tests__/e2e-ci.test.mjs` 等流程檢查通過。
 - 不改 `firestore.rules`。
@@ -301,20 +321,21 @@ npm run test:face-bridge-rules
 
 ### Phase 4：刪除死碼
 
-**目標**：來源碼不再有第二套金額算式與早期 schema。
+**目標**：應有現金只剩一套算式，早期 schema 與沒人用的元件都移除。
 
 **做法**
-1. 刪除 §3.3 列出的畫面元件、hook、樣式與它們的測試；`frontend/src/__tests__/uiTextContract.test.ts` 移除 `NumberField` 那一列。
+1. 刪除 §3.3 列出的畫面元件、hook、樣式與它們的測試；`frontend/src/__tests__/uiTextContract.test.ts` 移除 `NumberField` 那一列，[UI 規範](../../FRONTEND-UI-STYLE.md)的共用元件清單移除 `Tabs`。
 2. 帳務舊模組只留下正式程式用到的型別與兩個欄名常數，搬到使用它們的檔案旁，其餘連同測試刪除。
 3. `firestoreSchema.ts` 只留 `CloudOperatorDoc`、`CloudAccessEventKind`，搬到使用處後刪檔。
 4. 其餘只有測試使用的 export：測試有保護正式行為的，改由正式入口測；沒有的，連同測試刪除。
+5. 合併正式的兩套應有現金算式：`settlementExpectedCash` 改為呼叫 `expectedCashFromTotals`，自己不再計算。先用測試固定兩者在一般金額、退款、收支、開帳現金為 0 時相同，以及開帳現金未確認時各自現有的行為，再合併。這一步獨立一個 commit，不改任何結果。
 
 **刪除前必做**：每一項用 `grep` 確認 `src`、`e2e`、`scripts` 都沒有使用。舊測試若驗證了某條仍然有效的帳務規則，先確認 `frontend/src/domain/__tests__/` 或 Emulator 測試有同一規則，再刪。
 
 **不刪**：§3.3 列的例外、`docs/decisions.md` 要求保留的相容行為、`cloudLedgerProjection.ts` 裡讀舊資料的分支。拿不準的留下並寫在 PR。
 
 **驗收**
-- `cashClose`、`cashSession` 的執行期函式不存在；前端的應有現金只剩 `expectedCashFromTotals`、命令 schema 的核對，以及備份重播自己的核對（不在範圍，不動）。
+- `cashClose`、`cashSession` 的執行期函式不存在；前端計算應有現金的式子只剩 `expectedCashFromTotals` 一處，關帳寫入、收據核對、日結頁、訂餐頁都由它得出。Rules 與備份重播各自的核對不在範圍，不動。
 - CSV 欄名與順序不變，既有匯出測試不改斷言。
 - 正式打包成功；PR 附刪除前後行數。
 - 不改任何畫面。
@@ -325,10 +346,11 @@ npm run test:face-bridge-rules
 cd frontend
 npm run build
 npm run test:cloud-reports
+EASYORDER_REQUIRE_CLOUD_DAY_CLOSE=true npx firebase emulators:exec --project demo-easyorder --config ../firebase.json --only firestore "npx vitest run src/firebase/__tests__/cloudDayClose.spec.ts --maxWorkers=1"
 npx firebase emulators:exec --project demo-easyorder --config ../firebase.json --only auth,firestore "npx playwright test --config playwright.keyboard.config.ts"
 ```
 
-**風險**：中低。型別檢查與打包會抓到誤刪；帳務規則的覆蓋由上面的逐項核對處理。
+**風險**：中低。型別檢查與打包會抓到誤刪；帳務規則的覆蓋由上面的逐項核對處理。算式合併碰到關帳寫入，所以本 phase 也用另開的 reviewer 審查。
 
 ---
 
@@ -398,7 +420,7 @@ npx firebase emulators:exec --project demo-easyorder --config ../firebase.json -
 
 **性質**
 1. 逐筆累加的日合計等於全部重算（`reconcileDayTotals`）。
-2. 逐筆現金變動總和等於 `expectedCashFromTotals` 的結果。
+2. 逐筆現金變動總和等於 `expectedCashFromTotals` 與 `settlementExpectedCash` 兩者的結果。Phase 4 合併算式後仍兩個都測，避免日後又分開。
 3. 逐筆餘額變動總和等於依有效交易重算的餘額。
 4. 已作廢的交易沒有任何貢獻。
 
@@ -423,7 +445,7 @@ npx vitest run src/domain
 
 ### Phase 8A：E2E 改為每日與部署前執行
 
-**目標**：PR 不再等 E2E；失敗一定有人知道；沒跑過 E2E 的 commit 不能部署。
+**目標**：PR 不再等 E2E；失敗一定有人知道；部署 workflow 與本機 `firebase-test` 入口不會部署沒跑過 E2E 的程式。
 
 **依據**：使用者 2026-12-26 決定（D2）。`REVIEW.md` 第 9 點把刪減 CI 檢查列為 🔴，所以本 phase 要在同一個 PR 把決定寫進[決策紀錄](../../decisions.md)，審查時以此為準。
 
@@ -431,7 +453,7 @@ npx vitest run src/domain
 1. 把 `ci.yml` 的 `e2e-shards` 與 `e2e` 搬到 `.github/workflows/e2e-tests.yml`，取代那裡的單一工作。分組、Hosting 與 CSP 測試、平板 E2E 檢查、逾時與安裝重試都照搬，一項不少。
 2. 觸發方式只留每日排程與手動。手動執行不可取消正在跑的每日執行。
 3. **失敗通知**改成獨立的最後一個工作：每日執行的彙總結果只要不是成功，包含失敗、取消、逾時、分組缺少，就開 `nightly-e2e` issue；已有未關閉的就在上面留言。沿用現有的 issue 內容與分類。
-4. **部署前檢查**：部署到 `firebase-test`／`firebase-production` 的 workflow 與本機 `firebase-test` 入口，除了現有的 CI 條件，另外要求該 commit 有成功的 E2E 執行。沒有就停止，並印出手動執行的命令。只加檢查，不改部署步驟，也不執行部署。
+4. **部署前檢查**：部署到 `firebase-test`／`firebase-production` 的 workflow 與本機 `firebase-test` 入口，除了現有的 CI 條件，另外要求該 commit 有成功的 E2E 執行。若該 commit 和某個較早、E2E 成功的 commit 之間只有文件變更（用既有的 `scripts/ci-change-scope.mjs` 分類判斷），就沿用那次結果，和現在 CI 的做法一致。都沒有就停止，並印出手動執行的命令。只加檢查，不改部署步驟，也不執行部署。
 5. 文件同步：[CONTRIBUTING.md](../../../CONTRIBUTING.md) 移除 `e2e` 是合併條件的說法，寫上 §5.0 的手動時機，以及「有未關閉的 `nightly-e2e` issue 時，先處理它，再合併其他改到程式的 PR」；[REVIEW.md](../../../REVIEW.md) 第 9 點與 [部署指南](../../ops/DEPLOYMENT-GUIDE.md) 的前置條件一起改。
 
 **失敗後誰會知道**：GitHub 會依 repo 的通知設定通知使用者有新 issue；開 PR 的人合併前、部署的人部署前也會看到。從合併到發現最多約一天，這是接受每日執行的代價。
@@ -439,7 +461,7 @@ npx vitest run src/domain
 **RED**：先改 `scripts/__tests__/e2e-ci.test.mjs` 與 `scripts/__tests__/release.test.mjs`，再改流程：
 - E2E 分組必須在每日流程裡完整存在，且 `ci.yml` 不再有。
 - 通知工作在彙總為失敗、取消、略過時都會執行，成功時不會，手動執行時不開 issue。
-- 該 commit 沒有成功的 E2E 執行時，兩個部署入口都在呼叫任何外部部署之前停止。
+- 該 commit 沒有成功的 E2E 執行時，兩個部署入口都在呼叫任何外部部署之前停止；中間只有文件變更時放行，夾帶任何程式變更、查詢失敗或找不到紀錄時一律停止。
 
 **驗收**
 - 搬移前後的分組與測試數逐項相符，對照表附在 PR。
@@ -468,14 +490,15 @@ gh workflow run e2e-tests.yml --ref <PR 分支>
 **做法**
 1. `build-and-test` 拆成 4–5 個平行工作：靜態檢查與一般測試、容量、還原與 Rules 矩陣、其餘 Emulator 測試分成一或兩組。每個 Emulator 測試步驟仍有自己的 Emulator。
 2. 保留名為 `build-and-test` 的彙總工作，任一工作失敗、取消、缺少或分類失敗都不通過，分支保護設定不用改。沿用 `scripts/e2e-ci-gate.mjs` 的做法。
-3. 約 16 段內嵌的測試數檢查改成一支有測試的共用腳本，行為相同：缺少報告、總數為零、有失敗、有略過都要失敗。
-4. P06 不再重跑 `cloudCommands.spec.ts`。
+3. 約 16 段內嵌的報告檢查改成一支有測試的共用腳本，**現有條件一條都不能少**：缺少報告、總數為零、有失敗、有略過都要失敗；另外支援每個步驟指定「必須出現的測試檔」、「最低測試數」（平板橋接為 38）和「必須存在且通過的案例」。
+4. P06 不再重跑 `cloudCommands.spec.ts`。P06 步驟現在會確認 P06.3、P06.5、P06.12 和至少一項 P07 案例存在且通過，這些檢查移到 P05 步驟，因為之後只有 P05 跑這個檔。
 
-**RED**：先在 `scripts/__tests__/` 加測試，涵蓋彙總工作的成功、失敗、取消、略過、缺少，以及測試數腳本的四種失敗，再實作。
+**RED**：先在 `scripts/__tests__/` 加測試，涵蓋彙總工作的成功、失敗、取消、略過、缺少，以及報告腳本的每一種失敗：缺少報告、總數為零、有失敗、有略過、缺少指定的檔案、低於最低數、缺少指定的案例、指定的案例沒有通過。再實作。
 
 **驗收**
 - PR 附前後對照：每個測試檔在哪個工作執行、測試總數，兩邊逐檔相符；只有 P06 的重複部分消失。
-- 只改文件的 PR 仍能通過 `build-and-test`。
+- PR 附對照表：每個步驟原本檢查的檔案、最低數與案例，搬移後都還在。
+- 只改文件的 PR：正常時通過；放一個壞連結時 `build-and-test` 仍會變紅。兩種都附 run 連結。
 - 部署前置條件查詢的仍是 `ci.yml` 的 push 執行，行為不變。
 - PR 本身的執行時間作為結果，附 run 連結。
 - 在 PR 分支推一個故意失敗的 commit，證明彙總會變紅，再還原。
@@ -617,5 +640,5 @@ EASYORDER_REQUIRE_CLOUD_STUDENTS=true npx firebase emulators:exec --project demo
 | # | 位置 | 差異 | 影響 | 建議 |
 |---|---|---|---|---|
 | M1 | [CONTRIBUTING.md](../../../CONTRIBUTING.md) 與 GitHub 分支保護 | 文件把 `e2e` 彙總檢查當合併條件，設定沒有要求 | E2E 失敗時 GitHub 仍允許合併 | 使用者已決定以設定為準，由 Phase 8A 改文件（D2） |
-| M2 | 根目錄 `CLAUDE.md`「金額只有一套算式」與 `cashClose.ts`、`cashSession.ts` | 規則說只有一套，程式還有第二套，但正式程式沒有使用 | 目前沒有錯帳；之後可能被誤用 | 刪除第二套（P4） |
+| M2 | 根目錄 `CLAUDE.md`「金額只有一套算式」與 `settlementExpectedCash`、`expectedCashFromTotals`、`cashClose.ts`／`cashSession.ts` | 規則說只有一套；正式程式有兩套在用，另有一套死碼 | 目前三套結果相同，沒有錯帳；只改一套就會讓訂餐頁與日結不一致 | 合併成一套並刪死碼（P4） |
 | M3 | [後端規格](../specs/2026-10-13-free-production-backend-spec.md) §6.3 與補登日再次關帳 | 規格上限 20，紙面計算 23 | 見 §6 最後一段 | 等實測結果再決定 |
