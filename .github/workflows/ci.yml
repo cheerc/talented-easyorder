@@ -15,6 +15,7 @@ concurrency:
 jobs:
   change-scope:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
@@ -58,180 +59,153 @@ jobs:
               ;;
           esac
 
+# 以下每個工作各自安裝、各自開 Emulator，互不共用。條件只寫分類結果：不加 always()，新的 push 取消舊執行時才停得下來。
 
-  build-and-test:
+  # 離線檢查、型別、lint 與一般測試
+  static-and-unit:
     needs: change-scope
-    if: always()
+    if: needs.change-scope.outputs.docs_only == 'false'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
     steps:
-      - name: Require a valid change-scope result
-        if: needs.change-scope.result != 'success' || (needs.change-scope.outputs.docs_only != 'true' && needs.change-scope.outputs.docs_only != 'false')
-        run: exit 1
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-
-      # 無 if：壞連結、失效路徑或超過上限的 CLAUDE.md 在只改文件的 PR 也要擋下。
-      - name: Docs links, paths and CLAUDE.md size check
-        working-directory: ${{ github.workspace }}
-        run: node scripts/check-docs.mjs
-
-      - name: Docs-only skip notice
-        if: needs.change-scope.outputs.docs_only == 'true'
-        working-directory: ${{ github.workspace }}
-        run: |
-          echo "### 📄 Docs-only change detected" >> "$GITHUB_STEP_SUMMARY"
-          echo "Docs check ran; skipping build, lint, and test steps. Required check satisfied." >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/setup-node@v6
-        if: needs.change-scope.outputs.docs_only != 'true'
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Setup Java (for Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - run: npm ci
-        if: needs.change-scope.outputs.docs_only != 'true'
+      - uses: ./.github/actions/ci-setup
       - name: P17 release target, Hosting config and integrity guards (offline)
-        if: needs.change-scope.outputs.docs_only != 'true'
         run: node --test ../scripts/__tests__/release.test.mjs
+        timeout-minutes: 5
       - name: Docs check tests (offline)
-        if: needs.change-scope.outputs.docs_only != 'true'
         run: node --test ../scripts/__tests__/check-docs.test.mjs
+        timeout-minutes: 3
       - name: Docs-only change classifier (offline)
-        if: needs.change-scope.outputs.docs_only != 'true'
         run: node --test ../scripts/__tests__/ci-change-scope.test.mjs
+        timeout-minutes: 3
       - name: Verify E2E shard coverage and aggregate gate
-        if: needs.change-scope.outputs.docs_only != 'true'
         run: node --test ../scripts/__tests__/e2e-ci.test.mjs
+        timeout-minutes: 3
+      - name: Test report check tests (offline)
+        run: node --test ../scripts/__tests__/check-test-report.test.mjs
+        timeout-minutes: 3
+      - name: CI gate tests (offline)
+        run: node --test ../scripts/__tests__/ci-gate.test.mjs
+        timeout-minutes: 3
+      - name: CI workflow shape (offline)
+        run: node --test ../scripts/__tests__/ci-workflow.test.mjs
+        timeout-minutes: 3
       - run: npx tsc -b
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 5
       - run: npm run lint
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 5
       - name: Dead code check (production sources, baseline zero)
-        if: needs.change-scope.outputs.docs_only != 'true'
         run: npx knip --production
+        timeout-minutes: 3
       - run: npx vitest run
-        if: needs.change-scope.outputs.docs_only != 'true'
-      - name: P14 incremental backup and RecordBackup proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
-        env:
-          EASYORDER_REQUIRE_CLOUD_BACKUP: 'true'
-        run: |
-          rm -f /tmp/p14-cloud-backup-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_BACKUP=true npx vitest run src/firebase/__tests__/cloudBackup.spec.ts --maxWorkers=1 --reporter=default --reporter=json --outputFile=/tmp/p14-cloud-backup-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p14-cloud-backup-proof.json ]; then
-            node -e 'const r = require("/tmp/p14-cloud-backup-proof.json"); const counts = [r.numTotalTests, r.numPassedTests, r.numFailedTests, r.numPendingTests]; console.log(`P14 cloud backup proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}`); if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0) process.exit(1);'
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P14 backup proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
-      - name: P15 restore and P17 empty activation CLI proof (demo-only Firestore Emulators)
-        if: needs.change-scope.outputs.docs_only != 'true'
-        env:
-          EASYORDER_REQUIRE_CLOUD_RESTORE: 'true'
-          EASYORDER_REQUIRE_EMPTY_ACTIVATION: 'true'
-        run: |
-          node ../scripts/easyorder-data-maintenance.mjs --help > /dev/null
-          rm -f /tmp/p15-cloud-restore-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_RESTORE=true EASYORDER_REQUIRE_EMPTY_ACTIVATION=true npx vitest run src/firebase/__tests__/cloudRestore.spec.ts src/firebase/__tests__/cloudEmptyActivation.spec.ts src/maintenance/__tests__/activateEmpty.emulator.spec.ts --maxWorkers=1 --reporter=default --reporter=json --outputFile=/tmp/p15-cloud-restore-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p15-cloud-restore-proof.json ]; then
-            node -e 'const r = require("/tmp/p15-cloud-restore-proof.json"); const counts = [r.numTotalTests, r.numPassedTests, r.numFailedTests, r.numPendingTests]; console.log(`P15 cloud restore proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}`); if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0) process.exit(1);'
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P15 restore proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
-      - name: P16b Rules allow/deny matrix for all 28 command kinds and operator accounts (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
-        env:
-          EASYORDER_REQUIRE_CLOUD_RULES_MATRIX: 'true'
-        run: |
-          rm -f /tmp/p16b-rules-matrix-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_RULES_MATRIX=true npx vitest run src/firebase/__tests__/cloudRulesMatrix.spec.ts src/firebase/__tests__/operatorAccounts.spec.ts --maxWorkers=1 --reporter=default --reporter=json --outputFile=/tmp/p16b-rules-matrix-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p16b-rules-matrix-proof.json ]; then
-            node -e 'const r = require("/tmp/p16b-rules-matrix-proof.json"); const counts = [r.numTotalTests, r.numPassedTests, r.numFailedTests, r.numPendingTests]; const files = (r.testResults || []).map(t => t.name || ""); const requiredFiles = ["cloudRulesMatrix.spec.ts", "operatorAccounts.spec.ts"]; const hasAllFiles = requiredFiles.every(file => files.some(name => name.endsWith(file))); console.log(`P16b Rules matrix proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}, files=${files.length}, requiredFiles=${hasAllFiles}`); if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0 || !hasAllFiles) process.exit(1);'
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P16b Rules matrix execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
-      - name: FaceOrder bridge Rules, repository & consumer proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
-        env:
-          EASYORDER_REQUIRE_FACE_BRIDGE: 'true'
-        run: |
-          rm -f /tmp/face-bridge-rules-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --config ../firebase.json --only firestore "EASYORDER_REQUIRE_FACE_BRIDGE=true npx vitest run src/firebase/__tests__/faceBridgeRules.spec.ts src/firebase/__tests__/faceBridgeRepository.spec.ts src/firebase/__tests__/faceOrderConsumer.spec.ts --maxWorkers=1 --reporter=default --reporter=json --outputFile=/tmp/face-bridge-rules-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/face-bridge-rules-proof.json ]; then
-            node -e 'const r = require("/tmp/face-bridge-rules-proof.json"); const counts = [r.numTotalTests, r.numPassedTests, r.numFailedTests, r.numPendingTests]; const files = (r.testResults || []).map(t => t.name || ""); const requiredFiles = ["faceBridgeRules.spec.ts", "faceBridgeRepository.spec.ts", "faceOrderConsumer.spec.ts"]; const hasAllFiles = requiredFiles.every(file => files.some(name => name.endsWith(file))); console.log(`FaceOrder bridge Rules, repository & consumer proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}, files=${files.length}, requiredFiles=${hasAllFiles}`); if (!counts.every(Number.isInteger) || counts[0] < 38 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0 || !hasAllFiles) process.exit(1);'
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; FaceOrder bridge Rules, repository & consumer proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
+        timeout-minutes: 6
+
+  # 容量量測
+  capacity:
+    needs: change-scope
+    if: needs.change-scope.outputs.docs_only == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/ci-setup
       - name: P16d/P16e/P16f capacity cost table, storage footprints, peak/contention and read reduction on the real Rules (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 10
         env:
           EASYORDER_REQUIRE_CLOUD_CAPACITY: 'true'
         run: |
           rm -f /tmp/p16d-capacity-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_CAPACITY=true npx vitest run src/firebase/__tests__/cloudCapacity.spec.ts src/firebase/__tests__/cloudCapacityStorage.spec.ts src/firebase/__tests__/cloudCapacityPeak.spec.ts src/firebase/__tests__/cloudReadReduction.spec.ts src/firebase/__tests__/cloudPageReduction.spec.ts --maxWorkers=1 --reporter=default --reporter=json --outputFile=/tmp/p16d-capacity-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p16d-capacity-proof.json ]; then
-            node -e 'const r = require("/tmp/p16d-capacity-proof.json"); const counts = [r.numTotalTests, r.numPassedTests, r.numFailedTests, r.numPendingTests]; console.log(`P16d/P16e capacity proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}`); if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0) process.exit(1);'
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P16d capacity measurement cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
-      - run: npx firebase emulators:exec --project demo-easyorder --only firestore "npx vitest run src/firebase/__tests__/firestoreRules.spec.ts"
-        if: needs.change-scope.outputs.docs_only != 'true'
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_CAPACITY=true npx vitest run src/firebase/__tests__/cloudCapacity.spec.ts src/firebase/__tests__/cloudCapacityStorage.spec.ts src/firebase/__tests__/cloudCapacityPeak.spec.ts src/firebase/__tests__/cloudReadReduction.spec.ts src/firebase/__tests__/cloudPageReduction.spec.ts --maxWorkers=1 --reporter=default --reporter=json --outputFile=/tmp/p16d-capacity-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p16d-capacity-proof.json --label "P16d/P16e capacity proof" || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
+
+  # 還原與 Rules 矩陣
+  restore-and-matrix:
+    needs: change-scope
+    if: needs.change-scope.outputs.docs_only == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/ci-setup
+      - name: P15 restore and P17 empty activation CLI proof (demo-only Firestore Emulators)
+        timeout-minutes: 8
+        env:
+          EASYORDER_REQUIRE_CLOUD_RESTORE: 'true'
+          EASYORDER_REQUIRE_EMPTY_ACTIVATION: 'true'
+        run: |
+          rm -f /tmp/p15-cloud-restore-proof.json
+          node ../scripts/easyorder-data-maintenance.mjs --help > /dev/null
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_RESTORE=true EASYORDER_REQUIRE_EMPTY_ACTIVATION=true npx vitest run src/firebase/__tests__/cloudRestore.spec.ts src/firebase/__tests__/cloudEmptyActivation.spec.ts src/maintenance/__tests__/activateEmpty.emulator.spec.ts --maxWorkers=1 --reporter=default --reporter=json --outputFile=/tmp/p15-cloud-restore-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p15-cloud-restore-proof.json --label "P15 cloud restore proof" || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
+      - name: P16b Rules allow/deny matrix for all 28 command kinds and operator accounts (demo-only Firestore Emulator)
+        timeout-minutes: 6
+        env:
+          EASYORDER_REQUIRE_CLOUD_RULES_MATRIX: 'true'
+        run: |
+          rm -f /tmp/p16b-rules-matrix-proof.json
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_RULES_MATRIX=true npx vitest run src/firebase/__tests__/cloudRulesMatrix.spec.ts src/firebase/__tests__/operatorAccounts.spec.ts --maxWorkers=1 --reporter=default --reporter=json --outputFile=/tmp/p16b-rules-matrix-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p16b-rules-matrix-proof.json --label "P16b Rules matrix proof" --file cloudRulesMatrix.spec.ts --file operatorAccounts.spec.ts || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
+
+  # 租約、命令、學生、訂餐、收款、退款與平板橋接
+  emulator-commands:
+    needs: change-scope
+    if: needs.change-scope.outputs.docs_only == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/ci-setup
+      - name: P04 active lease Rules proof (demo-only Firestore Emulator)
+        timeout-minutes: 6
+        env:
+          EASYORDER_REQUIRE_ACTIVE_ACCOUNT_LEASE_PROOF: 'true'
+        run: |
+          rm -f /tmp/active-account-lease-proof.json
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "npx vitest run src/firebase/__tests__/activeAccountLease.spec.ts --reporter=default --reporter=json --outputFile=/tmp/active-account-lease-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/active-account-lease-proof.json --label "P04 active lease proof" || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
+      - name: P03 sign-in and operator allowlist Rules suite (demo-only Firestore Emulator)
+        timeout-minutes: 6
+        run: npx firebase emulators:exec --project demo-easyorder --only firestore "npx vitest run src/firebase/__tests__/firestoreRules.spec.ts"
       - name: P05 cloud command Rules proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 6
         env:
           EASYORDER_REQUIRE_CLOUD_COMMANDS: 'true'
         run: |
+          rm -f /tmp/cloud-commands-proof.json
           diagnostics_dir=/tmp/p05-cloud-command-diagnostics
           mkdir -p "$diagnostics_dir"
-          rm -f /tmp/cloud-commands-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_COMMANDS=true npx vitest run src/firebase/__tests__/cloudCommands.spec.ts src/firebase/__tests__/cloudCommandRepository.failure.spec.ts src/firebase/__tests__/cloudPendingJournal.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/cloud-commands-proof.json"
-          emulator_test_status=$?
-          printf '%s\n' "$emulator_test_status" > "$diagnostics_dir/emulator-exit-code.txt"
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_COMMANDS=true npx vitest run src/firebase/__tests__/cloudCommands.spec.ts src/firebase/__tests__/cloudCommandRepository.failure.spec.ts src/firebase/__tests__/cloudPendingJournal.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/cloud-commands-proof.json" || status=$?
+          printf '%s\n' "$status" > "$diagnostics_dir/emulator-exit-code.txt"
           if [ -f /tmp/cloud-commands-proof.json ]; then
             cp /tmp/cloud-commands-proof.json "$diagnostics_dir/cloud-commands-proof.json"
           else
@@ -242,307 +216,178 @@ jobs:
           else
             echo 'Firestore Emulator debug log was not produced.' > "$diagnostics_dir/firestore-debug-log-missing.txt"
           fi
-          if [ -f /tmp/cloud-commands-proof.json ]; then
-            node -e 'const r = require("/tmp/cloud-commands-proof.json"); const counts = [r.numTotalTests, r.numPassedTests, r.numFailedTests, r.numPendingTests]; console.log(`P05 cloud command counts: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}`); if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] < 1 || counts[2] !== 0 || counts[3] !== 0) process.exit(1);'
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P05 command proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
-
+          node ../scripts/check-test-report.mjs /tmp/cloud-commands-proof.json --label "P05 cloud command proof" --case "cloudCommands.spec.ts=P06.3:" --case "cloudCommands.spec.ts=P06.5:" --case "cloudCommands.spec.ts=P06.12:" --case "cloudCommands.spec.ts=P07." || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
       - name: Upload P05 cloud command Emulator diagnostics
-        if: always() && needs.change-scope.outputs.docs_only != 'true'
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: p05-cloud-command-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: /tmp/p05-cloud-command-diagnostics/
           if-no-files-found: warn
           retention-days: 7
-
       - name: P06 student command and complete-list proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 6
         env:
-          EASYORDER_REQUIRE_CLOUD_COMMANDS: 'true'
           EASYORDER_REQUIRE_CLOUD_STUDENTS: 'true'
         run: |
           rm -f /tmp/p06-students-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_COMMANDS=true EASYORDER_REQUIRE_CLOUD_STUDENTS=true npx vitest run src/firebase/__tests__/cloudCommands.spec.ts src/firebase/__tests__/cloudStudentRepository.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p06-students-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p06-students-proof.json ]; then
-            node -e 'const r = require("/tmp/p06-students-proof.json"); const counts = [r.numTotalTests, r.numPassedTests, r.numFailedTests, r.numPendingTests]; const results = r.testResults || []; const files = results.map(t => t.name || ""); const requiredFiles = ["cloudCommands.spec.ts", "cloudStudentRepository.spec.ts"]; const hasFiles = requiredFiles.every(file => files.some(name => name.endsWith(file))); const commandFile = results.find(t => (t.name || "").endsWith("cloudCommands.spec.ts")); const listFile = results.find(t => (t.name || "").endsWith("cloudStudentRepository.spec.ts")); const commandCases = commandFile?.assertionResults || []; const listCases = listFile?.assertionResults || []; const p06Cases = commandCases.filter(t => /P06\./.test(t.fullName || t.title || "")); const p07Cases = commandCases.filter(t => /P07\./.test(t.fullName || t.title || "")); const p06Kinds = ["P06.3:", "P06.5:", "P06.12:"].map(prefix => p06Cases.some(t => (t.fullName || t.title || "").includes(prefix) && t.status === "passed")); const listCount = listCases.filter(t => /P06/.test(t.fullName || t.title || "")).length; console.log(`P06/P07 command proof counts: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}, files=${files.length}, P06=${p06Cases.length}, P07=${p07Cases.length}, studentList=${listCount}`); if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] < 1 || counts[2] !== 0 || counts[3] !== 0 || !hasFiles || p06Cases.length < 1 || p07Cases.length < 1 || listCount < 1 || !p06Kinds.every(Boolean) || p06Cases.some(t => t.status !== "passed") || p07Cases.some(t => t.status !== "passed")) process.exit(1);'
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P06 student proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
-
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_STUDENTS=true npx vitest run src/firebase/__tests__/cloudStudentRepository.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p06-students-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p06-students-proof.json --label "P06 student list proof" --file cloudStudentRepository.spec.ts --case "cloudStudentRepository.spec.ts=P06" || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
       - name: P07 server-only day/vendor read proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 6
         env:
           EASYORDER_REQUIRE_CLOUD_DAY_VENDORS: 'true'
         run: |
           rm -f /tmp/p07-day-vendor-read-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_DAY_VENDORS=true npx vitest run src/firebase/__tests__/cloudDayVendorRepository.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p07-day-vendor-read-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p07-day-vendor-read-proof.json ]; then
-            node <<'NODE'
-          const report = require('/tmp/p07-day-vendor-read-proof.json');
-          const counts = [report.numTotalTests, report.numPassedTests, report.numFailedTests, report.numPendingTests];
-          const files = (report.testResults || []).map(result => result.name || '');
-          const readFilePresent = files.some(name => name.endsWith('cloudDayVendorRepository.spec.ts'));
-          console.log(`P07 day/vendor read proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}, files=${files.length}, requiredReadFile=${readFilePresent}`);
-          if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0 || !readFilePresent) process.exit(1);
-          NODE
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P07 server-read proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
-
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_DAY_VENDORS=true npx vitest run src/firebase/__tests__/cloudDayVendorRepository.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p07-day-vendor-read-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p07-day-vendor-read-proof.json --label "P07 day/vendor read proof" --file cloudDayVendorRepository.spec.ts || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
       - name: P08 cloud order reads, retries and transactions list proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 6
         env:
           EASYORDER_REQUIRE_CLOUD_ORDERS: 'true'
         run: |
           rm -f /tmp/p08-cloud-orders-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_ORDERS=true npx vitest run src/firebase/__tests__/cloudOrderRepository.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p08-cloud-orders-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p08-cloud-orders-proof.json ]; then
-            node <<'NODE'
-          const report = require('/tmp/p08-cloud-orders-proof.json');
-          const counts = [report.numTotalTests, report.numPassedTests, report.numFailedTests, report.numPendingTests];
-          const files = (report.testResults || []).map(result => result.name || '');
-          const orderFilePresent = files.some(name => name.endsWith('cloudOrderRepository.spec.ts'));
-          console.log(`P08 cloud order proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}, requiredFile=${orderFilePresent}`);
-          if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0 || !orderFilePresent) process.exit(1);
-          NODE
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P08 cloud order proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
-
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_ORDERS=true npx vitest run src/firebase/__tests__/cloudOrderRepository.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p08-cloud-orders-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p08-cloud-orders-proof.json --label "P08 cloud order proof" --file cloudOrderRepository.spec.ts || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
       - name: P09a cloud payments and counter cash movement proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 6
         env:
           EASYORDER_REQUIRE_CLOUD_CASH: 'true'
         run: |
           rm -f /tmp/p09a-cloud-cash-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_CASH=true npx vitest run src/firebase/__tests__/cloudCashMovement.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p09a-cloud-cash-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p09a-cloud-cash-proof.json ]; then
-            node <<'NODE'
-          const report = require('/tmp/p09a-cloud-cash-proof.json');
-          const counts = [report.numTotalTests, report.numPassedTests, report.numFailedTests, report.numPendingTests];
-          const files = (report.testResults || []).map(result => result.name || '');
-          const cashFilePresent = files.some(name => name.endsWith('cloudCashMovement.spec.ts'));
-          console.log(`P09a cloud cash proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}, requiredFile=${cashFilePresent}`);
-          if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0 || !cashFilePresent) process.exit(1);
-          NODE
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P09a cloud cash proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
-
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_CASH=true npx vitest run src/firebase/__tests__/cloudCashMovement.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p09a-cloud-cash-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p09a-cloud-cash-proof.json --label "P09a cloud cash proof" --file cloudCashMovement.spec.ts || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
       - name: P09b account refund proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 6
         env:
           EASYORDER_REQUIRE_CLOUD_REFUND: 'true'
         run: |
           rm -f /tmp/p09b-cloud-refund-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_REFUND=true npx vitest run src/firebase/__tests__/cloudRefund.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p09b-cloud-refund-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p09b-cloud-refund-proof.json ]; then
-            node <<'NODE'
-          const report = require('/tmp/p09b-cloud-refund-proof.json');
-          const counts = [report.numTotalTests, report.numPassedTests, report.numFailedTests, report.numPendingTests];
-          const files = (report.testResults || []).map(result => result.name || '');
-          const refundFilePresent = files.some(name => name.endsWith('cloudRefund.spec.ts'));
-          console.log(`P09b cloud refund proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}, requiredFile=${refundFilePresent}`);
-          if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0 || !refundFilePresent) process.exit(1);
-          NODE
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P09b cloud refund proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_REFUND=true npx vitest run src/firebase/__tests__/cloudRefund.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p09b-cloud-refund-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p09b-cloud-refund-proof.json --label "P09b cloud refund proof" --file cloudRefund.spec.ts || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
+      - name: FaceOrder bridge Rules, repository & consumer proof (demo-only Firestore Emulator)
+        timeout-minutes: 6
+        env:
+          EASYORDER_REQUIRE_FACE_BRIDGE: 'true'
+        run: |
+          rm -f /tmp/face-bridge-rules-proof.json
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --config ../firebase.json --only firestore "EASYORDER_REQUIRE_FACE_BRIDGE=true npx vitest run src/firebase/__tests__/faceBridgeRules.spec.ts src/firebase/__tests__/faceBridgeRepository.spec.ts src/firebase/__tests__/faceOrderConsumer.spec.ts --maxWorkers=1 --reporter=default --reporter=json --outputFile=/tmp/face-bridge-rules-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/face-bridge-rules-proof.json --label "FaceOrder bridge Rules, repository & consumer proof" --min 38 --file faceBridgeRules.spec.ts --file faceBridgeRepository.spec.ts --file faceOrderConsumer.spec.ts || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
+
+  # 備份、更正、日結與報表
+  emulator-records:
+    needs: change-scope
+    if: needs.change-scope.outputs.docs_only == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/ci-setup
+      - name: P14 incremental backup and RecordBackup proof (demo-only Firestore Emulator)
+        timeout-minutes: 6
+        env:
+          EASYORDER_REQUIRE_CLOUD_BACKUP: 'true'
+        run: |
+          rm -f /tmp/p14-cloud-backup-proof.json
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_BACKUP=true npx vitest run src/firebase/__tests__/cloudBackup.spec.ts --maxWorkers=1 --reporter=default --reporter=json --outputFile=/tmp/p14-cloud-backup-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p14-cloud-backup-proof.json --label "P14 cloud backup proof" || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
       - name: P10a transaction mutation proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 6
         env:
           EASYORDER_REQUIRE_CLOUD_MUTATIONS: 'true'
         run: |
           rm -f /tmp/p10a-cloud-mutation-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_MUTATIONS=true npx vitest run src/firebase/__tests__/cloudTransactionMutation.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p10a-cloud-mutation-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p10a-cloud-mutation-proof.json ]; then
-            node <<'NODE'
-          const report = require('/tmp/p10a-cloud-mutation-proof.json');
-          const counts = [report.numTotalTests, report.numPassedTests, report.numFailedTests, report.numPendingTests];
-          const files = (report.testResults || []).map(result => result.name || '');
-          const mutationFilePresent = files.some(name => name.endsWith('cloudTransactionMutation.spec.ts'));
-          console.log(`P10a cloud mutation proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}, requiredFile=${mutationFilePresent}`);
-          if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0 || !mutationFilePresent) process.exit(1);
-          NODE
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P10a cloud mutation proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_MUTATIONS=true npx vitest run src/firebase/__tests__/cloudTransactionMutation.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p10a-cloud-mutation-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p10a-cloud-mutation-proof.json --label "P10a cloud mutation proof" --file cloudTransactionMutation.spec.ts || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
       - name: P10b opening correction proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 6
         env:
           EASYORDER_REQUIRE_CLOUD_OPENING: 'true'
         run: |
           rm -f /tmp/p10b-cloud-opening-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_OPENING=true npx vitest run src/firebase/__tests__/cloudOpeningCorrection.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p10b-cloud-opening-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p10b-cloud-opening-proof.json ]; then
-            node <<'NODE'
-          const report = require('/tmp/p10b-cloud-opening-proof.json');
-          const counts = [report.numTotalTests, report.numPassedTests, report.numFailedTests, report.numPendingTests];
-          const files = (report.testResults || []).map(result => result.name || '');
-          const openingFilePresent = files.some(name => name.endsWith('cloudOpeningCorrection.spec.ts'));
-          console.log(`P10b cloud opening proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}, requiredFile=${openingFilePresent}`);
-          if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0 || !openingFilePresent) process.exit(1);
-          NODE
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P10b cloud opening proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
-
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_OPENING=true npx vitest run src/firebase/__tests__/cloudOpeningCorrection.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p10b-cloud-opening-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p10b-cloud-opening-proof.json --label "P10b cloud opening proof" --file cloudOpeningCorrection.spec.ts || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
       - name: P11 day close proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 6
         env:
           EASYORDER_REQUIRE_CLOUD_DAY_CLOSE: 'true'
         run: |
           rm -f /tmp/p11-cloud-day-close-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_DAY_CLOSE=true npx vitest run src/firebase/__tests__/cloudDayClose.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p11-cloud-day-close-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p11-cloud-day-close-proof.json ]; then
-            node <<'NODE'
-          const report = require('/tmp/p11-cloud-day-close-proof.json');
-          const counts = [report.numTotalTests, report.numPassedTests, report.numFailedTests, report.numPendingTests];
-          const files = (report.testResults || []).map(result => result.name || '');
-          const closeFilePresent = files.some(name => name.endsWith('cloudDayClose.spec.ts'));
-          console.log(`P11 cloud day close proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}, requiredFile=${closeFilePresent}`);
-          if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0 || !closeFilePresent) process.exit(1);
-          NODE
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P11 cloud day close proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
-
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --only firestore "EASYORDER_REQUIRE_CLOUD_DAY_CLOSE=true npx vitest run src/firebase/__tests__/cloudDayClose.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p11-cloud-day-close-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p11-cloud-day-close-proof.json --label "P11 cloud day close proof" --file cloudDayClose.spec.ts || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
       - name: P12a complete cloud report proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 6
         env:
           EASYORDER_REQUIRE_CLOUD_REPORTS: 'true'
         run: |
           rm -f /tmp/p12a-cloud-reports-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --config ../firebase.json --only firestore "EASYORDER_REQUIRE_CLOUD_REPORTS=true npx vitest run src/firebase/__tests__/cloudReadRepository.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p12a-cloud-reports-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p12a-cloud-reports-proof.json ]; then
-            node <<'NODE'
-          const report = require('/tmp/p12a-cloud-reports-proof.json');
-          const counts = [report.numTotalTests, report.numPassedTests, report.numFailedTests, report.numPendingTests];
-          const files = (report.testResults || []).map(result => result.name || '');
-          const reportFilePresent = files.some(name => name.endsWith('cloudReadRepository.spec.ts'));
-          console.log(`P12a cloud reports proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}, requiredFile=${reportFilePresent}`);
-          if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0 || !reportFilePresent) process.exit(1);
-          NODE
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P12a cloud reports proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
-
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --config ../firebase.json --only firestore "EASYORDER_REQUIRE_CLOUD_REPORTS=true npx vitest run src/firebase/__tests__/cloudReadRepository.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p12a-cloud-reports-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p12a-cloud-reports-proof.json --label "P12a cloud reports proof" --file cloudReadRepository.spec.ts || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
       - name: P12b raw report action Rules and backup proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
+        timeout-minutes: 6
         env:
           EASYORDER_REQUIRE_CLOUD_REPORT_ACTIONS: 'true'
         run: |
           rm -f /tmp/p12b-cloud-report-actions-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --config ../firebase.json --only firestore "EASYORDER_REQUIRE_CLOUD_REPORT_ACTIONS=true npx vitest run src/firebase/__tests__/cloudReportActions.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p12b-cloud-report-actions-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/p12b-cloud-report-actions-proof.json ]; then
-            node <<'NODE'
-          const report = require('/tmp/p12b-cloud-report-actions-proof.json');
-          const counts = [report.numTotalTests, report.numPassedTests, report.numFailedTests, report.numPendingTests];
-          const files = (report.testResults || []).map(result => result.name || '');
-          const requiredFilePresent = files.some(name => name.endsWith('cloudReportActions.spec.ts'));
-          console.log(`P12b report action proof: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}, requiredFile=${requiredFilePresent}`);
-          if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] !== counts[0] || counts[2] !== 0 || counts[3] !== 0 || !requiredFilePresent) process.exit(1);
-          NODE
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P12b report action proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
+          status=0
+          npx firebase emulators:exec --project demo-easyorder --config ../firebase.json --only firestore "EASYORDER_REQUIRE_CLOUD_REPORT_ACTIONS=true npx vitest run src/firebase/__tests__/cloudReportActions.spec.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/p12b-cloud-report-actions-proof.json" || status=$?
+          node ../scripts/check-test-report.mjs /tmp/p12b-cloud-report-actions-proof.json --label "P12b report action proof" --file cloudReportActions.spec.ts || exit "$(( status > 0 ? status : 1 ))"
+          exit "$status"
 
-      - name: P04 active lease Rules proof (demo-only Firestore Emulator)
-        if: needs.change-scope.outputs.docs_only != 'true'
+  # main 的分支保護只要求這個 check。GitHub 把被略過的必要 check 當成通過，所以一定要 always()。
+  build-and-test:
+    needs: [change-scope, static-and-unit, capacity, restore-and-matrix, emulator-commands, emulator-records]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # 無 if：壞連結、失效路徑或超過上限的 CLAUDE.md 在只改文件的 PR 也要擋下。
+      - name: Docs links, paths and CLAUDE.md size check
+        working-directory: ${{ github.workspace }}
+        run: node scripts/check-docs.mjs
+
+      - name: Require every CI job to pass
         env:
-          EASYORDER_REQUIRE_ACTIVE_ACCOUNT_LEASE_PROOF: 'true'
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/ci-gate.mjs
+
+      - name: Docs-only skip notice
+        if: needs.change-scope.outputs.docs_only == 'true'
         run: |
-          rm -f /tmp/active-account-lease-proof.json
-          set +e
-          npx firebase emulators:exec --project demo-easyorder --only firestore "npx vitest run src/firebase/__tests__/activeAccountLease.spec.ts --reporter=default --reporter=json --outputFile=/tmp/active-account-lease-proof.json"
-          emulator_test_status=$?
-          if [ -f /tmp/active-account-lease-proof.json ]; then
-            node -e 'const r = require("/tmp/active-account-lease-proof.json"); const counts = [r.numTotalTests, r.numPassedTests, r.numFailedTests, r.numPendingTests]; console.log(`P04 active lease counts: total=${counts[0]}, passed=${counts[1]}, failed=${counts[2]}, skipped=${counts[3]}`); if (!counts.every(Number.isInteger) || counts[0] < 1 || counts[1] < 1 || counts[2] !== 0 || counts[3] !== 0) process.exit(1);'
-            count_check_status=$?
-          else
-            echo 'Vitest JSON report is missing; P04 lease proof execution cannot be confirmed.'
-            count_check_status=1
-          fi
-          set -e
-          if [ "$emulator_test_status" -ne 0 ]; then exit "$emulator_test_status"; fi
-          exit "$count_check_status"
+          echo "### 📄 Docs-only change detected" >> "$GITHUB_STEP_SUMMARY"
+          echo "Docs check ran; skipping build, lint, and test jobs. Required check satisfied." >> "$GITHUB_STEP_SUMMARY"
 
       - name: 📊 PR Diff Stats
         if: github.event_name == 'pull_request'

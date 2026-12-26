@@ -93,7 +93,7 @@ chmod 600 "$HOME/.easyorder-private/web-config.json"
    - 本機 `HEAD` 必須等於 `origin/main`。
    - 來源 commit 在 GitHub Actions 上必須有成功的 push CI run。
    - 這份程式必須有成功的 E2E 執行：來源 commit 本身，或和它只差文件的另一個 `main` commit（`scripts/require-e2e-pass.mjs`）。每日執行跑過就不用另外跑；沒有時先執行 `gh workflow run e2e-tests.yml --ref main`，約 10 分鐘，成功後再部署。
-   - 等多久：若該 commit 是 docs-only squash merge（分類見 [CONTRIBUTING.md](../../CONTRIBUTING.md)、`scripts/ci-change-scope.mjs`），且父 commit 已有成功的 push run，push run 會繼承父結果、約 1 分鐘完成（app 檢查不重跑）；其他 merge，或父 commit 沒有成功的 push run（例如被後續 push 取消），跑完整 CI，約 25–40 分鐘（#639）。push run 若被後續 main push 取消就不會成功，改部署較新的 main HEAD。
+   - 等多久：若該 commit 是 docs-only squash merge（分類見 [CONTRIBUTING.md](../../CONTRIBUTING.md)、`scripts/ci-change-scope.mjs`），且父 commit 已有成功的 push run，push run 會繼承父結果、約 1 分鐘完成（app 檢查不重跑）；其他 merge，或父 commit 沒有成功的 push run（例如被後續 push 取消），跑完整 CI（各工作平行），約 5 分鐘。push run 若被後續 main push 取消就不會成功，改部署較新的 main HEAD。
 4. **自動化流程**：
    - 自動透過 `prepare` 產生物件並核對完整性。
    - 依序執行 preflight → indexes → 等候 composite indexes 全部 READY → rules → hosting。

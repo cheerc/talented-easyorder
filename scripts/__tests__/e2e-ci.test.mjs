@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const repo = fileURLToPath(new URL('../..', import.meta.url));
 const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
 const e2eWorkflow = readFileSync(new URL('../../.github/workflows/e2e-tests.yml', import.meta.url), 'utf8');
+const ciSection = (name) => workflow.split(`\n  ${name}:\n`)[1]?.split(/\n  (?=[\w-]+:\n)/)[0] ?? '';
 const jobSection = (name) => e2eWorkflow.split(`\n  ${name}:\n`)[1]?.split(/\n  (?=[\w-]+:\n)/)[0] ?? '';
 const pkg = JSON.parse(readFileSync(new URL('../../frontend/package.json', import.meta.url), 'utf8'));
 const gate = fileURLToPath(new URL('../e2e-ci-gate.mjs', import.meta.url));
@@ -94,18 +95,17 @@ test('aggregate gate accepts only a fully successful shard matrix', () => {
 });
 
 test('change-scope classifies via the tested script with rename detection off', () => {
-  const scope = workflow.split('  change-scope:\n')[1]?.split('  build-and-test:\n')[0] ?? '';
+  const scope = ciSection('change-scope');
   assert.match(scope, /run: \|\n\s+set -o pipefail\n/);
   assert.match(scope, /git diff --name-only --no-renames /);
   assert.match(scope, /node scripts\/ci-change-scope\.mjs/);
   assert.doesNotMatch(scope, /grep -v '\^docs\/'/);
   assert.doesNotMatch(scope, /event_name }}" != "pull_request"/);
-  const build = workflow.split('  build-and-test:\n')[1] ?? '';
-  assert.match(build, /node --test \.\.\/scripts\/__tests__\/ci-change-scope\.test\.mjs/);
+  assert.match(ciSection('static-and-unit'), /node --test \.\.\/scripts\/__tests__\/ci-change-scope\.test\.mjs/);
 });
 
 test('change-scope inherits the parent push result only on push, never on workflow_dispatch', () => {
-  const scope = workflow.split('  change-scope:\n')[1]?.split('  build-and-test:\n')[0] ?? '';
+  const scope = ciSection('change-scope');
   assert.match(scope, /permissions:\n\s+contents: read\n\s+actions: read\n/);
   assert.match(scope, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.match(scope, /node scripts\/ci-change-scope\.mjs --push --before "\$BEFORE" --parent-green /);
@@ -114,8 +114,7 @@ test('change-scope inherits the parent push result only on push, never on workfl
   // gh/diff failure must fail closed to full CI
   assert.match(scope, /parent_green=false/);
   assert.match(scope, /workflow_dispatch\)[\s\S]*docs_only=false/);
-  const build = workflow.split('  build-and-test:\n')[1] ?? '';
-  assert.doesNotMatch(build, /Docs-only PR detected/);
+  assert.doesNotMatch(workflow, /Docs-only PR detected/);
 });
 
 // Issue #674: browser/Hosting shards stalled 16-19 min in apt (`apt-get update`)
