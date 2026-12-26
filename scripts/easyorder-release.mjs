@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
+import { requireE2ePass } from './require-e2e-pass.mjs';
 import { validateWebConfig, releaseFiles, checkRelease, deploymentArgs, ciDeploymentArgs, digest, validateProviderState, validateCiDeployment, compositeIndexStatus, runCiStepWithRetry, providerPreflight, waitForIndexes, parseDeployTestEnv, resolveTestTarget, validateTestSource, runTestDeployment } from './lib/release.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -111,6 +112,7 @@ async function deployTest(args) {
   const ciRunsRaw = execFileSync('gh', ['api', `repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${head}&event=push&status=success`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const ciSuccessCount = JSON.parse(ciRunsRaw).total_count ?? 0;
   validateTestSource({ head, originMain, dirty, ciSuccessCount });
+  requireE2ePass({ repo, sha: head, cwd: root });
 
   const readEnvVars = (envName) => {
     try {
