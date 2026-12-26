@@ -40,7 +40,7 @@ import './CloudDayVendorsPage.css';
 import { operatorDisplayLabel, type OperatorSelf } from '../../domain/operatorDisplay';
 import { formatBusinessDate } from '../../utils/businessDate';
 
-/** `key` names the request a result answers: day and server load of the page (#797). `seq` is the ledger data a failed request had seen. */
+/** `key` names the request a result answers: day and server load of the page (#797). `seq` is the ledger data a failed request started with. */
 type PreviousClosedLookupView =
   | { status: 'idle' }
   | { status: 'ready'; key: string; context: CloudOpeningContextLookup }
@@ -1579,13 +1579,14 @@ export function CloudDayVendorsPage({
   useEffect(() => {
     if (lookupDayId === null || lookupKey === null) return undefined;
     let cancelled = false;
+    const askedSeq = ledgerSeqRef.current ?? -1;
     repository.findOpeningContext(lookupDayId).then(
       result => { if (!cancelled) setPreviousLookup({ status: 'ready', key: lookupKey, context: result }); },
       (error: unknown) => {
         if (cancelled) return;
         setPreviousLookup({
           status: 'error', key: lookupKey, message: error instanceof Error ? error.message : '無法讀取上一個已關帳日',
-          seq: ledgerSeqRef.current ?? -1,
+          seq: askedSeq,
         });
       },
     );
