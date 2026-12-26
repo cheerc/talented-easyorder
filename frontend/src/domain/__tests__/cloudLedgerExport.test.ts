@@ -83,6 +83,14 @@ describe('serializeCloudCsv', () => {
     expect(buildCloudMergedTransactionCsv(merged)).toContain('[""tx-1""]');
   });
 
+  it('keeps cloud settlement export columns in the legacy order and appends cloud metadata', () => {
+    expect(CLOUD_SETTLEMENT_CSV_COLUMNS).toEqual([
+      'business_date', 'settlement_revision', 'status', 'order_count', 'transaction_count', 'expected_cash',
+      'counted_cash', 'difference', 'note', 'closed_by', 'closed_at', 'reopened_by', 'reopened_at',
+      'reopen_reason', 'sync_status', 'effective_cash', 'source_seq',
+    ]);
+  });
+
   it('#600: a former paper-number prefix stays in the note column as written; there is no paper_refs column', () => {
     const base: CloudReportTransaction = {
       transactionId: 'tx-order', studentId: '11111111-1111-4111-8111-111111111111', businessDate: '2026-10-18',

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeEnabledCommandInput, settlementExpectedCash } from '../cloudCommandSchema';
+import { expectedCashFromTotals } from '../cloudLedgerProjection';
 
 const commandId = '11111111-1111-4111-8111-111111111111';
 
@@ -48,6 +49,24 @@ describe('P11 CloseDay／ReopenDay command schema', () => {
         retainedReceipts: 200, cashierIncome: 50, cashierExpense: 80, accountRefunds: 0,
       },
     })).toBe(1170);
+  });
+
+  // 日結寫入／收據核對走 settlementExpectedCash，訂餐頁走 expectedCashFromTotals；兩邊必須同一個數字。
+  it.each([
+    ['一般收款', 1000, { retainedReceipts: 200, cashierIncome: 0, cashierExpense: 0, accountRefunds: 0 }, 1200],
+    ['帳戶退款', 1000, { retainedReceipts: 200, cashierIncome: 0, cashierExpense: 0, accountRefunds: 60 }, 1140],
+    ['櫃台收支', 1000, { retainedReceipts: 0, cashierIncome: 50, cashierExpense: 80, accountRefunds: 0 }, 970],
+    ['開帳現金 0', 0, { retainedReceipts: 0, cashierIncome: 0, cashierExpense: 30, accountRefunds: 0 }, -30],
+  ])('gives the orders page and the settlement the same expected cash: %s', (_label, openingCash, totals, expected) => {
+    expect(settlementExpectedCash({ openingCash, totals })).toBe(expected);
+    expect(expectedCashFromTotals(openingCash, totals).expectedCash).toBe(expected);
+  });
+
+  it('keeps each side behaviour while the opening cash is unconfirmed', () => {
+    const totals = { retainedReceipts: 200, cashierIncome: 50, cashierExpense: 80, accountRefunds: 20 };
+    // 寫入端在開帳現金未確認時拒絕關帳；這個函式本身把 null 當 0。
+    expect(settlementExpectedCash({ openingCash: null, totals })).toBe(150);
+    expect(expectedCashFromTotals(null, totals).expectedCash).toBeNull();
   });
 
   it('requires a note only when counted differs from expected', () => {
