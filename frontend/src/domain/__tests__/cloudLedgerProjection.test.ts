@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   contribution,
-  deriveDayTotals,
   deriveStudentBalance,
+  expectedCashFromTotals,
   sortTransactionsChronologically,
   type CloudTransactionInput,
+  type DayTotalsContribution,
 } from '../cloudLedgerProjection';
+
+/** 一天的 totals 是逐筆 contribution 的和；現金走同一套應有現金算式。 */
+function dayTotalsOf(transactions: CloudTransactionInput[]) {
+  const totals = transactions.map(contribution).reduce((sum, next) => Object.fromEntries(
+    Object.entries(sum).map(([key, value]) => [key, value + next[key as keyof DayTotalsContribution]]),
+  ) as unknown as DayTotalsContribution);
+  return { ...totals, ...expectedCashFromTotals(0, totals) };
+}
 
 describe('cloudLedgerProjection: 投影數學與帳務計算', () => {
   // L01：期初100，便當90收0，再繳200 → 餘額210；餐費90、收現200、便當1、交易2
@@ -44,7 +53,7 @@ describe('cloudLedgerProjection: 投影數學與帳務計算', () => {
       expect(balanceResult.transactions[1].afterBalance).toBe(210); // 10 + 200 = 210
     }
 
-    const dayTotals = deriveDayTotals([tx1, tx2]);
+    const dayTotals = dayTotalsOf([tx1, tx2]);
     expect(dayTotals.activeTransactionCount).toBe(2);
     expect(dayTotals.bentoCount).toBe(1);
     expect(dayTotals.otherMealCount).toBe(0);
@@ -90,7 +99,7 @@ describe('cloudLedgerProjection: 投影數學與帳務計算', () => {
       expect(balanceResult.transactions[1].afterBalance).toBe(190); // -10 + 200 = 190
     }
 
-    const dayTotals = deriveDayTotals([tx1Corrected, tx2]);
+    const dayTotals = dayTotalsOf([tx1Corrected, tx2]);
     expect(dayTotals.activeTransactionCount).toBe(2);
     expect(dayTotals.bentoCount).toBe(1);
     expect(dayTotals.mealTotal).toBe(110);
@@ -122,7 +131,7 @@ describe('cloudLedgerProjection: 投影數學與帳務計算', () => {
       expect(balanceResult.transactions[0].afterBalance).toBe(100);
     }
 
-    const dayTotals = deriveDayTotals([txKeepDeposit]);
+    const dayTotals = dayTotalsOf([txKeepDeposit]);
     expect(dayTotals.activeTransactionCount).toBe(1);
     expect(dayTotals.bentoCount).toBe(0);
     expect(dayTotals.otherMealCount).toBe(0);
@@ -156,7 +165,7 @@ describe('cloudLedgerProjection: 投影數學與帳務計算', () => {
       expect(balanceResult.transactions[0].delta).toBe(0);
     }
 
-    const dayTotals = deriveDayTotals([txVoided]);
+    const dayTotals = dayTotalsOf([txVoided]);
     expect(dayTotals.activeTransactionCount).toBe(0);
     expect(dayTotals.bentoCount).toBe(0);
     expect(dayTotals.otherMealCount).toBe(0);
@@ -204,7 +213,7 @@ describe('cloudLedgerProjection: 投影數學與帳務計算', () => {
     expect(cExpense.retainedReceipts).toBe(0);
     expect(cExpense.mealTotal).toBe(0);
 
-    const totals = deriveDayTotals([incomeTx, expenseTx]);
+    const totals = dayTotalsOf([incomeTx, expenseTx]);
     expect(totals.activeTransactionCount).toBe(2);
     expect(totals.cashierIncome).toBe(50);
     expect(totals.cashierExpense).toBe(80);

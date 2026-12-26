@@ -748,5 +748,3 @@ export function CloudFaceBridgePage({
     </section>
   );
 }
-
-export default CloudFaceBridgePage;

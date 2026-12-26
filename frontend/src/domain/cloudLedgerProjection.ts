@@ -4,16 +4,13 @@
  * 計畫來源（歷史）：https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md §P02
  */
 
-import { CASHIER_SENTINEL, type LedgerTransaction } from './ledger';
-import type { LedgerTotals } from './ledgerReport';
-import type { DailySettlement } from './cashClose';
-import type { DailyCashSession } from './cashSession';
+import { CASHIER_SENTINEL } from './ledger';
 
 export { CASHIER_SENTINEL };
 
 /**
  * 投影計算支援的最小交易介面。
- * 兼容舊版 LedgerTransaction 與新版 CloudTransactionDoc。
+ * 兼容舊版交易與新版 CloudTransactionDoc。
  */
 export interface CloudTransactionInput {
   transactionId: string;
@@ -45,13 +42,6 @@ export interface DayTotalsContribution {
   cashierIncome: number;
   cashierExpense: number;
   accountRefunds: number;
-}
-
-export interface CloudDayTotals extends DayTotalsContribution {
-  orderCount: number;
-  totalIncome: number;
-  totalExpense: number;
-  netCash: number;
 }
 
 /**
@@ -148,52 +138,6 @@ export function contribution(tx: CloudTransactionInput): DayTotalsContribution {
   };
 }
 
-/**
- * 聚合多筆交易產生當日日結 Totals。
- */
-export function deriveDayTotals(transactions: readonly CloudTransactionInput[]): CloudDayTotals {
-  let activeTransactionCount = 0;
-  let bentoCount = 0;
-  let otherMealCount = 0;
-  let mealTotal = 0;
-  let retainedReceipts = 0;
-  let cashierIncome = 0;
-  let cashierExpense = 0;
-  let accountRefunds = 0;
-
-  for (const tx of transactions) {
-    const c = contribution(tx);
-    activeTransactionCount += c.activeTransactionCount;
-    bentoCount += c.bentoCount;
-    otherMealCount += c.otherMealCount;
-    mealTotal += c.mealTotal;
-    retainedReceipts += c.retainedReceipts;
-    cashierIncome += c.cashierIncome;
-    cashierExpense += c.cashierExpense;
-    accountRefunds += c.accountRefunds;
-  }
-
-  const orderCount = bentoCount + otherMealCount;
-  const totalIncome = retainedReceipts + cashierIncome;
-  const totalExpense = cashierExpense;
-  const netCash = totalIncome - totalExpense - accountRefunds;
-
-  return {
-    activeTransactionCount,
-    bentoCount,
-    otherMealCount,
-    mealTotal,
-    retainedReceipts,
-    cashierIncome,
-    cashierExpense,
-    accountRefunds,
-    orderCount,
-    totalIncome,
-    totalExpense,
-    netCash,
-  };
-}
-
 export interface CloudCashPosition {
   totalIncome: number;
   totalExpense: number;
@@ -211,7 +155,7 @@ export interface CloudCashPosition {
  */
 export function expectedCashFromTotals(
   openingCash: number | null,
-  totals: Pick<CloudDayTotals, 'retainedReceipts' | 'cashierIncome' | 'cashierExpense' | 'accountRefunds'>,
+  totals: Pick<DayTotalsContribution, 'retainedReceipts' | 'cashierIncome' | 'cashierExpense' | 'accountRefunds'>,
 ): CloudCashPosition {
   const totalIncome = totals.retainedReceipts + totals.cashierIncome;
   const totalExpense = totals.cashierExpense;
@@ -341,24 +285,3 @@ export function deriveStudentBalance<T extends CloudTransactionInput>(
     transactions: projectedTx,
   };
 }
-
-/**
- * 輔助轉換器：將 CloudDayTotals 轉成現有 UI 所需的 LedgerTotals 型別。
- */
-export function toLedgerTotals(dayTotals: CloudDayTotals): LedgerTotals {
-  return {
-    orderCount: dayTotals.orderCount,
-    bentoCount: dayTotals.bentoCount,
-    otherMealCount: dayTotals.otherMealCount,
-    mealTotal: dayTotals.mealTotal,
-    orderUnpaid: Math.max(0, dayTotals.mealTotal - dayTotals.retainedReceipts),
-    totalIncome: dayTotals.totalIncome,
-    totalExpense: dayTotals.totalExpense,
-    totalRefund: dayTotals.accountRefunds,
-    netCash: dayTotals.netCash,
-    transactionCount: dayTotals.activeTransactionCount,
-  };
-}
-
-/** 型別再導出，保持與 domain/ledger, domain/cashClose, domain/cashSession 兼容 */
-export type { LedgerTransaction, DailySettlement, DailyCashSession };

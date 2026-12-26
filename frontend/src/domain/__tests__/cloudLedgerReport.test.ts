@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as cloudLedgerReport from '../cloudLedgerReport';
 import {
-  buildCloudLedgerGroups,
   buildCloudMergedTransactions,
   createCloudLedgerDateRange,
   searchCloudReportStudentIds,
@@ -78,26 +77,6 @@ describe('createCloudLedgerDateRange', () => {
     expect(attribute(nullDate)).toMatchObject({
       businessDate: null, attributedDate: '2026-10-19', dateBasis: 'committed-at',
     });
-  });
-});
-
-describe('buildCloudLedgerGroups', () => {
-  it('keeps days and accounts separate, preserves source IDs and voided rows, and excludes voided values from totals', () => {
-    const rows = buildCloudLedgerGroups([
-      makeTx({ transactionId: 'tx-1' }),
-      makeTx({ transactionId: 'tx-2', businessDate: '2026-10-17', mealPrice: 50, paidAmount: 10 }),
-      makeTx({ transactionId: 'tx-3', status: 'voided', mealPrice: 900, paidAmount: 900 }),
-      makeTx({ transactionId: 'tx-4', studentId: '__cashier__', type: 'expense', mealKind: null,
-        mealPrice: 15, paidAmount: 0, amount: -15, studentNameSnapshot: '櫃台' }),
-    ]);
-
-    expect(rows).toHaveLength(3);
-    expect(rows.find(row => row.businessDate === '2026-10-16' && row.studentId !== '__cashier__'))
-      .toMatchObject({ transactionIds: ['tx-1', 'tx-3'], activeMealTotal: 80, activePaidTotal: 20, voidedCount: 1 });
-    expect(rows.find(row => row.businessDate === '2026-10-17'))
-      .toMatchObject({ transactionIds: ['tx-2'], activeMealTotal: 50, activePaidTotal: 10 });
-    expect(rows.find(row => row.studentId === '__cashier__'))
-      .toMatchObject({ transactionIds: ['tx-4'], activeCount: 1 });
   });
 });
 

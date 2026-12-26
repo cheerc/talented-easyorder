@@ -56,12 +56,3 @@ export function AppCrashPage() {
     </div>
   );
 }
-
-export function SectionError({ name }: { name: string }) {
-  return (
-    <div className="card" style={{ textAlign: 'center', padding: '32px', margin: '16px' }}>
-      <div style={{ fontSize: '16px', fontWeight: 600, marginBottom: '8px' }}>{name}區塊發生錯誤</div>
-      <p style={{ color: 'var(--c-text-dim)', fontSize: '13px' }}>此區塊已隔離，不影響其他功能。</p>
-    </div>
-  );
-}

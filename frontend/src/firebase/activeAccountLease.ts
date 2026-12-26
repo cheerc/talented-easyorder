@@ -13,7 +13,8 @@ import {
   serverTimestamp,
   type Firestore,
 } from 'firebase/firestore';
-import type { CloudAccessEventKind } from './firestoreSchema';
+
+type CloudAccessEventKind = 'acquire' | 'takeover' | 'release';
 
 export const LEASE_DOC_PATH = 'system/accessLease';
 

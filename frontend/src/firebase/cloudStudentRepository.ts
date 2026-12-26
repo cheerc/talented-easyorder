@@ -452,8 +452,6 @@ export async function readCloudOpeningDay(
   }
 }
 
-export { CloudStudentRepositoryError as StudentRepositoryReadError };
-
 export function createCloudStudentRepository(db: Firestore, options: CloudStudentRepositoryOptions = {}) {
   const commands = createCloudCommandRepository(db, options);
   const commitStudentCommand = (intent: CloudStudentCommandIntent): Promise<CommandResult> => (

@@ -42,7 +42,6 @@ export const FACE_RESULT_CODES = [
 ] as const;
 
 export type FaceBindingState = (typeof FACE_BINDING_STATES)[number];
-export type FaceVisibleBindingState = (typeof FACE_ACTIVE_BINDING_STATES)[number];
 export type FaceEventState = (typeof FACE_EVENT_STATES)[number];
 export type FaceResultCode = (typeof FACE_RESULT_CODES)[number];
 

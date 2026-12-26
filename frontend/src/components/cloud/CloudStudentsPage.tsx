@@ -1760,5 +1760,3 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
     </main>
   );
 }
-
-export default CloudStudentsPage;

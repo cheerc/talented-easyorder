@@ -4,9 +4,6 @@
  * 計畫來源（歷史）：https://github.com/cheerc/talented-easyorder/blob/d663ee71e1249737bc306738a53dadae34ed6d36/docs/superpowers/plans/2026-10-13-free-production-backend-plan.md §P02
  */
 
-export const CLOUD_SCHEMA_VERSION = 1 as const;
-export const schemaVersion = 1 as const;
-
 export type CommandReasonKind =
   | 'collection'
   | 'payout'
@@ -467,24 +464,3 @@ export type BusinessCommand =
   | RecordExportCommand
   | RecordPrintCommand
   | RecordBackupCommand;
-
-/** 依 spec §7.1 計算 command 的 cashEffect */
-export function buildCashEffect(params: {
-  beforeContribution: number;
-  afterContribution: number;
-  reasonKind: CommandReasonKind;
-  refundAmount?: number;
-}): CommandCashEffect {
-  const delta = params.afterContribution - params.beforeContribution;
-  return {
-    before: params.beforeContribution,
-    after: params.afterContribution,
-    delta,
-    reasonKind: params.reasonKind,
-    refundAmount: params.refundAmount ?? (params.reasonKind === 'refund' ? Math.max(0, -delta) : 0),
-  };
-}
-
-/** 依 spec §6.1 commit 與 read 介面型別 */
-export type CommitCommandFn = (input: BusinessCommand) => Promise<CommandResult>;
-export type ReadCommandFn = (commandId: string) => Promise<CommandReceipt | null>;

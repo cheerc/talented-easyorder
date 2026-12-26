@@ -283,14 +283,6 @@ export function appendErrorLog(entry: Omit<ErrorLogEntry, 'id' | 'createdAt'>): 
   }
 }
 
-export function readErrorLog(): ErrorLogEntry[] {
-  try {
-    return readSafeDiagnostics().map((entry, index) => safeDiagnosticView(entry, index));
-  } catch {
-    return [];
-  }
-}
-
 export function clearErrorLog(): boolean {
   try {
     localStorage.removeItem(LEGACY_NON_PROTOTYPE_LOG_KEY);
@@ -335,9 +327,7 @@ export function installErrorListeners(): () => void {
 // Ref: #266 — Auto-subscribe appendErrorLog to the event bus.
 // Core modules call emitError() instead of importing appendErrorLog directly;
 // this subscription bridges the bus to localStorage persistence.
-// Ref: #291 — Store unsubscribe for cleanup.
-const _unsubscribeErrorBus = onError(appendErrorLog);
-export { _unsubscribeErrorBus };
+onError(appendErrorLog);
 
 // Retire only the exact old non-prototype key. The prototype namespace and unrelated storage remain untouched.
 removeLegacyNonPrototypeLog();

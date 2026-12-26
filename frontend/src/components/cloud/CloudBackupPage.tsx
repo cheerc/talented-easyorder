@@ -32,5 +32,3 @@ export function CloudBackupPage({ identityKey, onNavigationStateChange, hasUnres
     </div>
   );
 }
-
-export default CloudBackupPage;
