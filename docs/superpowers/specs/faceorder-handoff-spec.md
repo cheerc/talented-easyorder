@@ -236,6 +236,10 @@ v2（2026-12-08，EasyOrder #751、#752、#753）相對 v1：(1) 櫃台「停用
 
 **回退限制**：任一環境已有帶 `studentCode` 的綁定後，EasyOrder 與平板都不能直接退回 v3 之前的版本（舊版嚴格比對欄位，讀不到這些綁定）。優先往前修；要修改環境資料須另外取得使用者核准。
 
+### 3.12 改動橋接行為時的平板端測試
+
+改動四個橋接集合的 Rules、結果碼、時限常數或契約 fixture 時，要在平板 repo 以 `EASYORDER_EMULATOR=1` 執行 `EasyOrderEmulatorContractTest`，並把結果貼在 PR。它用真的平板用戶端打本 repo 這次改動後的 Rules，所以先從本 repo 啟動 `demo-easyorder` 的 Auth 與 Firestore Emulator。本 repo 的 CI 不跑這個測試；測試命令見平板 repo 的[連線層指引](https://github.com/cheerc/talented-faceorder/blob/main/easyorderlink/CLAUDE.md)。
+
 ## 4. 維護者設定及復原
 
 ### 4.1 建立／停用裝置帳號
