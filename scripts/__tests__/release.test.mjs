@@ -985,7 +985,9 @@ test('the E2E deploy check passes only for tested code, allowing later documenta
     await writeFile(path.join(binDir, 'gh'), `#!/usr/bin/env node
 const query = process.argv.slice(2).join(' ');
 if (process.env.GH_STUB_FAIL || !query.includes('actions/workflows/e2e-tests.yml/runs?branch=main&status=success')) process.exit(1);
-process.stdout.write(JSON.stringify({ workflow_runs: JSON.parse(process.env.GH_STUB_RUNS).map(head_sha => ({ head_sha })) }));
+// 真實回應每筆 run 約 15 KB，100 筆超過 Node 子行程預設的 1 MiB 緩衝。
+const padding = 'x'.repeat(Number(process.env.GH_STUB_PADDING ?? 0));
+process.stdout.write(JSON.stringify({ workflow_runs: JSON.parse(process.env.GH_STUB_RUNS).map(head_sha => ({ head_sha, padding })) }));
 `, { mode: 0o755 });
 
     const entry = new URL('../require-e2e-pass.mjs', import.meta.url).pathname;
@@ -1005,6 +1007,7 @@ process.stdout.write(JSON.stringify({ workflow_runs: JSON.parse(process.env.GH_S
     };
 
     passes(tested, [tested]);
+    assert.equal(check(tested, [tested], { GH_STUB_PADDING: String(2 * 1024 * 1024) }).status, 0, 'a full page of real runs must be readable');
     passes(docsOnly, [tested]);
     passes(docsAfterCode, ['0'.repeat(40), codeChange]);
     assert.match(stops(codeChange, [tested]), /gh workflow run e2e-tests\.yml --ref main/);
