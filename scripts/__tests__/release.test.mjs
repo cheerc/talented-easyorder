@@ -756,6 +756,9 @@ test('deploy-test CLI wires target from GitHub Environment and queries only test
       storageBucket: `${syntheticTarget}.firebasestorage.app`,
     };
 
+    // 所有 git 結果均為合成資料（見下方 git stub）。
+    const syntheticSha = '1234567890abcdef1234567890abcdef12345678';
+
     // Stub gh
     const ghScript = `#!/usr/bin/env node
 import { appendFileSync } from 'node:fs';
@@ -766,6 +769,8 @@ if (joined.includes('repo view')) {
   process.stdout.write('cheerc/talented-easyorder\\n');
 } else if (joined.includes('actions/workflows/ci.yml/runs')) {
   process.stdout.write(JSON.stringify({ total_count: 1 }) + '\\n');
+} else if (joined.includes('actions/workflows/e2e-tests.yml/runs')) {
+  process.stdout.write(JSON.stringify({ workflow_runs: process.env.E2E_STUB === 'none' ? [] : [{ head_sha: ${JSON.stringify(syntheticSha)} }] }) + '\\n');
 } else if (joined.includes('environments/firebase-test/variables')) {
   process.stdout.write(JSON.stringify({
     variables: [
@@ -838,8 +843,7 @@ if (joined.includes('login:list')) {
 `;
     await writeFile(path.join(binDir, 'firebase'), firebaseScript, { mode: 0o755 });
 
-    // 所有 git 結果均為合成資料；fixture 不查詢真正的 repo 或 remote。
-    const syntheticSha = '1234567890abcdef1234567890abcdef12345678';
+    // fixture 不查詢真正的 repo 或 remote。
     const gitScript = `#!/usr/bin/env node
 import { appendFileSync } from 'node:fs';
 const args = process.argv.slice(2);
@@ -857,7 +861,7 @@ else if (!['fetch', 'status', 'diff'].includes(args[0])) process.exit(1);
     // 複製 production 入口與 release 資源；最小前端只驗證 prepare 的 web config 接線。
     const fixture = path.join(dir, 'repo');
     await mkdir(path.join(fixture, 'scripts/lib'), { recursive: true });
-    for (const file of ['scripts/easyorder-release.mjs', 'scripts/lib/release.mjs', 'firebase.json', 'firestore.rules', 'firestore.indexes.json']) {
+    for (const file of ['scripts/easyorder-release.mjs', 'scripts/lib/release.mjs', 'scripts/require-e2e-pass.mjs', 'scripts/ci-change-scope.mjs', 'firebase.json', 'firestore.rules', 'firestore.indexes.json']) {
       await copyFile(new URL(`../../${file}`, import.meta.url), path.join(fixture, file));
     }
     const fixtureFrontend = path.join(fixture, 'frontend');
@@ -878,6 +882,13 @@ else if (!['fetch', 'status', 'diff'].includes(args[0])) process.exit(1);
     delete env.EASYORDER_FIREBASE_BIN;
     delete env.FIRESTORE_EMULATOR_HOST;
     delete env.FIREBASE_AUTH_EMULATOR_HOST;
+
+    // 沒有成功的 E2E 執行：在任何 gcloud／Firebase 呼叫之前停止。
+    const blocked = spawnSync(process.execPath, [entry, 'deploy-test'], { encoding: 'utf8', env: { ...env, E2E_STUB: 'none' }, cwd: fixture, timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] });
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /gh workflow run e2e-tests\.yml --ref main/);
+    assert.equal(existsSync(gcloudLog), false, 'no gcloud call before the E2E check passes');
+    assert.equal(existsSync(firebaseLog), false, 'no Firebase call before the E2E check passes');
 
     const res = spawnSync(process.execPath, [entry, 'deploy-test'], { encoding: 'utf8', env, cwd: fixture, timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const leakedToken = `${res.stdout ?? ''}${res.stderr ?? ''}`.includes('ya29.synthetic-token');
@@ -928,6 +939,81 @@ else if (!['fetch', 'status', 'diff'].includes(args[0])) process.exit(1);
     for (const d of deployCalls) {
       assert.ok(d.includes(`--project ${syntheticTarget}`), `firebase deploy must use synthetic target: ${d}`);
     }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('deploy workflow checks for an E2E pass in the job the deployment waits on', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/deploy.yml', import.meta.url), 'utf8');
+  const gateJob = workflow.split('\n  ci-green:\n')[1]?.split('\n  deploy:\n')[0] ?? '';
+  assert.match(gateJob, /uses: actions\/checkout@[0-9a-f]{40}[\s\S]*fetch-depth: 0/);
+  assert.match(gateJob, /run: node scripts\/require-e2e-pass\.mjs\s*$/m);
+  assert.doesNotMatch(gateJob, /continue-on-error|^ +if: (?!github\.ref)/m);
+  assert.match(workflow.split('\n  deploy:\n')[1] ?? '', /needs: ci-green/);
+});
+
+test('the E2E deploy check passes only for tested code, allowing later documentation-only commits', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'easyorder-e2e-pass-'));
+  try {
+    const repo = path.join(dir, 'repo');
+    const binDir = path.join(dir, 'bin');
+    await mkdir(path.join(repo, 'docs'), { recursive: true });
+    await mkdir(binDir);
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+    const git = (...args) => {
+      const result = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo, env: gitEnv, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim();
+    };
+    const commit = async (file, body) => {
+      await writeFile(path.join(repo, file), body);
+      git('add', '-A');
+      git('commit', '-q', '-m', file);
+      return git('rev-parse', 'HEAD');
+    };
+    git('init', '-q');
+    const tested = await commit('app.js', 'one\n');
+    const docsOnly = await commit('docs/note.md', 'note\n');
+    const codeChange = await commit('app.js', 'two\n');
+    const docsAfterCode = await commit('docs/note.md', 'more\n');
+    git('mv', 'app.js', 'app.md');
+    git('commit', '-q', '-m', 'rename');
+    const renamed = git('rev-parse', 'HEAD');
+
+    // gh stub 只回答成功的 main E2E 執行清單；其他查詢一律失敗。
+    await writeFile(path.join(binDir, 'gh'), `#!/usr/bin/env node
+const query = process.argv.slice(2).join(' ');
+if (process.env.GH_STUB_FAIL || !query.includes('actions/workflows/e2e-tests.yml/runs?branch=main&status=success')) process.exit(1);
+process.stdout.write(JSON.stringify({ workflow_runs: JSON.parse(process.env.GH_STUB_RUNS).map(head_sha => ({ head_sha })) }));
+`, { mode: 0o755 });
+
+    const entry = new URL('../require-e2e-pass.mjs', import.meta.url).pathname;
+    const check = (sha, runs, extra = {}) => spawnSync(process.execPath, [entry], {
+      cwd: repo, encoding: 'utf8',
+      env: { ...gitEnv, PATH: `${binDir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/repo', GITHUB_SHA: sha, GH_STUB_RUNS: JSON.stringify(runs), ...extra },
+    });
+    const passes = (sha, runs) => {
+      const result = check(sha, runs);
+      assert.equal(result.status, 0, result.stderr);
+    };
+    const stops = (sha, runs, extra) => {
+      const result = check(sha, runs, extra);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /::error::/);
+      return result.stderr;
+    };
+
+    passes(tested, [tested]);
+    passes(docsOnly, [tested]);
+    passes(docsAfterCode, ['0'.repeat(40), codeChange]);
+    assert.match(stops(codeChange, [tested]), /gh workflow run e2e-tests\.yml --ref main/);
+    stops(docsAfterCode, [tested]);
+    stops(renamed, [docsAfterCode]);
+    stops(tested, []);
+    stops(tested, ['0'.repeat(40)]);
+    stops(tested, [tested], { GH_STUB_FAIL: '1' });
+    stops(tested, [tested], { GITHUB_SHA: '' });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
