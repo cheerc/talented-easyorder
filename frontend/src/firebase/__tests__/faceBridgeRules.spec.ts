@@ -78,6 +78,16 @@ interface ContractFixture {
 
 const fixture = JSON.parse(readFileSync(fixturePath, 'utf8') as string) as ContractFixture;
 
+// 時限兩側的測試時間都由契約常數推導：時限內留 3 秒給慢機器上的寫入往返，超過 1 秒就要拒絕。
+const EVENT_TTL_MS = fixture.constants.FACE_EVENT_TTL_MS!;
+const STATION_FRESH_MS = fixture.constants.FACE_STATION_FRESH_MS!;
+const INSIDE_MARGIN_MS = 3_000;
+const OVERSHOOT_MS = 1_000;
+
+function timeAgo(ms: number): Timestamp {
+  return Timestamp.fromMillis(Date.now() - ms);
+}
+
 const STAFF_A = { uid: 'face-staff-a', email: 'face-staff-a@example.test', displayName: '合成操作員甲', active: true };
 const STAFF_B = { uid: 'face-staff-b', email: 'face-staff-b@example.test', displayName: '合成操作員乙', active: true };
 const STAFF_INACTIVE = { uid: 'face-staff-inactive', email: 'face-staff-inactive@example.test', displayName: '停用操作員', active: false };
@@ -898,6 +908,11 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
   });
 
   describe('8. Claim 與結果狀態機 (faceOrderEvents)', () => {
+    const setEventAge = (ms: number) =>
+      admin(db => updateDoc(doc(db, `faceOrderEvents/${EVENT_A}`), { createdAt: timeAgo(ms) }));
+    const setHeartbeatAge = (ms: number) =>
+      admin(db => updateDoc(doc(db, 'faceStation/current'), { heartbeatAt: timeAgo(ms) }));
+
     beforeEach(async () => {
       await admin(async db => {
         await setDoc(doc(db, `faceBindings/${ENROLLMENT_A}`), makeBindingDoc());
@@ -983,14 +998,36 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
       await assertFails(deleteDoc(doc(sDbB, `faceOrderEvents/${EVENT_A}`)));
     });
 
-    it('允許未 claim 寫 rejected（含超時 EXPIRED），拒絕未超時 EXPIRED 與終態再改', async () => {
-      const sDb = staffDb(STAFF_A);
-      // Fresh event cannot be marked EXPIRED
-      await assertFails(updateDoc(doc(sDb, `faceOrderEvents/${EVENT_A}`), {
+    it('claim 的事件時限兩側：超過 TTL 拒絕，時限內接受', async () => {
+      const eventRef = doc(staffDb(STAFF_A), `faceOrderEvents/${EVENT_A}`);
+      await setEventAge(EVENT_TTL_MS + OVERSHOOT_MS);
+      await assertFails(updateDoc(eventRef, { claim: makeClaimPayload() }));
+      await setEventAge(EVENT_TTL_MS - INSIDE_MARGIN_MS);
+      await assertSucceeds(updateDoc(eventRef, { claim: makeClaimPayload() }));
+    });
+
+    it('claim 的櫃台心跳時限兩側：超過新鮮窗拒絕，窗內接受', async () => {
+      const eventRef = doc(staffDb(STAFF_A), `faceOrderEvents/${EVENT_A}`);
+      await setHeartbeatAge(STATION_FRESH_MS + OVERSHOOT_MS);
+      await assertFails(updateDoc(eventRef, { claim: makeClaimPayload() }));
+      await setHeartbeatAge(STATION_FRESH_MS - INSIDE_MARGIN_MS);
+      await assertSucceeds(updateDoc(eventRef, { claim: makeClaimPayload() }));
+    });
+
+    it('EXPIRED 結果時限兩側：時限內不可寫，超過 TTL 可寫', async () => {
+      const eventRef = doc(staffDb(STAFF_A), `faceOrderEvents/${EVENT_A}`);
+      const expire = () => updateDoc(eventRef, {
         state: 'rejected',
         result: { code: 'EXPIRED', commandId: null, transactionId: null, leaseEpoch: EPOCH, handledAt: serverTimestamp() },
-      }));
+      });
+      await setEventAge(EVENT_TTL_MS - INSIDE_MARGIN_MS);
+      await assertFails(expire());
+      await setEventAge(EVENT_TTL_MS + OVERSHOOT_MS);
+      await assertSucceeds(expire());
+    });
 
+    it('允許未 claim 寫 rejected，拒絕終態再改', async () => {
+      const sDb = staffDb(STAFF_A);
       // Non-EXPIRED rejection on unclaimed pending allowed
       await assertSucceeds(updateDoc(doc(sDb, `faceOrderEvents/${EVENT_A}`), {
         state: 'rejected',
@@ -1002,28 +1039,11 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
         state: 'rejected',
         result: { code: 'DAY_CLOSED', commandId: null, transactionId: null, leaseEpoch: EPOCH, handledAt: serverTimestamp() },
       }));
-
-      // Expired (>10s) unclaimed pending -> EXPIRED allowed
-      await admin(db => setDoc(doc(db, `faceOrderEvents/${EVENT_B}`), {
-        schemaVersion: 1, eventId: EVENT_B, deviceUid: DEVICE_A.uid, enrollmentId: ENROLLMENT_A,
-        faceRevision: 1, bindingRevision: 2, action: 'order',
-        createdAt: Timestamp.fromMillis(Date.now() - 11_000),
-        state: 'pending', claim: null, result: null,
-      }));
-      await assertSucceeds(updateDoc(doc(sDb, `faceOrderEvents/${EVENT_B}`), {
-        state: 'rejected',
-        result: { code: 'EXPIRED', commandId: null, transactionId: null, leaseEpoch: EPOCH, handledAt: serverTimestamp() },
-      }));
     });
 
-    it('拒絕逾時 claim、停用裝置／不符綁定／過期或錯 epoch 心跳／錯 dataset／維護模式下的 claim', async () => {
+    it('拒絕停用裝置／不符綁定／錯 epoch 心跳／錯 dataset／維護模式下的 claim', async () => {
       const sDb = staffDb(STAFF_A);
       const eventRef = doc(sDb, `faceOrderEvents/${EVENT_A}`);
-
-      // Expired event (>15s)
-      await admin(db => updateDoc(doc(db, `faceOrderEvents/${EVENT_A}`), { createdAt: Timestamp.fromMillis(Date.now() - 11_000) }));
-      await assertFails(updateDoc(eventRef, { claim: makeClaimPayload() }));
-      await admin(db => updateDoc(doc(db, `faceOrderEvents/${EVENT_A}`), { createdAt: Timestamp.now() }));
 
       // Inactive device
       await admin(db => updateDoc(doc(db, `faceDevices/${DEVICE_A.uid}`), { active: false }));
@@ -1037,9 +1057,7 @@ describeWithEmulator('FaceOrder bridge firestore.rules (P1)', () => {
       await assertFails(updateDoc(eventRef, { claim: makeClaimPayload() }));
       await admin(db => setDoc(doc(db, `faceBindings/${ENROLLMENT_A}`), makeBindingDoc()));
 
-      // Stale heartbeat (>45s) or wrong station epoch
-      await admin(db => updateDoc(doc(db, 'faceStation/current'), { heartbeatAt: Timestamp.fromMillis(Date.now() - 50_000) }));
-      await assertFails(updateDoc(eventRef, { claim: makeClaimPayload() }));
+      // Wrong station epoch
       await admin(db => updateDoc(doc(db, 'faceStation/current'), { heartbeatAt: Timestamp.now(), leaseEpoch: EPOCH + 1 }));
       await assertFails(updateDoc(eventRef, { claim: makeClaimPayload() }));
       await admin(db => updateDoc(doc(db, 'faceStation/current'), { heartbeatAt: Timestamp.now(), leaseEpoch: EPOCH }));
