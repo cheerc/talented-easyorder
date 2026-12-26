@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { classify } from './ci-change-scope.mjs';
 
 export function requireE2ePass({ repo, sha, cwd = process.cwd() }) {
-  const run = (command, args) => execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const run = (command, args) => execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
   const raw = run('gh', ['api', `repos/${repo}/actions/workflows/e2e-tests.yml/runs?branch=main&status=success&per_page=100`]);
   for (const { head_sha: passed } of JSON.parse(raw).workflow_runs) {
     if (passed === sha) return passed;
