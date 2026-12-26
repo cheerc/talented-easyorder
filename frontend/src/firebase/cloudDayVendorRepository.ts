@@ -31,8 +31,9 @@ import {
 import { openingDifference, type PreviousClosedDay } from '../domain/ledgerAnomalies';
 import {
   buildPostCloseEntryCommand, CloudDayCloseRepositoryError, createCloudLedgerReader,
-  type CloudOpeningContextLookup, type CloudPreviousClosedLookup, type RecordCloudPostCloseEntryInput,
+  type CloudPreviousClosedLookup, type RecordCloudPostCloseEntryInput,
 } from './cloudDayCloseRepository';
+import type { CloudOpeningContextLookup } from '../domain/openingPostClose';
 import { accessLeasePath, dataHeadPath, dayPath } from './firestorePaths';
 
 type Data = Record<string, unknown>;

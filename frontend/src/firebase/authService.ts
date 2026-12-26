@@ -4,7 +4,6 @@ import { getAuthMod, getFirestoreMod } from './firebaseModules';
 import { operatorPath } from './firestorePaths';
 import { claimOperatorInvite } from './operatorAccountRepository';
 import { emitError } from '../errors/errorBus';
-import { clearSensitivePosData } from '../store/clearSensitivePosData';
 
 // Ref: #285 — Runtime type guard for Firestore operator doc data.
 // P03: 等權白名單，不強制要求 role，但相容舊有可選 role 欄位
@@ -114,10 +113,11 @@ export async function signInWithGoogle(auth: Auth, db: Firestore): Promise<Opera
 }
 
 // Ref: #286 — Clear sensitive POS data on signOut to protect PII on shared devices.
-export async function signOutOperator(auth: Auth): Promise<void> {
+// The caller hands in the cleanup (this layer does not depend on the store); it finishes before the sign-out.
+export async function signOutOperator(auth: Auth, clearLocalData: () => Promise<void>): Promise<void> {
   let cleanupError: unknown;
   try {
-    await clearSensitivePosData();
+    await clearLocalData();
   } catch (error) {
     cleanupError = error;
   }
@@ -141,7 +141,7 @@ export function subscribeOperatorAccess(
   let subscribedUid: string | null = null;
   let generation = 0;
 
-  const unsubscribeAuth = onIdTokenChanged(auth, async user => {
+  const unsubscribeAuth = onIdTokenChanged(auth, user => {
     // #691 P9 r3: Firebase also fires this hourly when it only renews the ID token. For the account that is already being
     // watched that is not a new sign-in: it neither masks the page ("checking") nor restarts the operator subscription, which
     // keeps delivering the allowlist state (a revocation still denies). A token that no longer qualifies (unverified e-mail,

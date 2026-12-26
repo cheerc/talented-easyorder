@@ -126,11 +126,12 @@ const inFlightCounts = new Map<string, number>();
 let installedTestAdapter: PendingJournalAdapter | null = null;
 const memoryTestAdapters = new WeakSet<PendingJournalAdapter>();
 
-/** Explicitly installed by the Vitest setup; production has no default storage or lock bypass. */
+/** @internal Explicitly installed by the Vitest setup; production has no default storage or lock bypass. */
 export function installCloudPendingJournalTestAdapter(adapter: PendingJournalAdapter | null): void {
   installedTestAdapter = adapter;
 }
 
+/** @internal In-memory storage and locks for tests. */
 export function createMemoryCloudPendingJournalTestAdapter(): PendingJournalAdapter & { reset(): void } {
   const values = new Map<string, string>();
   const queues = new Map<string, Promise<void>>();

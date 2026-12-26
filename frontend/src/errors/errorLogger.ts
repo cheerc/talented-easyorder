@@ -1,19 +1,10 @@
-import { onError } from './errorBus';
+import { onError, type ErrorLogEntry } from './errorBus';
 import {
   ALL_COMMAND_KINDS,
   COMMAND_ERROR_CODES,
   type BusinessCommandKind,
   type CommandErrorCode,
 } from '../domain/cloudCommands';
-
-export interface ErrorLogEntry {
-  id: string;
-  createdAt: string;
-  source: 'react' | 'window-error' | 'unhandled-rejection' | 'storage' | 'sync' | 'auth' | 'firebase' | 'settlement' | 'runtime';
-  message: string;
-  stack?: string;
-  context?: Record<string, string | number | boolean | null>;
-}
 
 // Keep this logger importable by repository probes that execute outside Vite
 // (for example, the P12c browser contract imports repositories in Node).

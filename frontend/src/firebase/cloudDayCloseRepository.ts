@@ -30,6 +30,8 @@ import {
   computeLedgerAnomalies, missingDaysBetween, type LedgerAnomaly, type LedgerAnomalyDay, type PreviousClosedDay,
 } from '../domain/ledgerAnomalies';
 import { postCloseNet, type PostCloseEntry } from '../domain/postCloseEntries';
+import type { UnclosedDayKind } from '../domain/cloudDayState';
+import type { CloudOpeningContextLookup } from '../domain/openingPostClose';
 import { accessLeasePath, backfillDayPath, dataHeadPath, dayPath, postCloseEntriesCollectionPath, settlementPath } from './firestorePaths';
 
 type Data = Record<string, unknown>;
@@ -122,15 +124,6 @@ export interface CloudDayCloseState {
   effectiveCash: number | null;
   seq: number;
 }
-
-/**
- * How an unclosed day is shown on the close page (contract §7). Only `needs-close` can be closed now;
- * `no-business` is a past day without opening cash or transactions (for example one EnsureDay created
- * for an opening correction) and is not a missing close; `missing-opening` has transactions or is today.
- * A past day without opening cash (either kind) can get its opening cash backfilled with a reason and
- * then be closed (contract §10).
- */
-export type UnclosedDayKind = 'needs-close' | 'missing-opening' | 'no-business';
 
 export interface CloudUnclosedDay {
   dayId: string;
@@ -657,13 +650,6 @@ export interface CloudLedgerSnapshot {
 export interface CloudPreviousClosedLookup {
   /** The latest closed day dated before the asked day, or null when none exists back to goLiveDate. */
   previous: PreviousClosedDay | null;
-  seq: number;
-}
-
-export interface CloudOpeningContextLookup {
-  previous: (PreviousClosedDay & { dayRevision: number; settlementRevision: number; countedEntryIds: string[] }) | null;
-  gapDayCount: number;
-  unclosedDayIds: string[];
   seq: number;
 }
 

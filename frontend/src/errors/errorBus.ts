@@ -2,7 +2,14 @@
 // Core modules emit errors via emitError() instead of importing appendErrorLog directly.
 // errorLogger.ts subscribes its appendErrorLog to this bus for backward compatibility.
 
-import type { ErrorLogEntry } from './errorLogger';
+export interface ErrorLogEntry {
+  id: string;
+  createdAt: string;
+  source: 'react' | 'window-error' | 'unhandled-rejection' | 'storage' | 'sync' | 'auth' | 'firebase' | 'settlement' | 'runtime';
+  message: string;
+  stack?: string;
+  context?: Record<string, string | number | boolean | null>;
+}
 
 type ErrorInput = Omit<ErrorLogEntry, 'id' | 'createdAt'>;
 type ErrorListener = (entry: ErrorInput) => void;
