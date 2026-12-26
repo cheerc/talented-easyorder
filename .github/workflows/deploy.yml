@@ -24,12 +24,18 @@ concurrency:
 
 jobs:
   ci-green:
-    name: Require green Frontend CI on this commit
+    name: Require green Frontend CI and E2E for this commit
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
+      contents: read
       actions: read
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Require a successful Frontend CI push run for this exact commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,6 +46,12 @@ jobs:
             exit 1
           fi
           echo "Frontend CI success on ${GITHUB_SHA}"
+
+      # E2E 不在 main push 上跑：另外要求這份程式（或只差文件的較早 commit）有成功的 E2E 執行。
+      - name: Require a successful E2E run for this code
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/require-e2e-pass.mjs
 
   deploy:
     name: Deploy ${{ inputs.target }}
