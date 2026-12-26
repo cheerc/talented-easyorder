@@ -198,7 +198,6 @@ async function readBusinessProjections() {
 }
 
 describeWithEmulator('P12b report action command, Rules and backup proof', () => {
-  it('temporary: proves a failed split job turns build-and-test red', () => { expect(1).toBe(2); });
   beforeAll(async () => {
     env = await initializeTestEnvironment({
       projectId: 'demo-easyorder',
