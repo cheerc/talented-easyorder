@@ -340,6 +340,7 @@ function changeStudentCodeInput(
 type RawOrderArtifacts = {
   commandId: string;
   transactionId: string;
+  dayId: string;
   command: RawMap;
   headAfter: RawMap;
   studentAfter: RawMap;
@@ -390,7 +391,19 @@ type RawP07Artifacts = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- map fields vary by command and attack case
 type RawMap = Record<string, any>;
 
-async function rawOrderArtifacts(input = orderInput('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'p05-raw-order')): Promise<RawOrderArtifacts> {
+type RawEntryInput = {
+  commandId: string;
+  kind: 'CreateOrder' | 'CreatePayment';
+  leaseEpoch: number;
+  targets: { transactionId: string; studentId: string; dayId: string };
+  expectedRevisions: { transaction: 0; student: number; day: number };
+  payload: Record<string, unknown>;
+};
+
+async function rawOrderArtifacts(
+  input: RawEntryInput = orderInput('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'p05-raw-order'),
+): Promise<RawOrderArtifacts> {
+  const order = input.kind === 'CreateOrder';
   const canonical = normalizeEnabledCommandInput(input);
   const fingerprint = await fingerprintCommandInput(canonical);
   const [headSnapshot, daySnapshot, studentSnapshot] = await withAdmin(async admin => Promise.all([
@@ -408,10 +421,10 @@ async function rawOrderArtifacts(input = orderInput('cccccccc-cccc-4ccc-8ccc-ccc
   const now = serverTimestamp();
   const commandId = input.commandId;
   const transactionId = input.targets.transactionId;
-  const payload = canonical.payload as { mealPrice: number; paidAmount: number; mealKind: 'bento' | 'other'; menuRevision: number | null; otherItemName: string | null; note: string };
+  const payload = canonical.payload as { mealPrice?: number; paidAmount: number; mealKind?: 'bento' | 'other'; menuRevision?: number | null; otherItemName?: string | null; note: string };
   const menu = dayBefore.menu as RawMap | null;
   const bento = payload.mealKind === 'bento';
-  const mealPrice = payload.mealPrice;
+  const mealPrice = payload.mealPrice ?? 0;
   const headAfter = { ...headBefore, seq, lastCommandId: commandId, updatedAt: now };
   const studentAfter = {
     ...studentBefore,
@@ -439,8 +452,8 @@ async function rawOrderArtifacts(input = orderInput('cccccccc-cccc-4ccc-8ccc-ccc
     transactionId,
     studentId: input.targets.studentId,
     businessDate: input.targets.dayId,
-    type: 'order',
-    mealKind: payload.mealKind,
+    type: order ? 'order' : 'payment',
+    mealKind: payload.mealKind ?? null,
     mealPrice,
     paidAmount: payload.paidAmount,
     amount: payload.paidAmount - mealPrice,
@@ -449,7 +462,7 @@ async function rawOrderArtifacts(input = orderInput('cccccccc-cccc-4ccc-8ccc-ccc
     menuPriceSnapshot: bento ? menu?.price : 0,
     vendorIdSnapshot: bento ? menu?.vendorId : '',
     vendorNameSnapshot: bento ? menu?.vendorNameSnapshot : '',
-    otherItemName: payload.otherItemName,
+    otherItemName: payload.otherItemName ?? null,
     status: 'active',
     revision: 1,
     createdAt: now,
@@ -463,7 +476,7 @@ async function rawOrderArtifacts(input = orderInput('cccccccc-cccc-4ccc-8ccc-ccc
   };
   const command = {
     commandId,
-    kind: 'CreateOrder',
+    kind: input.kind,
     seq,
     leaseEpoch: input.leaseEpoch,
     actor: { uid: operatorA.uid, email: operatorA.email },
@@ -479,7 +492,7 @@ async function rawOrderArtifacts(input = orderInput('cccccccc-cccc-4ccc-8ccc-ccc
     payload,
     inputFingerprint: fingerprint,
   };
-  return { commandId, transactionId, command, headAfter, studentAfter, dayAfter, transactionAfter };
+  return { commandId, transactionId, dayId: input.targets.dayId, command, headAfter, studentAfter, dayAfter, transactionAfter };
 }
 
 async function rawStudentCreateArtifacts(
@@ -745,15 +758,15 @@ async function expectRawStudentCreateDeniedUnchanged(artifacts: RawStudentArtifa
 function rawOrderBatch(
   db: Firestore,
   artifacts: RawOrderArtifacts,
-  options: { omit?: Array<'head' | 'student' | 'day' | 'transaction'>; extraTransaction?: boolean; secondCommand?: RawMap } = {},
+  options: { omit?: Array<'head' | 'student' | 'day' | 'transaction' | 'command'>; extraTransaction?: boolean; secondCommand?: RawMap } = {},
 ) {
   const omitted = new Set(options.omit ?? []);
   const batch = writeBatch(db);
   if (!omitted.has('head')) batch.set(doc(db, 'system/dataHead'), artifacts.headAfter);
   if (!omitted.has('student')) batch.set(doc(db, `students/${studentId}`), artifacts.studentAfter);
-  if (!omitted.has('day')) batch.set(doc(db, `days/${dayId}`), artifacts.dayAfter);
+  if (!omitted.has('day')) batch.set(doc(db, `days/${artifacts.dayId}`), artifacts.dayAfter);
   if (!omitted.has('transaction')) batch.set(doc(db, `transactions/${artifacts.transactionId}`), artifacts.transactionAfter);
-  batch.set(doc(db, `commands/${artifacts.commandId}`), artifacts.command);
+  if (!omitted.has('command')) batch.set(doc(db, `commands/${artifacts.commandId}`), artifacts.command);
   if (options.extraTransaction) {
     batch.set(doc(db, 'transactions/p05-unlisted-extra'), {
       ...artifacts.transactionAfter,
@@ -780,7 +793,7 @@ function rawPaths(artifacts: RawOrderArtifacts, extra: string[] = []): string[] 
   return [
     'system/dataHead',
     `students/${studentId}`,
-    `days/${dayId}`,
+    `days/${artifacts.dayId}`,
     `transactions/${artifacts.transactionId}`,
     `commands/${artifacts.commandId}`,
     ...extra,
@@ -1198,6 +1211,116 @@ function replaceRawCommandId(artifacts: RawOrderArtifacts, commandId: string): v
   artifacts.command.after.transaction = artifacts.transactionAfter;
 }
 
+type ForgedEntry = {
+  kind?: 'other' | 'payment';
+  day?: string;
+  /** Puts the server into the state under test (`broken`), then back into an acceptable one for the control. */
+  state?: (broken: boolean) => Promise<void>;
+  forge?: (artifacts: RawOrderArtifacts) => void;
+};
+
+function forgedEntryInput({ kind, day = dayId }: ForgedEntry): RawEntryInput {
+  const commandId = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0';
+  const input = kind === 'payment' ? paymentInput(commandId, 'p05-forged-entry') : orderInput(commandId, 'p05-forged-entry');
+  const targets = { ...input.targets, dayId: day };
+  return kind === 'other'
+    ? { ...input, targets, payload: { mealPrice: 100, paidAmount: 110, mealKind: 'other' as const, menuRevision: null, otherItemName: 'Synthetic other' } }
+    : { ...input, targets };
+}
+
+/** Changes the money of an entry everywhere it is derived from, so that only the value itself can be refused. */
+function reprice(artifacts: RawOrderArtifacts, change: { mealPrice?: number; paidAmount?: number }) {
+  const { command, studentAfter, dayAfter, transactionAfter } = artifacts;
+  const mealPrice = change.mealPrice ?? transactionAfter.mealPrice;
+  const paidAmount = change.paidAmount ?? transactionAfter.paidAmount;
+  const mealDelta = mealPrice - transactionAfter.mealPrice;
+  const paidDelta = paidAmount - transactionAfter.paidAmount;
+  studentAfter.currentBalance += paidDelta - mealDelta;
+  dayAfter.totals.mealTotal += mealDelta;
+  dayAfter.totals.retainedReceipts += paidDelta;
+  Object.assign(transactionAfter, { mealPrice, paidAmount, amount: paidAmount - mealPrice });
+  command.payload = command.kind === 'CreateOrder' ? { ...command.payload, mealPrice, paidAmount } : { ...command.payload, paidAmount };
+  command.cashEffect = {
+    before: 0, after: paidAmount, delta: paidAmount, reasonKind: paidAmount > 0 ? 'collection' : 'none', refundAmount: 0,
+  };
+}
+
+/** A past day opened by StartBackfill, so that today's rule does not refuse an entry dated on it. */
+async function seedMarkedDay(day: string, options: { goLiveDate?: string; asOfDate?: string } = {}) {
+  await withAdmin(async db => {
+    const todayDay = (await getDoc(doc(db, `days/${dayId}`))).data() as RawMap;
+    await setDoc(doc(db, `days/${day}`), { ...todayDay, menu: { ...todayDay.menu, businessDate: day } });
+    await setDoc(doc(db, `backfillDays/${day}`), { dayId: day });
+    await updateDoc(doc(db, 'system/dataHead'), { goLiveDate: options.goLiveDate ?? day });
+    await updateDoc(doc(db, `students/${studentId}`), { 'openingBalance.asOfDate': options.asOfDate ?? day });
+  });
+}
+
+const yesterday = shiftDate(today, -1);
+const beforeOpening = (kind?: 'payment'): ForgedEntry => ({
+  kind, day: yesterday, state: broken => seedMarkedDay(yesterday, { asOfDate: broken ? today : yesterday }),
+});
+const beforeGoLive = (kind?: 'payment'): ForgedEntry => ({
+  kind, day: yesterday, state: broken => seedMarkedDay(yesterday, { goLiveDate: broken ? today : yesterday }),
+});
+const forgeTransaction = (change: RawMap, kind?: ForgedEntry['kind']): ForgedEntry => (
+  { kind, forge: artifacts => { Object.assign(artifacts.transactionAfter, change); } }
+);
+
+// One row per create-entry check: each must fail this table if that check alone is dropped from the Rules.
+const forgedEntries: Array<[string, ForgedEntry]> = [
+  ['student name snapshot', forgeTransaction({ studentNameSnapshot: 'Forged Student' })],
+  ['menu name snapshot', forgeTransaction({ menuNameSnapshot: 'Forged Bento' })],
+  ['menu price snapshot', forgeTransaction({ menuPriceSnapshot: 99 })],
+  ['vendor ID snapshot', forgeTransaction({ vendorIdSnapshot: 'forged-vendor' })],
+  ['vendor name snapshot', forgeTransaction({ vendorNameSnapshot: 'Forged Vendor' })],
+  ['stale menu revision', { forge: artifacts => { artifacts.command.payload.menuRevision = 2; } }],
+  ['date before the student opening date (order)', beforeOpening()],
+  ['date before the student opening date (payment)', beforeOpening('payment')],
+  ['date before go-live (order)', beforeGoLive()],
+  ['date before go-live (payment)', beforeGoLive('payment')],
+  // No impossible-date row: the Rules accept 2026-02-30 today (#802).
+  ['unmarked future business date', {
+    day: shiftDate(today, 1),
+    state: async broken => {
+      await seedMarkedDay(shiftDate(today, 1), { goLiveDate: today, asOfDate: today });
+      if (broken) await withAdmin(db => deleteDoc(doc(db, `backfillDays/${shiftDate(today, 1)}`)));
+    },
+  }],
+  ['transaction date other than the command target', {
+    day: yesterday, state: () => seedMarkedDay(yesterday), forge: artifacts => { artifacts.transactionAfter.businessDate = today; },
+  }],
+  ['negative meal price', {
+    kind: 'other', state: () => withAdmin(db => updateDoc(doc(db, `days/${dayId}`), { 'totals.mealTotal': 500 })),
+    forge: artifacts => reprice(artifacts, { mealPrice: -1 }),
+  }],
+  ['fractional meal price', { kind: 'other', forge: artifacts => reprice(artifacts, { mealPrice: 10.5 }) }],
+  ['meal price above 1,000,000', { kind: 'other', forge: artifacts => reprice(artifacts, { mealPrice: 1_000_001 }) }],
+  ['payment of zero', { kind: 'payment', forge: artifacts => reprice(artifacts, { paidAmount: 0 }) }],
+  ['unknown transaction field', forgeTransaction({ unreviewedField: 'not in schema' })],
+  ['order paid amount above 1,000,000', { forge: artifacts => reprice(artifacts, { paidAmount: 1_000_001 }) }],
+  ['payment amount above 1,000,000', { kind: 'payment', forge: artifacts => reprice(artifacts, { paidAmount: 1_000_001 }) }],
+  ['bento meal price unlike the day menu', { forge: artifacts => reprice(artifacts, { mealPrice: 101 }) }],
+  ['transaction creation time', forgeTransaction({ createdAt: Timestamp.fromMillis(0) })],
+  ['transaction update time', forgeTransaction({ updatedAt: Timestamp.fromMillis(0) })],
+  ['transaction creation sequence', forgeTransaction({ createdSeq: 7 })],
+  ['amount unlike paid minus meal price', { forge: artifacts => { artifacts.transactionAfter.amount += 1; } }],
+  ['transaction paid amount unlike the payload', forgeTransaction({ paidAmount: 111, amount: 11 })],
+  ['transaction meal price unlike the payload', forgeTransaction({ mealPrice: 99, amount: 11 })],
+  ['transaction type', forgeTransaction({ type: 'payment' })],
+  ['transaction meal kind', forgeTransaction({ mealKind: 'other' })],
+  ['transaction status', forgeTransaction({ status: 'voided' })],
+  ['transaction revision', forgeTransaction({ revision: 2 })],
+  ['transaction operator UID', forgeTransaction({ operatorUid: operatorB.uid })],
+  ['transaction operator email', forgeTransaction({ operatorEmail: operatorB.email })],
+  ['transaction note', forgeTransaction({ note: 'forged' })],
+  ['transaction source device', forgeTransaction({ sourceDevice: 'tablet' })],
+  ['transaction other meal name', forgeTransaction({ otherItemName: 'forged' })],
+  ['command cash effect', { forge: artifacts => { artifacts.command.cashEffect.after += 1; artifacts.command.cashEffect.delta += 1; } }],
+  ['expected student revision', { forge: artifacts => { artifacts.command.expectedRevisions.student += 1; } }],
+  ['expected day revision', { forge: artifacts => { artifacts.command.expectedRevisions.day += 1; } }],
+];
+
 const invalidDirectMenuCases: Array<[string, 'active' | 'inactive' | null, string, boolean]> = [
   ['missing vendor', null, 'Synthetic Vendor', false],
   ['inactive vendor', 'inactive', 'Synthetic Vendor', false],
@@ -1473,6 +1596,7 @@ describeWithEmulator('P05 production command repository and Rules', () => {
     ['student', 'd1212121-1212-4121-8121-121212121212'],
     ['day', 'd1313131-1313-4131-8131-131313131313'],
     ['transaction', 'd1414141-1414-4141-8141-141414141414'],
+    ['command', 'd1515151-1515-4151-8151-151515151515'],
   ] as const)('P05.13: raw SDK omitting the %s writer is rejected with every projection unchanged', async (writer, commandId) => {
     await seedBase({ withBusinessDocs: true });
     const artifacts = await rawOrderArtifacts(orderInput(commandId, `p05-raw-missing-${writer}`));
@@ -1601,22 +1725,23 @@ describeWithEmulator('P05 production command repository and Rules', () => {
   it.each([
     ['negative payment amount', -1],
     ['fractional payment amount', 110.5],
-    ['payment amount above the Rules ceiling', 1_000_001],
   ])('P05.31: raw SDK %s is denied atomically', async (_case, paidAmount) => {
     await seedBase({ withBusinessDocs: true });
     const artifacts = await rawOrderArtifacts(orderInput('deeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'p05-invalid-amount'));
     artifacts.command.payload.paidAmount = paidAmount;
-    if (paidAmount === 1_000_001) {
-      const nextBalance = artifacts.studentAfter.currentBalance + paidAmount - artifacts.transactionAfter.mealPrice;
-      const mealDelta = artifacts.transactionAfter.mealPrice;
-      artifacts.studentAfter.currentBalance = nextBalance;
-      artifacts.dayAfter.totals.retainedReceipts = paidAmount;
-      artifacts.transactionAfter.paidAmount = paidAmount;
-      artifacts.transactionAfter.amount = paidAmount - mealDelta;
-      artifacts.command.cashEffect.after = paidAmount;
-      artifacts.command.cashEffect.delta = paidAmount;
-    }
     await expectRawBatchDeniedUnchanged(authedDb(operatorA), artifacts);
+  });
+
+  it.each(forgedEntries)('P05.37: raw SDK entry with a forged %s is denied, and the unforged one commits', async (_label, entry) => {
+    await seedBase({ withBusinessDocs: true });
+    const db = authedDb(operatorA);
+    await entry.state?.(true);
+    const forged = await rawOrderArtifacts(forgedEntryInput(entry));
+    entry.forge?.(forged);
+    await expectRawBatchDeniedUnchanged(db, forged);
+
+    await entry.state?.(false);
+    await assertSucceeds(rawOrderBatch(db, await rawOrderArtifacts(forgedEntryInput(entry))).commit());
   });
 
   it.each([
