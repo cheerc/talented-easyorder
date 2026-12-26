@@ -11,7 +11,6 @@ export const FACE_EVENT_SETTLE_MS = 25_000 as const;
 export const FACE_HEARTBEAT_INTERVAL_MS = 20_000 as const;
 export const FACE_STATION_FRESH_MS = 45_000 as const;
 export const FACE_RESULT_WAIT_MS = 10_000 as const;
-export const FACE_LIST_LIMIT_MAX = 500 as const;
 export const FACE_STAFF_BINDING_BUSINESS_LIMIT = 100 as const;
 export const FACE_STAFF_BINDING_PROBE_LIMIT = 101 as const;
 export const FACE_ORDER_NOTE = '刷臉訂餐' as const;
