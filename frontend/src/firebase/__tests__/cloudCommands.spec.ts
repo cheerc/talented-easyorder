@@ -1297,6 +1297,10 @@ const forgedEntries: Array<[string, ForgedEntry]> = [
   }],
   ['fractional meal price', { kind: 'other', forge: artifacts => reprice(artifacts, { mealPrice: 10.5 }) }],
   ['meal price above 1,000,000', { kind: 'other', forge: artifacts => reprice(artifacts, { mealPrice: 1_000_001 }) }],
+  ['negative order paid amount', {
+    state: () => withAdmin(db => updateDoc(doc(db, `days/${dayId}`), { 'totals.retainedReceipts': 500 })),
+    forge: artifacts => reprice(artifacts, { paidAmount: -1 }),
+  }],
   ['payment of zero', { kind: 'payment', forge: artifacts => reprice(artifacts, { paidAmount: 0 }) }],
   ['unknown transaction field', forgeTransaction({ unreviewedField: 'not in schema' })],
   ['order paid amount above 1,000,000', { forge: artifacts => reprice(artifacts, { paidAmount: 1_000_001 }) }],

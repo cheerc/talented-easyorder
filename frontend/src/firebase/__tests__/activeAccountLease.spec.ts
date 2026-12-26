@@ -193,6 +193,20 @@ describeOrSkip('activeAccountLease: P04 全公司單一活躍 Google 租約規�
         updatedAt: serverTimestamp(),
       }),
     );
+
+    // 附上完整的 release 事件仍被拒絕（只有持有人能釋放）；同一批由 A 送出則成功
+    const release = (actor: typeof operatorA) => {
+      const db = authedDb(actor.uid, actor.email) as unknown as Firestore;
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'system/accessLease'), { holderUid: null, epoch: 2, updatedAt: serverTimestamp() });
+      batch.set(doc(db, 'accessEvents/2'), {
+        kind: 'release', holderUid: null, previousHolderUid: operatorA.uid,
+        actorUid: actor.uid, actorEmail: actor.email, at: serverTimestamp(),
+      });
+      return batch.commit();
+    };
+    await assertFails(release(operatorB));
+    await assertSucceeds(release(operatorA));
   });
 
   it('A02.5: A 釋放（release）後，holder 變 null，隨後 B 即可成功取得租約（epoch 遞增）', async () => {
@@ -391,6 +405,12 @@ describeOrSkip('activeAccountLease: P04 全公司單一活躍 Google 租約規�
         updatedAt: new Date(),
       }),
     );
+
+    // 續約不改 epoch、不寫事件，所以只有伺服器時間這項檢查能擋下未來時間
+    await seedInitialLease(operatorA.uid, 1, new Date());
+    const renew = (updatedAt: unknown) => updateDoc(doc(dbA, 'system/accessLease'), { holderUid: operatorA.uid, epoch: 1, updatedAt });
+    await assertFails(renew(new Date(Date.now() + 24 * 60 * 60_000)));
+    await assertSucceeds(renew(serverTimestamp()));
   });
 
   it('A04.3: Client 禁止 create 或 delete system/accessLease 文件', async () => {
