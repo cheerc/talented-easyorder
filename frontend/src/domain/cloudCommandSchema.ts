@@ -1,6 +1,7 @@
 import { Timestamp } from 'firebase/firestore';
 import { ALL_COMMAND_KINDS, type BusinessCommandKind, type CommandActor, type CommandCashEffect } from './cloudCommands';
 import { normalizeStudentCodeOrThrow, STUDENT_CODE_REGEX } from './student';
+import { expectedCashFromTotals, type DayTotalsContribution } from './cloudLedgerProjection';
 import {
   TRANSACTION_MUTATION_KINDS,
   TransactionMutationRejected,
@@ -1486,10 +1487,10 @@ function validateCorrectOpeningReceipt(
   }
 }
 
-/** Spec §7.1: the one expectedCash formula shared by Rules, the writer, receipts and backup replay. */
+/** Spec §7.1 expected cash of a stored day, for the settlement writer, its receipt and the day-close page. */
 export function settlementExpectedCash(day: Record<string, unknown>): number {
-  const totals = day.totals as Record<string, number>;
-  return Number(day.openingCash) + totals.retainedReceipts + totals.cashierIncome - totals.cashierExpense - totals.accountRefunds;
+  // A number goes in, so a number comes out; `null` only answers an unconfirmed (`null`) opening cash.
+  return expectedCashFromTotals(Number(day.openingCash), day.totals as DayTotalsContribution).expectedCash as number;
 }
 
 export const SETTLEMENT_KEYS = [
