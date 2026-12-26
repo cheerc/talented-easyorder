@@ -69,6 +69,10 @@ function describeEventResult(event: FaceOrderEventRecord): EventResultDisplay {
       return { label: '裝置已停用', variant: 'warn' };
     case 'REJECTED_OTHER':
       return { label: '無法訂餐', variant: 'warn' };
+    // 照理不會出現在已拒絕的事件上；仍列出，讓新增的結果碼會被 lint 擋下。
+    case 'ORDERED':
+    case 'OUTCOME_UNKNOWN':
+    case undefined:
     default:
       return { label: '結果未明，請核對', variant: 'warn' };
   }

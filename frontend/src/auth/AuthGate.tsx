@@ -3,6 +3,7 @@ import type { Auth } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import { signInWithGoogle, signOutOperator, type OperatorAccess } from '../firebase/authService';
 import { claimOperatorInvite } from '../firebase/operatorAccountRepository';
+import { clearSensitivePosData } from '../store/clearSensitivePosData';
 import {
   LEASE_RECHECK_THROTTLE_MS,
   readLeaseTakerEmail,
@@ -58,6 +59,8 @@ export function AuthGate({
   const kicked = propKicked !== undefined ? propKicked : (contextValue?.kicked ?? null);
   const acknowledgeKicked = propAcknowledgeKicked ?? contextValue?.acknowledgeKicked;
   const autoSignedOut = propAutoSignedOut ?? contextValue?.autoSignedOut ?? false;
+  // Local sensitive data is cleared before the Firebase sign-out (#286).
+  const signOut = () => signOutOperator(auth, clearSensitivePosData);
 
   const [lastCheckTime, setLastCheckTime] = useState<number>(0);
   const [throttleMessage, setThrottleMessage] = useState<string>('');
@@ -232,7 +235,7 @@ export function AuthGate({
             {claimState === 'not_found' && (
               <p role="status">還沒有找到給這個帳號的邀請。請確認對方輸入的是您目前登入的 email。</p>
             )}
-            <button type="button" onClick={() => void signOutOperator(auth)}>
+            <button type="button" onClick={() => void signOut()}>
               登出 / 切換帳號
             </button>
           </div>
@@ -247,7 +250,7 @@ export function AuthGate({
                 帳號：{access.profile.email} (UID: {access.profile.uid})
               </p>
             )}
-            <button type="button" onClick={() => void signOutOperator(auth)}>
+            <button type="button" onClick={() => void signOut()}>
               登出
             </button>
           </div>
@@ -257,7 +260,7 @@ export function AuthGate({
           <div className="auth-gate-unverified" aria-label="Email 尚未驗證">
             <h2>Email 尚未驗證</h2>
             <p>您的 Google 帳號 Email 尚未完成驗證，請先驗證後再登入。</p>
-            <button type="button" onClick={() => void signOutOperator(auth)}>
+            <button type="button" onClick={() => void signOut()}>
               登出
             </button>
           </div>
@@ -267,7 +270,7 @@ export function AuthGate({
           <div className="auth-gate-provider" aria-label="登入方式錯誤">
             <h2>登入方式錯誤</h2>
             <p>系統僅允許 Google 帳號登入，請使用 Google 登入。</p>
-            <button type="button" onClick={() => void signOutOperator(auth)}>
+            <button type="button" onClick={() => void signOut()}>
               登出
             </button>
           </div>
@@ -277,7 +280,7 @@ export function AuthGate({
           <div className="auth-gate-mismatch" aria-label="帳號資料不符">
             <h2>帳號資料不符</h2>
             <p>登入的 Google Email 與白名單設定不一致，請聯絡系統維護者。</p>
-            <button type="button" onClick={() => void signOutOperator(auth)}>
+            <button type="button" onClick={() => void signOut()}>
               登出
             </button>
           </div>
@@ -334,7 +337,7 @@ export function AuthGate({
         <button type="button" onClick={() => void handleRecheck()} disabled={isAcquiring}>
           {isAcquiring ? '檢查中...' : '重新確認'}
         </button>
-        <button type="button" onClick={() => void signOutOperator(auth)}>登出</button>
+        <button type="button" onClick={() => void signOut()}>登出</button>
       </main>
     );
   }
@@ -380,7 +383,7 @@ export function AuthGate({
             <button type="button" onClick={() => void handleRecheck()} disabled={isAcquiring}>
               {isAcquiring ? '檢查中...' : '重新確認'}
             </button>
-            <button type="button" onClick={() => void signOutOperator(auth)}>登出</button>
+            <button type="button" onClick={() => void signOut()}>登出</button>
           </div>
         ) : isOccupied ? (
           <div className="auth-gate-busy" aria-label="目前有人使用中">
@@ -394,7 +397,7 @@ export function AuthGate({
               <button type="button" className="auth-gate-primary" onClick={() => setConfirmTarget({ holderUid: activeLease.holderUid!, epoch: activeLease.epoch })} disabled={isAcquiring}>
                 {isAcquiring ? '登入中...' : '登入並讓對方登出'}
               </button>
-              <button type="button" onClick={() => void signOutOperator(auth)}>
+              <button type="button" onClick={() => void signOut()}>
                 登出
               </button>
             </div>
@@ -432,7 +435,7 @@ export function AuthGate({
               <button type="button" className="auth-gate-primary" onClick={() => void attemptAcquire()} disabled={isAcquiring}>
                 {isAcquiring ? '進入中...' : '開始使用'}
               </button>
-              <button type="button" onClick={() => void signOutOperator(auth)}>
+              <button type="button" onClick={() => void signOut()}>
                 登出
               </button>
             </div>
@@ -447,7 +450,7 @@ export function AuthGate({
     if (doRelease) {
       await doRelease();
     }
-    await signOutOperator(auth);
+    await signOut();
   };
 
   return (

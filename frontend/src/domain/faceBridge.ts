@@ -2,6 +2,7 @@ import { Timestamp } from 'firebase/firestore';
 import type { CommandReceipt } from './cloudCommands';
 import { STUDENT_CODE_REGEX } from './student';
 
+/** @internal 契約常數：正式程式用不到，由契約 fixture 的測試比對。 */
 export const FACE_CONTRACT_VERSION = 3 as const;
 export const FACE_SCHEMA_VERSION = 1 as const;
 export const NS_FACE_COMMAND = 'b9f6ac62-94f8-4563-983c-6800d6635016' as const;
@@ -10,6 +11,7 @@ export const FACE_EVENT_TTL_MS = 10_000 as const;
 export const FACE_EVENT_SETTLE_MS = 25_000 as const;
 export const FACE_HEARTBEAT_INTERVAL_MS = 20_000 as const;
 export const FACE_STATION_FRESH_MS = 45_000 as const;
+/** @internal 契約常數（平板端的等待時間）：正式程式用不到，由契約 fixture 的測試比對。 */
 export const FACE_RESULT_WAIT_MS = 10_000 as const;
 export const FACE_STAFF_BINDING_BUSINESS_LIMIT = 100 as const;
 export const FACE_STAFF_BINDING_PROBE_LIMIT = 101 as const;

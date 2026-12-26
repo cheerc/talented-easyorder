@@ -116,6 +116,9 @@ jobs:
         if: needs.change-scope.outputs.docs_only != 'true'
       - run: npm run lint
         if: needs.change-scope.outputs.docs_only != 'true'
+      - name: Dead code check (production sources, baseline zero)
+        if: needs.change-scope.outputs.docs_only != 'true'
+        run: npx knip --production
       - run: npx vitest run
         if: needs.change-scope.outputs.docs_only != 'true'
       - name: P14 incremental backup and RecordBackup proof (demo-only Firestore Emulator)

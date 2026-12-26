@@ -434,7 +434,7 @@ export type RecordBackupCommand = BaseCommand<
   Record<string, unknown>
 >;
 
-/** Spec §6.1 完整 BusinessCommand discriminated union */
+/** @public 後端 spec §6.1 指名的完整 BusinessCommand discriminated union */
 export type BusinessCommand =
   | CreateStudentCommand
   | ChangeStudentCodeCommand

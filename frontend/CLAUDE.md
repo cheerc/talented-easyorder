@@ -8,7 +8,8 @@
 
 ```bash
 npm run dev                 # 需要 .env（範本 .env.example）
-npm run lint
+npm run lint                # 含模組界線、漏接 Promise、switch 漏分支
+npx knip --production       # 死碼檢查，必須 0；例外寫法見 knip.jsonc
 npm run build
 npx vitest run              # 單元測試；Emulator 專用的 suite 會 skip
 npm run test:cloud-backup   # 備份與重播，用 Firestore Emulator

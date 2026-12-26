@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
-import { getAuth } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import type { CommandReceipt, CommandResult } from '../../domain/cloudCommands';
 import { normalizeStudentCodeOrThrow } from '../../domain/student';
@@ -9,6 +8,7 @@ import {
   type CloudStudentList,
   type CloudStudentRecord,
 } from '../../firebase/cloudStudentRepository';
+import { signedInUid } from '../../firebase/signedInUid';
 import { getCloudRecoveryReader } from '../../firebase/cloudRecoveryReader';
 import { createFaceBridgeRepository } from '../../firebase/faceBridgeRepository';
 import { Callout } from '../ui/Callout';
@@ -381,8 +381,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
   const recoveryReader = useMemo(() => getCloudRecoveryReader(db), [db]);
   const repository = useMemo(() => createCloudStudentRepository(db, { recoveryReader }), [db, recoveryReader]);
   const faceRepository = useMemo(() => createFaceBridgeRepository(db), [db]);
-  let currentUid: string | null = null;
-  try { currentUid = getAuth(db.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+  const currentUid = signedInUid(db.app);
   const [pageState, setPageStateRaw] = useState<PageState>(() => initialPageState(identityKey));
   const [createDiscardPending, setCreateDiscardPending] = useState(false);
   const identityRef = useRef(identityKey);
@@ -441,8 +440,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
   }, [isCurrent]);
 
   const ownsOperation = useCallback((operation: StudentCommandOperation) => {
-    let authenticatedUid: string | null = null;
-    try { authenticatedUid = getAuth(operation.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+    const authenticatedUid = signedInUid(operation.app);
     return operationRef.current === operation
       && !operation.completed
       && isCurrent(operation.identityKey, operation.generation)
@@ -721,8 +719,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
     }));
     if (clearJournal) {
       void repository.cleanupConfirmedIntent(operation.intent, operation.datasetId, operation.uid, () => {
-        let currentUid: string | null = null;
-        try { currentUid = getAuth(operation.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+        const currentUid = signedInUid(operation.app);
         return generationRef.current === operation.generation
           && identityRef.current === operation.identityKey
           && scopeRef.current.db === operation.db
@@ -768,8 +765,7 @@ export function CloudStudentsPage({ db, leaseEpoch, identityKey, onNavigationSta
         });
         return { status: 'aborted' };
       }
-      let uid: string | null = null;
-      try { uid = getAuth(db.app).currentUser?.uid ?? null; } catch { /* no initialized Auth means no safe command scope */ }
+      const uid = signedInUid(db.app);
       if (!uid) {
         revokeAuthorization(key, generation, command.commandId, {
           code: 'UNAUTHORIZED', message: '目前登入身分尚未確認，學生資料已清除。請重新登入操作員帳號。',

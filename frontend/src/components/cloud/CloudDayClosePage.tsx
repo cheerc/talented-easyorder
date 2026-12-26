@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
-import { getAuth } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import type { CommandReceipt, CommandResult } from '../../domain/cloudCommands';
 import { effectiveCashOf, openingDifference, type OpeningMismatchAnomaly } from '../../domain/ledgerAnomalies';
 import { dayStateLabel } from '../../domain/cloudDayState';
 import type { PostCloseDirection } from '../../domain/postCloseEntries';
+import { signedInUid } from '../../firebase/signedInUid';
 import { getCloudRecoveryReader } from '../../firebase/cloudRecoveryReader';
 import {
   createCloudDayCloseRepository,
@@ -441,8 +441,7 @@ export function CloudDayClosePage({
   useLayoutEffect(() => { hasUnresolvedRef.current = hasUnresolvedPendingCommands; }, [hasUnresolvedPendingCommands]);
   const recoveryReader = useMemo(() => getCloudRecoveryReader(db), [db]);
   const repository = useMemo(() => createCloudDayCloseRepository(db, { recoveryReader }), [db, recoveryReader]);
-  let currentUid: string | null = null;
-  try { currentUid = getAuth(db.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+  const currentUid = signedInUid(db.app);
   const authorizationScopeKey = `${identityKey}:${leaseEpoch}`;
   const authorizationScopeRef = useRef(authorizationScopeKey);
   const revokedScopeRef = useRef<string | null>(null);
@@ -529,8 +528,7 @@ export function CloudDayClosePage({
     command: PreparedCommand;
     intent: CloudDayCloseCommandIntent;
   } => {
-    let authenticatedUid: string | null = null;
-    try { authenticatedUid = getAuth(operation.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+    const authenticatedUid = signedInUid(operation.app);
     return operationRef.current === operation
       && !operation.completed
       && operation.command !== null
@@ -862,8 +860,7 @@ export function CloudDayClosePage({
     try {
       const cleared = await repository.cleanupConfirmedIntent(
         intent, operation.datasetId, operation.uid, () => {
-          let uid: string | null = null;
-          try { uid = getAuth(operation.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+          const uid = signedInUid(operation.app);
           return operationRef.current === operation && !operation.completed
             && generationRef.current === operation.generation && scopeRef.current === operation.identityKey
             && bindingRef.current.db === operation.db && bindingRef.current.uid === operation.uid
@@ -985,8 +982,7 @@ export function CloudDayClosePage({
         updateFor(key, generation, previous => ({ ...previous, actionError: CLOSE_BLOCKED_MESSAGE }));
         return;
       }
-      let uid: string | null = null;
-      try { uid = getAuth(db.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+      const uid = signedInUid(db.app);
       if (!uid) {
         revokeAuthorization(key, generation, command.commandId, {
           code: 'UNAUTHORIZED', message: '目前登入身分尚未確認，雲端資料已清除。請重新登入操作員帳號。',
@@ -1359,8 +1355,7 @@ export function CloudDayClosePage({
       const preflightUid = bindingRef.current.uid;
       // After every await: same owner, same signed-in user, and no other page read replaced the one we validated.
       const stillCurrent = () => {
-        let uid: string | null = null;
-        try { uid = getAuth(db.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+        const uid = signedInUid(db.app);
         return isCurrent(key, generation) && readRequestRef.current === readId && uid !== null && uid === preflightUid
           && operationRef.current === null;
       };
@@ -1505,8 +1500,7 @@ export function CloudDayClosePage({
    */
   const runBackfillStep = (plan: BackfillPlan, loaded: DaySnapshot) => {
     if (operationRef.current || latestPageRef.current.recovery) return;
-    let uid: string | null = null;
-    try { uid = getAuth(db.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+    const uid = signedInUid(db.app);
     if (loaded.datasetId !== plan.datasetId || loaded.dayId !== plan.dayId || uid === null || uid !== plan.uid
       || bindingRef.current.uid !== plan.uid) {
       backfillPlanRef.current = null;
@@ -2080,7 +2074,7 @@ export function CloudDayClosePage({
                     {day.status === 'closed' && <form
                       className="cloud-day-close__form"
                       aria-label={`${snapshot.dayId} 關帳後補記`}
-                      onSubmit={submitPostCloseEntry}
+                      onSubmit={event => void submitPostCloseEntry(event)}
                     >
                       <label>
                         收支方向

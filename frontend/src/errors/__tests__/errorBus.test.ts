@@ -1,6 +1,5 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
-import { emitError, onError, _resetForTest } from '../errorBus';
-import type { ErrorLogEntry } from '../errorLogger';
+import { emitError, onError, _resetForTest, type ErrorLogEntry } from '../errorBus';
 
 type ErrorInput = Omit<ErrorLogEntry, 'id' | 'createdAt'>;
 

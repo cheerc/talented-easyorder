@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { openingPostCloseOffer, sameOpeningContext } from '../openingPostClose';
-import type { CloudOpeningContextLookup } from '../../firebase/cloudDayCloseRepository';
+import type { CloudOpeningContextLookup } from '../openingPostClose';
 
 const context: CloudOpeningContextLookup = {
   previous: { dayId: '2026-10-01', countedCash: 1000, postCloseNet: -50, dayRevision: 3, settlementRevision: 2, countedEntryIds: ['a', 'b'] },

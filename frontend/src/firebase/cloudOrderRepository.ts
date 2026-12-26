@@ -22,7 +22,12 @@ import {
 import { CASHIER_NAME_SNAPSHOT, CASHIER_STUDENT_ID } from '../domain/cloudCommandSchema';
 import type { CorrectTransactionPayload } from '../domain/cloudTransactionMutation';
 import { decodeCloudDayRecord, type CloudDayRecord } from './cloudDayVendorRepository';
-import { decodeCloudStudentRecord, listCloudStudents, type CloudStudentRecord } from './cloudStudentRepository';
+import {
+  decodeCloudStudentRecord, listCloudStudents, type CloudStudentRecord, type CreateCloudRefundInput,
+} from './cloudStudentRepository';
+
+// Declared next to the student page's recovery intents, which the student repository cannot import from here.
+export type { CreateCloudRefundInput };
 import { listCloudBackfillingDays, readCloudBackfillDay, type CloudBackfillDay } from './cloudDayCloseRepository';
 import { accessLeasePath, dataHeadPath, dayPath, studentPath, transactionPath } from './firestorePaths';
 import type { CloudRecoveryReader } from './cloudRecoveryReader';
@@ -149,18 +154,6 @@ export interface CreateCloudCashMovementInput {
   dayId: string;
   expectedDayRevision: number;
   direction: 'income' | 'expense';
-  amount: number;
-  reason: string;
-}
-
-export interface CreateCloudRefundInput {
-  commandId: string;
-  transactionId: string;
-  leaseEpoch: number;
-  studentId: string;
-  dayId: string;
-  expectedStudentRevision: number;
-  expectedDayRevision: number;
   amount: number;
   reason: string;
 }

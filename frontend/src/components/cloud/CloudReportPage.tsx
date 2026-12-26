@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { getAuth } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import type { CommandReceipt, CommandResult } from '../../domain/cloudCommands';
 import {
@@ -21,6 +20,7 @@ import {
   buildCloudSettlementCsv,
   buildCloudTransactionCsv,
 } from '../../domain/cloudLedgerExport';
+import { signedInUid } from '../../firebase/signedInUid';
 import { createCloudReadRepository, type CloudReadRepositoryError } from '../../firebase/cloudReadRepository';
 import {
   createCloudReportActionRepository,
@@ -146,10 +146,6 @@ function storeRecoveryIdentity(
 
 function removeRecoveryAction(action: Pick<RecoverableAction, 'id' | 'scopeKey'>): void {
   if (actionRecoveryRegistry.get(action.scopeKey)?.id === action.id) actionRecoveryRegistry.delete(action.scopeKey);
-}
-
-function currentUid(db: Firestore): string | null {
-  try { return getAuth(db.app).currentUser?.uid ?? null; } catch { return null; }
 }
 
 function browserIsOnline(): boolean {
@@ -697,7 +693,7 @@ export function CloudReportPage({
   const recordAction = (frozen: FrozenAction) => {
     const owner = actionOwnerRef.current;
     if (!isCurrentCloudActionOwner(actionOwnerRef, owner) || owner.scopeKey !== frozen.scopeKey || operationRef.current) return;
-    const uid = currentUid(db);
+    const uid = signedInUid(db.app);
     if (!uid) {
       invalidateOwner(owner, {
         code: 'UNAUTHORIZED', message: '目前登入身分尚未確認，雲端資料已清除。請重新登入操作員帳號。',

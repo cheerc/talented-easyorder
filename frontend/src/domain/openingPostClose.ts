@@ -1,6 +1,12 @@
-import { effectiveCashOf } from './ledgerAnomalies';
-import type { CloudOpeningContextLookup } from '../firebase/cloudDayCloseRepository';
+import { effectiveCashOf, type PreviousClosedDay } from './ledgerAnomalies';
 import type { PostCloseDirection } from './postCloseEntries';
+
+export interface CloudOpeningContextLookup {
+  previous: (PreviousClosedDay & { dayRevision: number; settlementRevision: number; countedEntryIds: string[] }) | null;
+  gapDayCount: number;
+  unclosedDayIds: string[];
+  seq: number;
+}
 
 export interface OpeningPostCloseOffer {
   targetDayId: string;

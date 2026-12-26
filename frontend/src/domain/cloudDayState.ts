@@ -1,4 +1,11 @@
-import type { UnclosedDayKind } from '../firebase/cloudDayCloseRepository';
+/**
+ * How an unclosed day is shown on the close page (contract §7). Only `needs-close` can be closed now;
+ * `no-business` is a past day without opening cash or transactions (for example one EnsureDay created
+ * for an opening correction) and is not a missing close; `missing-opening` has transactions or is today.
+ * A past day without opening cash (either kind) can get its opening cash backfilled with a reason and
+ * then be closed (contract §10).
+ */
+export type UnclosedDayKind = 'needs-close' | 'missing-opening' | 'no-business';
 
 export interface DayStateInput {
   status: 'open' | 'reopened' | 'closed';

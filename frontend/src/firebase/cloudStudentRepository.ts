@@ -20,7 +20,6 @@ import {
   createCloudCommandRepository,
   type CloudCommandRepositoryOptions,
 } from './cloudCommandRepository';
-import type { CreateCloudRefundInput } from './cloudOrderRepository';
 import type { CloudRecoveryReader } from './cloudRecoveryReader';
 import { dataHeadPath, dayPath } from './firestorePaths';
 
@@ -135,6 +134,18 @@ export interface EnsureCloudOpeningDayInput {
   commandId: string;
   leaseEpoch: number;
   dayId: string;
+}
+
+export interface CreateCloudRefundInput {
+  commandId: string;
+  transactionId: string;
+  leaseEpoch: number;
+  studentId: string;
+  dayId: string;
+  expectedStudentRevision: number;
+  expectedDayRevision: number;
+  amount: number;
+  reason: string;
 }
 
 export type CloudStudentCommandIntent =

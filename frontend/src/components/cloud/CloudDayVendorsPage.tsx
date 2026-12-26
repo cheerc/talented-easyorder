@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
-import { getAuth } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import type { CommandReceipt, CommandResult } from '../../domain/cloudCommands';
+import { signedInUid } from '../../firebase/signedInUid';
 import { getCloudRecoveryReader } from '../../firebase/cloudRecoveryReader';
 import {
   createCloudDayVendorRepository,
@@ -13,7 +13,8 @@ import {
   type SetDayMenuInput,
   type SetOpeningCashInput,
 } from '../../firebase/cloudDayVendorRepository';
-import type { CloudOpeningContextLookup, RecordCloudPostCloseEntryInput } from '../../firebase/cloudDayCloseRepository';
+import type { RecordCloudPostCloseEntryInput } from '../../firebase/cloudDayCloseRepository';
+import type { CloudOpeningContextLookup } from '../../domain/openingPostClose';
 import {
   CloudDayMenuForm,
   CloudDayOpeningCashForm,
@@ -446,8 +447,7 @@ export function CloudDayVendorsPage({
   const repository = useMemo(() => createCloudDayVendorRepository(db, { recoveryReader }), [db, recoveryReader]);
   const onLedgerChangedRef = useRef(onLedgerChanged);
   useLayoutEffect(() => { onLedgerChangedRef.current = onLedgerChanged; }, [onLedgerChanged]);
-  let currentUid: string | null = null;
-  try { currentUid = getAuth(db.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+  const currentUid = signedInUid(db.app);
   const [previousLookup, setPreviousLookup] = useState<PreviousClosedLookupView>({ status: 'idle' });
   /** Bumped by the retry button so a failed previous-closed-day lookup can run again without reloading the page. */
   const [lookupAttempt, setLookupAttempt] = useState(0);
@@ -514,8 +514,7 @@ export function CloudDayVendorsPage({
     command: PreparedCommand;
     intent: CloudDayVendorCommandIntent;
   } => {
-    let authenticatedUid: string | null = null;
-    try { authenticatedUid = getAuth(operation.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+    const authenticatedUid = signedInUid(operation.app);
     return operationRef.current === operation
       && !operation.completed
       && operation.command !== null
@@ -828,8 +827,7 @@ export function CloudDayVendorsPage({
     try {
       const cleared = await repository.cleanupConfirmedIntent(
         intent, operation.datasetId, operation.uid, () => {
-          let uid: string | null = null;
-          try { uid = getAuth(operation.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+          const uid = signedInUid(operation.app);
           return operationRef.current === operation && !operation.completed
             && generationRef.current === operation.generation && scopeRef.current === operation.identityKey
             && bindingRef.current.db === operation.db && bindingRef.current.uid === operation.uid
@@ -922,8 +920,7 @@ export function CloudDayVendorsPage({
         });
         return;
       }
-      let uid: string | null = null;
-      try { uid = getAuth(db.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+      const uid = signedInUid(db.app);
       if (!uid) {
         revokeAuthorization(key, generation, command.commandId, {
           code: 'UNAUTHORIZED', message: '目前登入身分尚未確認，雲端資料已清除。請重新登入操作員帳號。',
@@ -1333,11 +1330,9 @@ export function CloudDayVendorsPage({
     const key = scopeKey;
     const generation = generationRef.current;
     const bound = bindingRef.current;
-    let uid: string | null = null;
-    try { uid = getAuth(db.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+    const uid = signedInUid(db.app);
     const owned = () => {
-      let current: string | null = null;
-      try { current = getAuth(db.app).currentUser?.uid ?? null; } catch { /* fail closed */ }
+      const current = signedInUid(db.app);
       return chainRef.current?.token === token && isCurrent(key, generation)
         && revokedScopeRef.current !== authorizationScopeKey
         && uid !== null && current === uid

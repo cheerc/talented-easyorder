@@ -7,7 +7,7 @@ import type {
   CloudDayVendorSnapshot,
   CloudVendorRecord,
 } from '../../firebase/cloudDayVendorRepository';
-import type { CloudOpeningContextLookup } from '../../firebase/cloudDayCloseRepository';
+import type { CloudOpeningContextLookup } from '../../domain/openingPostClose';
 import type { CloudLedgerView } from '../../hooks/useCloudLedger';
 import { CloudDayVendorsPage } from './CloudDayVendorsPage';
 import { withWeekday } from '../../test/withWeekday';
