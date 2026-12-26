@@ -2299,6 +2299,20 @@ describe('CloudDayVendorsPage: opening also records the difference on the previo
     expect(repository.findOpeningContext).toHaveBeenCalledTimes(2);
   });
 
+  it('retries a lookup that fails after the ledger read newer data while it was running', async () => {
+    let fail!: (error: Error) => void;
+    repository.findOpeningContext
+      .mockImplementationOnce(() => new Promise<CloudOpeningContextLookup>((_resolve, reject) => { fail = reject; }))
+      .mockResolvedValue(contextOf({ seq: 11 }));
+    const view = renderOpening();
+    const form = await screen.findByRole('form', { name: formName });
+    await waitFor(() => expect(repository.findOpeningContext).toHaveBeenCalledOnce());
+    view.rerender(openingPage(newerLedger));
+    await act(async () => fail(new Error('離線')));
+    await waitFor(() => expect(within(form).getByRole('button', { name: '確認開帳金額' })).toBeEnabled());
+    expect(repository.findOpeningContext).toHaveBeenCalledTimes(2);
+  });
+
   it('#797: the pre-send re-read never replaces a lookup made for newer ledger data', async () => {
     let finishRead!: (value: CloudDayVendorSnapshot) => void;
     repository.loadSnapshot
