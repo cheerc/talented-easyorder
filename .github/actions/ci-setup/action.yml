@@ -1,0 +1,19 @@
+# ci.yml 各平行工作共用的安裝步驟（呼叫前先 checkout）。composite 步驟不能設逾時，由呼叫端的工作逾時涵蓋。
+name: CI setup
+description: Node, Java (Firestore Emulator) and frontend dependencies
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: frontend/package-lock.json
+    - name: Setup Java (for Firestore Emulator)
+      uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: '21'
+    - run: npm ci
+      shell: bash
+      working-directory: frontend
