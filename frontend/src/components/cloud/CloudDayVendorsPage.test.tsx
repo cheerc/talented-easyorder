@@ -1969,13 +1969,18 @@ describe('CloudDayVendorsPage: opening also records the difference on the previo
   const unknown = (): CommandResult => ({ ok: false, error: { code: 'UNKNOWN_RESULT', message: 'unknown' } });
   const toastText = () => screen.getByTestId('toast').querySelector('.toast__text')?.textContent ?? null;
 
+  // One database object across rerenders: a new one is a new binding and resets the whole page.
+  const sameDb = {} as Firestore;
+  const openingPage = (ledger: CloudLedgerView) => (
+    <CloudDayVendorsPage
+      db={sameDb} leaseEpoch={4} identityKey="uid-a:4" ledger={ledger}
+      onLedgerChanged={onLedgerChanged} onNavigationStateChange={onNavigationStateChange}
+    />
+  );
+  const newerLedger = { ...readyLedger, snapshot: { ...readyLedger.snapshot, seq: 11 } } as CloudLedgerView;
+
   function renderOpening() {
-    return render(
-      <CloudDayVendorsPage
-        db={{} as Firestore} leaseEpoch={4} identityKey="uid-a:4" ledger={readyLedger}
-        onLedgerChanged={onLedgerChanged} onNavigationStateChange={onNavigationStateChange}
-      />,
-    );
+    return render(openingPage(readyLedger));
   }
 
   async function openingForm() {
@@ -2227,6 +2232,56 @@ describe('CloudDayVendorsPage: opening also records the difference on the previo
     });
     expect(repository.recordPostCloseEntry).toHaveBeenCalledOnce();
     await waitFor(() => expect(screen.queryByTestId('opening-chain-status')).not.toBeInTheDocument());
+  });
+
+  it('#797: after a reload the opening waits for that reload\'s lookup and then judges the difference with it', async () => {
+    repository.setOpeningCash.mockImplementationOnce(async () => ({
+      ok: false, error: { code: 'REVISION_CONFLICT', message: 'revision conflict' },
+    }));
+    renderOpening();
+    const firstForm = await typeAmount('1000');
+    fireEvent.click(within(firstForm).getByRole('button', { name: '確認開帳金額' }));
+    await screen.findByText(/操作未完成/);
+    let finishLookup!: (value: CloudOpeningContextLookup) => void;
+    repository.findOpeningContext.mockImplementation(() => new Promise<CloudOpeningContextLookup>(resolve => { finishLookup = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: '重新載入伺服器資料' }));
+    const form = await screen.findByRole('form', { name: formName });
+    fireEvent.change(within(form).getByRole('textbox', { name: /^開帳現金/ }), { target: { value: '1000' } });
+    expect(within(form).getByText(/正在確認上一個已關帳日/)).toBeInTheDocument();
+    expect(within(form).getByRole('button', { name: '確認開帳金額' })).toBeDisabled();
+    fireEvent.submit(form);
+    expect(repository.setOpeningCash).toHaveBeenCalledOnce();
+    await act(async () => finishLookup(withPrevious({ countedCash: 870 })));
+    expect(within(form).queryByText(/正在確認上一個已關帳日/)).not.toBeInTheDocument();
+    expect(within(form).getByRole('textbox', { name: /差額原因/ })).toBeInTheDocument();
+  });
+
+  it('#797: newer ledger data makes the earlier lookup not ready until it is read again', async () => {
+    const view = renderOpening();
+    const form = await openingForm();
+    repository.findOpeningContext.mockImplementation(() => new Promise<CloudOpeningContextLookup>(() => undefined));
+    view.rerender(openingPage(newerLedger));
+    expect(within(form).getByText(/正在確認上一個已關帳日/)).toBeInTheDocument();
+    expect(within(form).getByRole('button', { name: '確認開帳金額' })).toBeDisabled();
+  });
+
+  it('#797: the pre-send re-read never replaces a lookup made for newer ledger data', async () => {
+    let finishRead!: (value: CloudDayVendorSnapshot) => void;
+    repository.loadSnapshot
+      .mockResolvedValueOnce(snapshot())
+      .mockImplementationOnce(() => new Promise<CloudDayVendorSnapshot>(resolve => { finishRead = resolve; }));
+    const view = renderOpening();
+    const form = await checkAndSubmit();
+    await waitFor(() => expect(repository.loadSnapshot).toHaveBeenCalledTimes(2));
+    // The ledger moves while the chain is still reading; the newer lookup answers first, the chain's older context second.
+    repository.findOpeningContext
+      .mockResolvedValueOnce(withPrevious({ countedCash: 870 }))
+      .mockResolvedValueOnce(contextOf());
+    await act(async () => view.rerender(openingPage(newerLedger)));
+    await act(async () => finishRead(snapshot({ selectionDate: today, day: { ...snapshot().day!, revision: 4 } })));
+    expect(await screen.findByTestId('opening-post-close-stale')).toHaveTextContent('沒有送出');
+    expect(within(form).queryByText(/正在確認上一個已關帳日/)).not.toBeInTheDocument();
+    expect(within(form).getByText(/實點現金為 NT\$ 870/)).toBeInTheDocument();
   });
 
   it('checks the same opening command id and does not record again when the opening result is unknown', async () => {

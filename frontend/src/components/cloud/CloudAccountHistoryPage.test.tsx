@@ -292,6 +292,15 @@ describe('CloudAccountHistoryPage', () => {
     expect(candidates).not.toHaveTextContent('林小明');
   });
 
+  it('#799: picking the already selected account reads it again instead of staying on loading', async () => {
+    render(<CloudAccountHistoryPage db={{} as never} leaseEpoch={4} identityKey="operator-a:4:p799" initialStudentId={studentId} initialRange={range} />);
+    await screen.findByTestId('account-history-ready');
+    fireEvent.change(screen.getByRole('textbox', { name: '搜尋目前學生帳戶' }), { target: { value: '001' } });
+    fireEvent.click(screen.getByRole('button', { name: /林小明/ }));
+    expect(await screen.findByTestId('account-history-ready')).toBeInTheDocument();
+    expect(mocks.readAccountHistory).toHaveBeenCalledTimes(2);
+  });
+
   it('clears the account content and candidates after a read loses the lease', async () => {
     const navigation = vi.fn();
     render(<CloudAccountHistoryPage db={{} as never} leaseEpoch={4} identityKey="operator-a:4"
