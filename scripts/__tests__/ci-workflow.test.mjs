@@ -34,6 +34,14 @@ test('the split jobs run for every code change and stop when a newer push cancel
   }
 });
 
+test('no step in a split job can be switched off, which would leave the job successful', () => {
+  for (const name of workers) {
+    for (const step of stepsOf(jobs[name]).filter(s => !s.startsWith('name: Upload P05 cloud command Emulator diagnostics'))) {
+      assert.doesNotMatch(step, /(^|\n {8})if:/, `${name}: ${step.split('\n')[0]}`);
+    }
+  }
+});
+
 test('a hung job or test step ends by a timeout', () => {
   for (const [name, job] of Object.entries(jobs)) {
     const jobMinutes = Number(line(job, 'timeout-minutes'));
