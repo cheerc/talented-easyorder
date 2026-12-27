@@ -678,7 +678,7 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
     }
   });
 
-  test('serializes real cross-tab journal writes, rejects UUID collisions, and admits only one final capacity slot', async ({ page }) => {
+  test('keeps concurrent cross-tab writes and rejects a UUID collision or an over-capacity put once the other tab\'s write is visible', async ({ page }) => {
     const peer = await page.context().newPage();
     const driverUrl = 'http://127.0.0.1:4174';
     const driverApp = 'p13b2a-cross-tab-journal';
@@ -701,23 +701,32 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
       }, { appName: driverApp, projectId: driverProject });
     };
 
+    const putIn = (target: typeof page, identity: BrowserIdentity) => target.evaluate(async record => {
+      try {
+        await (window as unknown as { __p13b2BrowserJournal: BrowserJournal }).__p13b2BrowserJournal.put(record);
+        return 'written';
+      } catch (error) {
+        return error instanceof Error ? error.name : 'rejected';
+      }
+    }, identity);
+    const readAllIn = (target: typeof page) => target.evaluate(async () => (
+      (window as unknown as { __p13b2BrowserJournal: BrowserJournal }).__p13b2BrowserJournal.readAll()
+    ));
+    // A Web Lock can be granted before another tab's localStorage write arrives (#810), so wait for it.
+    const waitForPeerToSee = async (commandId: string, total: number) => {
+      await expect.poll(() => peer.evaluate(({ keyPrefix, id }) => ({
+        present: localStorage.getItem(`${keyPrefix}${id}`) !== null,
+        total: Object.keys(localStorage).filter(key => key.startsWith(keyPrefix)).length,
+      }), { keyPrefix: prefix, id: commandId })).toEqual({ present: true, total });
+    };
+
     try {
       await Promise.all([installJournal(page), installJournal(peer)]);
       await page.evaluate(() => localStorage.clear());
       const first = { commandId: 'b1111111-1111-4111-8111-111111111111', datasetId: 'dataset-a', uid: 'operator-a' };
       const second = { commandId: 'b2222222-2222-4222-8222-222222222222', datasetId: 'dataset-a', uid: 'operator-b' };
-      await Promise.all([
-        page.evaluate(async record => (
-          (window as unknown as { __p13b2BrowserJournal: BrowserJournal }).__p13b2BrowserJournal.put(record)
-        ), first),
-        peer.evaluate(async record => (
-          (window as unknown as { __p13b2BrowserJournal: BrowserJournal }).__p13b2BrowserJournal.put(record)
-        ), second),
-      ]);
-      const concurrent = await page.evaluate(async () => (
-        (window as unknown as { __p13b2BrowserJournal: BrowserJournal }).__p13b2BrowserJournal.readAll()
-      ));
-      expect(concurrent).toMatchObject({ total: 2, complete: true, records: [first, second] });
+      expect(await Promise.all([putIn(page, first), putIn(peer, second)])).toEqual(['written', 'written']);
+      await expect.poll(() => readAllIn(page)).toMatchObject({ total: 2, complete: true, records: [first, second] });
       const stored = await page.evaluate(keyPrefix => Object.keys(localStorage)
         .filter(key => key.startsWith(keyPrefix))
         .map(key => ({ key, raw: localStorage.getItem(key) })), prefix);
@@ -728,31 +737,12 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
 
       await page.evaluate(() => localStorage.clear());
       const collidingId = 'b3333333-3333-4333-8333-333333333333';
-      const collisions = await Promise.all([
-        page.evaluate(async record => {
-          try {
-            await (window as unknown as { __p13b2BrowserJournal: BrowserJournal }).__p13b2BrowserJournal.put(record);
-            return 'written';
-          } catch (error) {
-            return error instanceof Error ? error.name : 'rejected';
-          }
-        }, { commandId: collidingId, datasetId: 'dataset-a', uid: 'operator-a' }),
-        peer.evaluate(async record => {
-          try {
-            await (window as unknown as { __p13b2BrowserJournal: BrowserJournal }).__p13b2BrowserJournal.put(record);
-            return 'written';
-          } catch (error) {
-            return error instanceof Error ? error.name : 'rejected';
-          }
-        }, { commandId: collidingId, datasetId: 'dataset-b', uid: 'operator-b' }),
-      ]);
-      expect(collisions.filter(result => result === 'written')).toHaveLength(1);
-      expect(collisions.filter(result => result === 'PendingJournalUnavailableError')).toHaveLength(1);
-      const collisionSnapshot = await page.evaluate(async () => (
-        (window as unknown as { __p13b2BrowserJournal: BrowserJournal }).__p13b2BrowserJournal.readAll()
-      ));
-      expect(collisionSnapshot.total).toBe(1);
-      expect(collisionSnapshot.records[0]).toMatchObject({ commandId: collidingId });
+      const original = { commandId: collidingId, datasetId: 'dataset-a', uid: 'operator-a' };
+      expect(await putIn(page, original)).toBe('written');
+      await waitForPeerToSee(collidingId, 1);
+      expect(await putIn(peer, { commandId: collidingId, datasetId: 'dataset-b', uid: 'operator-b' }))
+        .toBe('PendingJournalUnavailableError');
+      expect(await readAllIn(page)).toMatchObject({ total: 1, records: [original] });
 
       await page.evaluate(() => localStorage.clear());
       await page.evaluate(({ keyPrefix, currentUid }) => {
@@ -763,31 +753,17 @@ test.describe('P13b2a pending command journal and recovery boundary', () => {
           }));
         }
       }, { keyPrefix: prefix, currentUid: 'operator-capacity' });
-      const lastWrites = await Promise.all([
-        page.evaluate(async record => {
-          try {
-            await (window as unknown as { __p13b2BrowserJournal: BrowserJournal }).__p13b2BrowserJournal.put(record);
-            return 'written';
-          } catch (error) {
-            return error instanceof Error ? `${error.name}: ${error.message}` : 'rejected';
-          }
-        }, { commandId: 'f1111111-1111-4111-8111-111111111111', datasetId: 'dataset-capacity', uid: 'operator-a' }),
-        peer.evaluate(async record => {
-          try {
-            await (window as unknown as { __p13b2BrowserJournal: BrowserJournal }).__p13b2BrowserJournal.put(record);
-            return 'written';
-          } catch (error) {
-            return error instanceof Error ? `${error.name}: ${error.message}` : 'rejected';
-          }
-        }, { commandId: 'f2222222-2222-4222-8222-222222222222', datasetId: 'dataset-capacity', uid: 'operator-b' }),
-      ]);
-      expect(lastWrites.filter(result => result === 'written'), JSON.stringify(lastWrites)).toHaveLength(1);
-      expect(lastWrites.filter(result => result.startsWith('PendingJournalUnavailableError')), JSON.stringify(lastWrites)).toHaveLength(1);
-      const full = await page.evaluate(async () => (
-        (window as unknown as { __p13b2BrowserJournal: BrowserJournal }).__p13b2BrowserJournal.readAll()
-      ));
+      const lastSlotId = 'f1111111-1111-4111-8111-111111111111';
+      expect(await putIn(page, { commandId: lastSlotId, datasetId: 'dataset-capacity', uid: 'operator-a' }))
+        .toBe('written');
+      await waitForPeerToSee(lastSlotId, 1000);
+      expect(await putIn(peer, {
+        commandId: 'f2222222-2222-4222-8222-222222222222', datasetId: 'dataset-capacity', uid: 'operator-b',
+      })).toBe('PendingJournalUnavailableError');
+      const full = await readAllIn(page);
       expect(full).toMatchObject({ total: 1000, complete: true });
-      expect(full.records.filter(record => record.commandId.startsWith('f'))).toHaveLength(1);
+      expect(full.records.filter(record => record.commandId.startsWith('f')).map(record => record.commandId))
+        .toEqual([lastSlotId]);
       expect(await page.evaluate(keyPrefix => Object.keys(localStorage).filter(key => key.startsWith(keyPrefix)).length, prefix)).toBe(1000);
     } finally {
       await peer.close();
