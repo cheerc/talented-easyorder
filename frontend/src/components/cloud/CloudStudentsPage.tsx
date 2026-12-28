@@ -24,6 +24,7 @@ import { formatAccountBalanceText } from './accountBalance';
 import { StudentDeleteDialog, type StudentDeleteBindings } from './StudentDeleteDialog';
 import { isValidDeleteReason } from './studentDeleteReason';
 import './CloudStudentsPage.css';
+import { isAuthorizationLoss, freezeValue } from './commandFlowText';
 
 export interface CloudStudentsPageProps {
   db: Firestore;
@@ -211,14 +212,7 @@ function smallestFreeStudentCode(students: readonly CloudStudentRecord[]): strin
 }
 
 function freezePreparedCommand(command: PreparedCommand): PreparedCommand {
-  const copy = JSON.parse(JSON.stringify(command)) as PreparedCommand;
-  const freeze = (value: unknown): void => {
-    if (!value || typeof value !== 'object' || Object.isFrozen(value)) return;
-    for (const child of Object.values(value as Record<string, unknown>)) freeze(child);
-    Object.freeze(value);
-  };
-  freeze(copy);
-  return copy;
+  return freezeValue(command);
 }
 
 function intentFor(command: PreparedCommand, leaseEpoch: number): CloudStudentCommandIntent {
@@ -356,16 +350,6 @@ function displayError(error: unknown): string {
   }
   if (error instanceof Error && error.message) return error.message;
   return '雲端操作無法完成，學生資料已清除。請重新載入後再試。';
-}
-
-function errorCode(error: unknown): string {
-  return error && typeof error === 'object' && 'code' in error
-    ? String((error as { code?: unknown }).code)
-    : '';
-}
-
-function isAuthorizationLoss(error: unknown): boolean {
-  return ['LEASE_LOST', 'UNAUTHORIZED', 'ACCESS_BUSY'].includes(errorCode(error));
 }
 
 function commandLabel(command: PreparedCommand): string {

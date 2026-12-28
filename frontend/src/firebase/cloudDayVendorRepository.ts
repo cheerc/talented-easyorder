@@ -35,11 +35,11 @@ import {
 } from './cloudDayCloseRepository';
 import type { CloudOpeningContextLookup } from '../domain/openingPostClose';
 import { accessLeasePath, dataHeadPath, dayPath } from './firestorePaths';
+import { UUID, validDate, timestampIso, taipeiDate, isVerifiedGoogleUser } from './documentFields';
 
 type Data = Record<string, unknown>;
 type CurrentUser = Pick<User, 'uid' | 'email' | 'emailVerified' | 'providerData'>;
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PAGE_SIZE = 200;
 const MAX_VENDOR_DOCUMENTS = 500;
 
@@ -236,12 +236,6 @@ function hasExactKeys(value: unknown, keys: string[]): value is Data {
   return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
 }
 
-function validDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
-
 function validVendorId(value: unknown): value is string {
   return typeof value === 'string' && value.length >= 1 && value.length <= 64 && !value.includes('/');
 }
@@ -249,20 +243,6 @@ function validVendorId(value: unknown): value is string {
 function integer(value: unknown, minimum = 0, maximum = Number.MAX_SAFE_INTEGER): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && !Object.is(value, -0)
     && value >= minimum && value <= maximum;
-}
-
-function timestampIso(value: unknown): string | null {
-  if (!(value instanceof Timestamp)) return null;
-  const date = value.toDate();
-  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
-}
-
-function taipeiDate(timestamp: Timestamp): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(timestamp.toDate());
-  const part = (type: string) => parts.find(value => value.type === type)?.value ?? '';
-  return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
 function currentUser(options: CloudDayVendorRepositoryOptions): CurrentUser | null {
@@ -326,8 +306,7 @@ function buildDayVendorCommand(intent: CloudDayVendorCommandIntent): CanonicalEn
 
 function requireGoogleUser(options: CloudDayVendorRepositoryOptions): CurrentUser {
   const user = currentUser(options);
-  if (!user?.uid || !user.email || user.emailVerified !== true
-    || !user.providerData.some(provider => provider.providerId === 'google.com')) {
+  if (!isVerifiedGoogleUser(user)) {
     throw new CloudDayVendorRepositoryError('UNAUTHORIZED', '需要已驗證的 Google 操作員身分');
   }
   return user;

@@ -40,6 +40,8 @@ import { LedgerUnclosedBanner } from './LedgerUnclosedBanner';
 import './CloudDayVendorsPage.css';
 import { operatorDisplayLabel, type OperatorSelf } from '../../domain/operatorDisplay';
 import { formatBusinessDate } from '../../utils/businessDate';
+import { validDate } from '../../firebase/documentFields';
+import { errorCode, isAuthorizationLoss, browserIsOnline, clientCommandId, freezeValue } from './commandFlowText';
 
 /** `key` names the request a result answers: day and server load of the page (#797). `seq` is the ledger data a failed request started with. */
 type PreviousClosedLookupView =
@@ -281,12 +283,6 @@ function clearFormDrafts(): FormDrafts {
   };
 }
 
-function errorCode(error: unknown): string {
-  return error && typeof error === 'object' && 'code' in error
-    ? String((error as { code?: unknown }).code)
-    : '';
-}
-
 function errorMessage(error: unknown): string {
   const code = errorCode(error);
   if (code === 'OFFLINE') return '目前無法連線到雲端，沒有顯示本機或不完整資料。請恢復連線後重新載入。';
@@ -305,24 +301,6 @@ function errorMessage(error: unknown): string {
   }
   if (error instanceof Error && error.message) return error.message;
   return '雲端操作無法完成。請重新載入伺服器資料後再試。';
-}
-
-function isAuthorizationLoss(error: unknown): boolean {
-  return ['LEASE_LOST', 'UNAUTHORIZED', 'ACCESS_BUSY'].includes(errorCode(error));
-}
-
-function clientCommandId(): string | null {
-  try {
-    return crypto.randomUUID();
-  } catch {
-    return null;
-  }
-}
-
-function isBusinessDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 function formatMoney(amount: number): string {
@@ -357,23 +335,8 @@ function commandDayId(command: PreparedCommand): string {
     : command.dayId;
 }
 
-function freezeValue<T>(input: T): T {
-  const copy = JSON.parse(JSON.stringify(input)) as T;
-  const freeze = (value: unknown): void => {
-    if (!value || typeof value !== 'object' || Object.isFrozen(value)) return;
-    for (const child of Object.values(value as Record<string, unknown>)) freeze(child);
-    Object.freeze(value);
-  };
-  freeze(copy);
-  return copy;
-}
-
 function freezePreparedCommand(command: PreparedCommand): PreparedCommand {
   return freezeValue(command);
-}
-
-function browserIsOnline(): boolean {
-  return typeof navigator !== 'undefined' && navigator.onLine === true;
 }
 
 function intentFor(command: PreparedCommand, leaseEpoch: number): CloudDayVendorCommandIntent {
@@ -1103,7 +1066,7 @@ export function CloudDayVendorsPage({
   const requestDateLoad = (value: string) => {
     const current = page.snapshot;
     if (page.recovery || !current) return;
-    if (!isBusinessDate(value) || value < current.goLiveDate) {
+    if (!validDate(value) || value < current.goLiveDate) {
       updatePage(previous => ({ ...previous, actionError: `營業日必須是 ${current.goLiveDate} 或之後的有效日期。` }));
       return;
     }

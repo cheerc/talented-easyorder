@@ -54,6 +54,7 @@ import {
   type CloudRecoveryReader,
   type RecoveryDocumentSnapshot,
 } from './cloudRecoveryReader';
+import { plainRecord, validDate, isVerifiedGoogleUser } from './documentFields';
 
 type Data = Record<string, unknown>;
 type CurrentUser = Pick<User, 'uid' | 'email' | 'emailVerified' | 'providerData'>;
@@ -189,12 +190,6 @@ function errorResult(code: CommandErrorCode, message: string): CommandResult {
 
 const LOCAL_STORAGE_UNAVAILABLE_MESSAGE = '尚未送出，無法安全保存確認編號；請重試本機儲存檢查，或改用紙本流程。';
 
-function plainRecord(value: unknown): value is Data {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 function hasExactKeys(value: unknown, keys: string[]): value is Data {
   if (!plainRecord(value)) return false;
   const actual = Object.keys(value).sort();
@@ -209,12 +204,6 @@ function sameStringList(left: unknown, right: unknown): boolean {
   return Array.isArray(left) && Array.isArray(right)
     && left.length === right.length
     && left.every((value, index) => value === right[index]);
-}
-
-function validDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 function decodeHead(value: unknown): Data {
@@ -371,8 +360,7 @@ function getCurrentUser(options: CloudCommandRepositoryOptions): CurrentUser | n
 }
 
 function requireVerifiedGoogle(user: CurrentUser | null): asserts user is CurrentUser {
-  if (!user || !user.uid || !user.email || user.emailVerified !== true
-    || !user.providerData.some(provider => provider.providerId === 'google.com')) {
+  if (!isVerifiedGoogleUser(user)) {
     throw new RejectCommand('UNAUTHORIZED', '需要已驗證的 Google 操作員身分');
   }
 }

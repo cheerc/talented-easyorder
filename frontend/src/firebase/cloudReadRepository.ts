@@ -50,6 +50,7 @@ import { decodeCloudOrderTransaction, reconcileDayTotals } from './cloudOrderRep
 import { decodeCloudStudentRecord, listCloudStudents, type CloudStudentRecord } from './cloudStudentRepository';
 import { decodeCloudDayRecord, type CloudDayRecord } from './cloudDayVendorRepository';
 import { accessLeasePath, dataHeadPath, dayPath, studentPath } from './firestorePaths';
+import { UUID, plainRecord, exactKeys, taipeiDate, isVerifiedGoogleUser } from './documentFields';
 
 type Data = Record<string, unknown>;
 type CurrentUser = Pick<User, 'uid' | 'email' | 'emailVerified' | 'providerData'>;
@@ -62,7 +63,6 @@ const MAX_AUDIT_COMMANDS = 100_000;
 const MIN_FIRESTORE_TIMESTAMP = new Timestamp(-62_135_596_800, 0);
 const MAX_FIRESTORE_TIMESTAMP = new Timestamp(253_402_300_799, 999_999_999);
 const MAX_POST_CLOSE_ENTRIES_PER_DAY = 20_000;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export type CloudReadErrorCode = CommandErrorCode
   | 'INCOMPLETE_SNAPSHOT'
@@ -131,12 +131,6 @@ interface PagedResult {
   count: number;
 }
 
-function plainRecord(value: unknown): value is Data {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 /** 畫面用的記錄名稱；不把 collection 名稱直接顯示給操作員。 */
 const COLLECTION_LABEL: Record<CloudReadPageEvent['collection'], string> = {
   transactions: '交易紀錄',
@@ -148,13 +142,6 @@ function assertServerConfirmed(snapshot: { metadata: { fromCache: boolean; hasPe
   if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
     throw new CloudReadRepositoryError('INCOMPLETE_SNAPSHOT', `${source}尚未由伺服器確認，無法作為完整報表；請重新載入`);
   }
-}
-
-function exactKeys(value: unknown, keys: readonly string[]): value is Data {
-  if (!plainRecord(value)) return false;
-  const expected = [...keys].sort();
-  const actual = Object.keys(value).sort();
-  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
 }
 
 function integer(value: unknown, minimum = 0, maximum = Number.MAX_SAFE_INTEGER): value is number {
@@ -177,8 +164,7 @@ function currentUser(options: CloudReadRepositoryOptions): CurrentUser | null {
 
 function requireGoogleUser(options: CloudReadRepositoryOptions): CurrentUser {
   const user = currentUser(options);
-  if (!user?.uid || !user.email || user.emailVerified !== true
-    || !user.providerData.some(provider => provider.providerId === 'google.com')) {
+  if (!isVerifiedGoogleUser(user)) {
     throw new CloudReadRepositoryError('UNAUTHORIZED', '需要已驗證的 Google 操作員身分');
   }
   return user;
@@ -195,14 +181,6 @@ function decodeHead(value: unknown): Head {
   }
   if (value.maintenance) throw new CloudReadRepositoryError('MAINTENANCE', '系統正在維護，暫停讀取雲端報表');
   return { datasetId: value.datasetId, sourceSeq: value.seq, goLiveDate: value.goLiveDate };
-}
-
-function taipeiDate(timestamp: Timestamp): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(timestamp.toDate());
-  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
-  return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
 function decodeLease(value: unknown, uid: string): Omit<ReadContext, 'head'> {

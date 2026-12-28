@@ -33,6 +33,7 @@ import { postCloseNet, type PostCloseEntry } from '../domain/postCloseEntries';
 import type { UnclosedDayKind } from '../domain/cloudDayState';
 import type { CloudOpeningContextLookup } from '../domain/openingPostClose';
 import { accessLeasePath, backfillDayPath, dataHeadPath, dayPath, postCloseEntriesCollectionPath, settlementPath } from './firestorePaths';
+import { plainRecord, validDate, taipeiDate, isVerifiedGoogleUser } from './documentFields';
 
 type Data = Record<string, unknown>;
 type CurrentUser = Pick<User, 'uid' | 'email' | 'emailVerified' | 'providerData'>;
@@ -274,12 +275,6 @@ export interface CloudDayCloseSnapshot {
   align: CloudDayCloseAlignLookupView | null;
 }
 
-function plainRecord(value: unknown): value is Data {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 function integer(value: unknown, minimum: number, maximum = 1_000_000_000): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && !Object.is(value, -0) && value >= minimum && value <= maximum;
 }
@@ -288,12 +283,6 @@ function assertServerConfirmed(snapshot: { metadata: { fromCache: boolean; hasPe
   if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
     throw new CloudDayCloseRepositoryError('INCOMPLETE_SNAPSHOT', `${source}尚未由伺服器確認，請重新載入日結`);
   }
-}
-
-function validDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 const TOTALS_KEYS = [
@@ -432,8 +421,7 @@ function assertAuthenticated(options: CloudCommandRepositoryOptions): CurrentUse
   } catch {
     user = null;
   }
-  if (!user || !user.uid || !user.email || user.emailVerified !== true
-    || !user.providerData.some(provider => provider.providerId === 'google.com')) {
+  if (!isVerifiedGoogleUser(user)) {
     throw new CloudDayCloseRepositoryError('UNAUTHORIZED', '需要已驗證的 Google 操作員身分');
   }
   return user;
@@ -468,14 +456,6 @@ async function readHeadSeq(db: Firestore): Promise<{ seq: number; datasetId: str
   if (value.maintenance === true) throw new CloudDayCloseRepositoryError('MAINTENANCE', '系統正在維護，暫停讀取日結');
   if (!validDate(value.goLiveDate)) throw new CloudDayCloseRepositoryError('UNSUPPORTED_SCHEMA', '雲端資料狀態缺少系統啟用日期，請停止操作並聯絡維護者');
   return { seq: value.seq, datasetId: value.datasetId, goLiveDate: value.goLiveDate };
-}
-
-function taipeiDate(timestamp: Timestamp): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(timestamp.toDate());
-  const part = (type: string) => parts.find(value => value.type === type)?.value ?? '';
-  return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
 async function readLeaseDate(db: Firestore, user: CurrentUser): Promise<string> {

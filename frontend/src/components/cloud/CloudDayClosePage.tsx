@@ -34,6 +34,8 @@ import { DataUpdatedNotice } from './DataUpdatedNotice';
 import './CloudDayClosePage.css';
 import { operatorDisplayLabel, type OperatorSelf } from '../../domain/operatorDisplay';
 import { formatBusinessDate } from '../../utils/businessDate';
+import { validDate } from '../../firebase/documentFields';
+import { errorCode, isAuthorizationLoss, browserIsOnline, clientCommandId, freezeValue } from './commandFlowText';
 
 export interface CloudDayClosePageProps {
   db: Firestore;
@@ -206,12 +208,6 @@ function initialPageState(scopeKey: string): PageState {
   };
 }
 
-function errorCode(error: unknown): string {
-  return error && typeof error === 'object' && 'code' in error
-    ? String((error as { code?: unknown }).code)
-    : '';
-}
-
 function errorMessage(error: unknown): string {
   const code = errorCode(error);
   if (code === 'OFFLINE') return '目前無法連線到雲端，沒有顯示本機或不完整資料。請恢復連線後重新載入。';
@@ -231,24 +227,6 @@ function errorMessage(error: unknown): string {
     if (typeof message === 'string' && message) return message;
   }
   return '雲端操作無法完成。請重新載入伺服器資料後再試。';
-}
-
-function isAuthorizationLoss(error: unknown): boolean {
-  return ['LEASE_LOST', 'UNAUTHORIZED', 'ACCESS_BUSY'].includes(errorCode(error));
-}
-
-function clientCommandId(): string | null {
-  try {
-    return crypto.randomUUID();
-  } catch {
-    return null;
-  }
-}
-
-function isBusinessDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 function sameOpeningMismatch(a: OpeningMismatchAnomaly, b: OpeningMismatchAnomaly): boolean {
@@ -318,21 +296,6 @@ function nextBackfillStep(
     return { kind: 'backfill-opening', commandId, dayId, expectedDayRevision: day.revision, openingCash: plan.openingCash, reason: plan.openingReason };
   }
   return { kind: 'start-backfill', commandId, dayId, expectedDayRevision: day.revision, reason: plan.reason };
-}
-
-function freezeValue<T>(input: T): T {
-  const copy = JSON.parse(JSON.stringify(input)) as T;
-  const freeze = (value: unknown): void => {
-    if (!value || typeof value !== 'object' || Object.isFrozen(value)) return;
-    for (const child of Object.values(value as Record<string, unknown>)) freeze(child);
-    Object.freeze(value);
-  };
-  freeze(copy);
-  return copy;
-}
-
-function browserIsOnline(): boolean {
-  return typeof navigator !== 'undefined' && navigator.onLine === true;
 }
 
 /** The repository's guard rejection means nothing was written; matched by name so the page needs no class import. */
@@ -1209,7 +1172,7 @@ export function CloudDayClosePage({
     const snapshot = current.snapshot;
     const meta = snapshot ? snapshot.overview : dateMeta;
     if (current.recovery || operationRef.current || showingStale || !meta || (!snapshot && !current.loading)) return;
-    if (!isBusinessDate(value) || value < meta.goLiveDate) {
+    if (!validDate(value) || value < meta.goLiveDate) {
       updatePage(previous => ({ ...previous, actionError: `日期必須是 ${meta.goLiveDate} 或之後的有效日期。` }));
       return;
     }

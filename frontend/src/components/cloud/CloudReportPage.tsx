@@ -41,6 +41,7 @@ import { seqWithOwnReceipts, useOwnReceiptSeqs } from './ownReceiptSeqs';
 import './CloudReportPage.css';
 import { operatorDisplayLabel, type OperatorSelf } from '../../domain/operatorDisplay';
 import { formatBusinessDate } from '../../utils/businessDate';
+import { isAuthorizationLoss, browserIsOnline } from './commandFlowText';
 
 export interface CloudReportPageProps {
   db: Firestore;
@@ -146,14 +147,6 @@ function storeRecoveryIdentity(
 
 function removeRecoveryAction(action: Pick<RecoverableAction, 'id' | 'scopeKey'>): void {
   if (actionRecoveryRegistry.get(action.scopeKey)?.id === action.id) actionRecoveryRegistry.delete(action.scopeKey);
-}
-
-function browserIsOnline(): boolean {
-  return typeof navigator !== 'undefined' && navigator.onLine === true;
-}
-
-function isAuthorizationLoss(error: unknown): boolean {
-  return ['LEASE_LOST', 'UNAUTHORIZED', 'ACCESS_BUSY'].includes(errorCode(error) ?? '');
 }
 
 function queryFailureMessage(error: unknown): string {

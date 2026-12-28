@@ -32,11 +32,10 @@ import { listCloudBackfillingDays, readCloudBackfillDay, type CloudBackfillDay }
 import { accessLeasePath, dataHeadPath, dayPath, studentPath, transactionPath } from './firestorePaths';
 import type { CloudRecoveryReader } from './cloudRecoveryReader';
 import type { PendingCommandIdentity } from './cloudPendingJournal';
+import { UUID, exactKeys, validDate, timestampIso, taipeiDate, isVerifiedGoogleUser } from './documentFields';
 
-type Data = Record<string, unknown>;
 type CurrentUser = Pick<User, 'uid' | 'email' | 'emailVerified' | 'providerData'>;
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PAGE_SIZE = 200;
 /** The complete-read bound of one business day; anything larger fails closed instead of showing a partial day. */
 const MAX_DAY_TRANSACTIONS = 2_000;
@@ -177,46 +176,13 @@ export type CloudTransactionMutationInput = {
   | { kind: 'Undo'; payload: { targetCommandId: string; reason: string } }
 );
 
-function plainRecord(value: unknown): value is Data {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-function exactKeys(value: unknown, keys: string[]): value is Data {
-  if (!plainRecord(value)) return false;
-  const expected = [...keys].sort();
-  const actual = Object.keys(value).sort();
-  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
-}
-
 function integer(value: unknown, minimum: number, maximum: number): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && !Object.is(value, -0)
     && value >= minimum && value <= maximum;
 }
 
-function validDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
-
 function validDocumentId(value: unknown): value is string {
   return typeof value === 'string' && value.length >= 1 && value.length <= 64 && !value.includes('/');
-}
-
-function timestampIso(value: unknown): string | null {
-  if (!(value instanceof Timestamp)) return null;
-  const date = value.toDate();
-  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
-}
-
-function taipeiDate(timestamp: Timestamp): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(timestamp.toDate());
-  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
-  return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
 function currentUser(options: CloudOrderRepositoryOptions): CurrentUser | null {
@@ -230,8 +196,7 @@ function currentUser(options: CloudOrderRepositoryOptions): CurrentUser | null {
 
 function requireGoogleUser(options: CloudOrderRepositoryOptions): CurrentUser {
   const user = currentUser(options);
-  if (!user?.uid || !user.email || user.emailVerified !== true
-    || !user.providerData.some(provider => provider.providerId === 'google.com')) {
+  if (!isVerifiedGoogleUser(user)) {
     throw new CloudOrderRepositoryError('UNAUTHORIZED', '需要已驗證的 Google 操作員身分');
   }
   return user;
