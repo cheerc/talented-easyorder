@@ -1279,7 +1279,6 @@ const forgedEntries: Array<[string, ForgedEntry]> = [
   ['date before the student opening date (payment)', beforeOpening('payment')],
   ['date before go-live (order)', beforeGoLive()],
   ['date before go-live (payment)', beforeGoLive('payment')],
-  // No impossible-date row: the Rules accept 2026-02-30 today (#802).
   ['unmarked future business date', {
     day: shiftDate(today, 1),
     state: async broken => {
@@ -1744,6 +1743,50 @@ describeWithEmulator('P05 production command repository and Rules', () => {
     const artifacts = await rawOrderArtifacts(orderInput('deeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'p05-invalid-amount'));
     artifacts.command.payload.paidAmount = paidAmount;
     await expectRawBatchDeniedUnchanged(authedDb(operatorA), artifacts);
+  });
+
+  /** A raw SDK EnsureDay, so that the date reaches the Rules without the client schema refusing it first. */
+  async function rawEnsureDayBatch(db: Firestore, date: string) {
+    const commandId = 'eda7eeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const head = await withAdmin(async admin => (await getDoc(doc(admin, 'system/dataHead'))).data() as RawMap);
+    const headAfter = { ...head, seq: 1, lastCommandId: commandId, updatedAt: serverTimestamp() };
+    const day = {
+      status: 'open', revision: 1, menu: null, openingCash: null, openedBy: null, openedAt: null,
+      totals: {
+        activeTransactionCount: 0, bentoCount: 0, otherMealCount: 0, mealTotal: 0,
+        retainedReceipts: 0, cashierIncome: 0, cashierExpense: 0, accountRefunds: 0,
+      },
+      lastSettlementRevision: 0, lastCommandId: commandId, updatedAt: serverTimestamp(),
+    };
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'system/dataHead'), headAfter);
+    batch.set(doc(db, `days/${date}`), day);
+    batch.set(doc(db, `commands/${commandId}`), {
+      commandId, kind: 'EnsureDay', seq: 1, leaseEpoch: 1,
+      actor: { uid: operatorA.uid, email: operatorA.email }, committedAt: serverTimestamp(),
+      businessDate: date, studentId: null, targets: { dayId: date }, expectedRevisions: { day: 0 },
+      before: { head, day: null }, after: { head: headAfter, day }, reason: null,
+      cashEffect: { before: 0, after: 0, delta: 0, reasonKind: 'none', refundAmount: 0 },
+      payload: { businessDate: date }, inputFingerprint: 'e'.repeat(64),
+    });
+    return batch;
+  }
+
+  it.each([
+    '2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30', '2027-06-30', '2027-09-30', '2027-11-30',
+    '2027-12-31', '2028-02-29', '2096-02-29', '2400-02-29',
+  ])('P05.38: raw SDK EnsureDay accepts the existing date %s', async date => {
+    await seedBase();
+    await assertSucceeds((await rawEnsureDayBatch(authedDb(operatorA), date)).commit());
+  });
+
+  it.each([
+    '2027-02-29', '2028-02-30', '2027-02-31', '2100-02-29', '2027-04-31', '2027-06-31', '2027-09-31',
+    '2027-11-31', '2027-01-32', '2027-01-00', '2027-00-10', '2027-13-01',
+  ])('P05.39: raw SDK EnsureDay refuses the non-existent date %s', async date => {
+    await seedBase();
+    await assertFails((await rawEnsureDayBatch(authedDb(operatorA), date)).commit());
+    expect((await withAdmin(db => getDoc(doc(db, `days/${date}`)))).exists()).toBe(false);
   });
 
   it.each(forgedEntries)('P05.37: raw SDK entry with a forged %s is denied, and the unforged one commits', async (_label, entry) => {
