@@ -27,13 +27,13 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { User } from 'firebase/auth';
 import { ALL_COMMAND_KINDS } from '../../domain/cloudCommands';
 import { fingerprintCommandInput, normalizeEnabledCommandInput } from '../../domain/cloudCommandSchema';
 import { CloudCommandReadError, createCloudCommandRepository } from '../cloudCommandRepository';
 import { listCloudStudents } from '../cloudStudentRepository';
 import { createInitialFirestoreCleaner } from './helpers/clearInitialFirestore';
 import { plainMessage } from './helpers/plainMessage';
+import { adminRunner, fakeCurrentUser, googleDbFor, shiftDate } from './helpers/emulatorSetup';
 
 declare const process: { env: Record<string, string | undefined>; cwd: () => string };
 
@@ -46,12 +46,6 @@ const rulesPath = path.resolve(process.env.EASYORDER_TEST_RULES_PATH ?? defaultR
 const today = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
 }).format(new Date());
-
-function shiftDate(date: string, offset: number): string {
-  const shifted = new Date(`${date}T00:00:00.000Z`);
-  shifted.setUTCDate(shifted.getUTCDate() + offset);
-  return shifted.toISOString().slice(0, 10);
-}
 
 const operatorA = { uid: 'p05-operator-a', email: 'p05-a@example.test', displayName: 'Synthetic A', active: true };
 const operatorB = { uid: 'p05-operator-b', email: 'p05-b@example.test', displayName: 'Synthetic B', active: true };
@@ -81,6 +75,8 @@ const menu = {
 
 let env: RulesTestEnvironment;
 let clearP05Firestore: (() => Promise<void>) | undefined;
+const withAdmin = adminRunner(() => env);
+const authedDb = googleDbFor(() => env);
 
 describe('P05 first Firestore Emulator cleanup', () => {
   it('retries one initial HTTP 500 UNKNOWN cleanup and then continues', async () => {
@@ -180,31 +176,6 @@ describe('P05 first Firestore Emulator cleanup', () => {
     expect(body).toHaveBeenCalledTimes(1);
   });
 });
-
-async function withAdmin<T>(callback: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => {
-    result = await callback(context.firestore() as unknown as Firestore);
-  });
-  return result;
-}
-
-function fakeCurrentUser(operator: typeof operatorA) {
-  return {
-    uid: operator.uid,
-    email: operator.email,
-    emailVerified: true,
-    providerData: [{ providerId: 'google.com' }],
-  } as unknown as User;
-}
-
-function authedDb(operator: typeof operatorA) {
-  return env.authenticatedContext(operator.uid, {
-    email: operator.email,
-    email_verified: true,
-    firebase: { sign_in_provider: 'google.com' },
-  }).firestore() as unknown as Firestore;
-}
 
 function repository(operator: typeof operatorA) {
   return createCloudCommandRepository(authedDb(operator), { currentUser: () => fakeCurrentUser(operator) });

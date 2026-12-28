@@ -21,6 +21,7 @@ import { createCloudReadRepository } from '../cloudReadRepository';
 import { createCloudOrderRepository } from '../cloudOrderRepository';
 import { createCloudReportActionRepository } from '../cloudReportActionRepository';
 import { plainMessage } from './helpers/plainMessage';
+import { adminRunner, shiftDate } from './helpers/emulatorSetup';
 
 declare const process: { env: Record<string, string | undefined>; cwd: () => string };
 
@@ -43,6 +44,7 @@ let env: RulesTestEnvironment;
 let today = '';
 let prior = '';
 let goLiveDate = '';
+const withAdmin = adminRunner(() => env);
 
 function taipeiDate(value: Date): string {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -50,20 +52,6 @@ function taipeiDate(value: Date): string {
   }).formatToParts(value);
   const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
   return `${part('year')}-${part('month')}-${part('day')}`;
-}
-
-function shiftDate(date: string, offset: number): string {
-  const shifted = new Date(`${date}T00:00:00.000Z`);
-  shifted.setUTCDate(shifted.getUTCDate() + offset);
-  return shifted.toISOString().slice(0, 10);
-}
-
-async function withAdmin<T>(callback: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => {
-    result = await callback(context.firestore() as unknown as Firestore);
-  });
-  return result;
 }
 
 function fakeCurrentUser() {

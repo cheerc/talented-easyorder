@@ -22,6 +22,7 @@ import { listCloudStudents } from '../cloudStudentRepository';
 import { buildKindSteps, today, type KindScenarioDeps } from './helpers/kindScenario';
 import { meter, type MeterReport } from './helpers/firestoreMeter';
 import { R02_LEASE_EPOCH, R02_OPERATOR, operatorUser, seedEmptySource, shiftDay, uuid } from './helpers/r02Scenario';
+import { adminRunner, googleDbFor } from './helpers/emulatorSetup';
 
 /**
  * P16d: what every operation costs in Firestore reads and writes, measured at the SDK boundary on the real Rules and the real
@@ -65,18 +66,10 @@ let env: RulesTestEnvironment;
 let app: Firestore;
 let epoch = R02_LEASE_EPOCH;
 let nextId = 20_000;
+const admin = adminRunner(() => env);
+const dbFor = googleDbFor(() => env);
 const id = () => uuid(++nextId);
 
-function dbFor(identity: { uid: string; email: string }): Firestore {
-  return env.authenticatedContext(identity.uid, {
-    email: identity.email, email_verified: true, firebase: { sign_in_provider: 'google.com' },
-  }).firestore() as unknown as Firestore;
-}
-async function admin<T>(run: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => { result = await run(context.firestore() as unknown as Firestore); });
-  return result;
-}
 const adminData = (path: string) => admin(async db => (await getDoc(doc(db, path))).data());
 const adminCount = (path: string, ...constraints: Array<[string, '==', string | null]>) => admin(async db => (
   await getDocs(query(collection(db, path), ...constraints.map(([field, op, value]) => where(field, op, value))))).size);

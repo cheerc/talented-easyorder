@@ -30,6 +30,7 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { adminRunner } from './helpers/emulatorSetup';
 
 declare const process: { env: Record<string, string | undefined>; cwd: () => string };
 
@@ -115,6 +116,7 @@ const TX_OTHER = '88e6c98d-8334-5863-9835-b4149d3362d1';
 const FINGERPRINT_A = '5bbe5b2a7bc13988e948ea6238f0e792cdd5775ee5caf207f55c7e83132bd1fe';
 
 let env: RulesTestEnvironment;
+const admin = adminRunner(() => env);
 
 function staffDb(
   user: { uid: string; email: string },
@@ -140,14 +142,6 @@ function deviceDb(
 
 function anonymousDb(): Firestore {
   return env.unauthenticatedContext().firestore() as unknown as Firestore;
-}
-
-async function admin<T>(run: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => {
-    result = await run(context.firestore() as unknown as Firestore);
-  });
-  return result;
 }
 
 async function seedBase(): Promise<void> {

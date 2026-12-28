@@ -20,6 +20,7 @@ import {
 } from './helpers/kindScenario';
 import { R02_LEASE_EPOCH, R02_OPERATOR, operatorUser, seedEmptySource, uuid } from './helpers/r02Scenario';
 import { COLLECTION_MATRIX, KIND_MATRIX, MUTATIONS, type CollectionMatrixEntry, type MutationId, type Readers } from './rulesMatrix';
+import { adminRunner } from './helpers/emulatorSetup';
 
 /**
  * P16b: the allow / deny matrix of the real `firestore.rules` for all 28 command kinds (plan R4–R6), plus a read and bare
@@ -56,6 +57,7 @@ const FACE_EVENT_ID = 'e16b0001-0001-4001-8001-000000000001';
 
 let env: RulesTestEnvironment;
 let nextId = 5000;
+const admin = adminRunner(() => env);
 const id = () => uuid(++nextId);
 
 const sdk: BatchSdk = {
@@ -72,11 +74,6 @@ function dbFor(identity: Identity, over: { emailVerified?: boolean; provider?: s
 }
 const anonymousDb = () => env.unauthenticatedContext().firestore() as unknown as Firestore;
 
-async function admin<T>(run: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => { result = await run(context.firestore() as unknown as Firestore); });
-  return result;
-}
 const adminData = (path: string) => admin(async db => (await getDoc(doc(db, path))).data());
 const adminExists = (path: string) => admin(async db => (await getDoc(doc(db, path))).exists());
 const adminList = (path: string) => admin(async db => (await getDocs(collection(db, path))).docs.map(item => item.id));

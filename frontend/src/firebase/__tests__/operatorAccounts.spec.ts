@@ -31,6 +31,7 @@ import {
   listOperatorInvites,
   listOperators,
 } from '../operatorAccountRepository';
+import { adminRunner } from './helpers/emulatorSetup';
 
 /**
  * 帳號頁（spec §4.1）：`operators/{uid}` 與 `operatorInvites/{email}` 的 Rules，以及 repository 入口，
@@ -59,6 +60,7 @@ const STRANGER = { uid: 'acct-stranger', email: 'acct-stranger@example.test', di
 const EPOCH = 3;
 
 let env: RulesTestEnvironment;
+const admin = adminRunner(() => env);
 
 function googleDb(user: { uid: string; email: string }, claims: { emailVerified?: boolean; provider?: string } = {}): Firestore {
   return env.authenticatedContext(user.uid, {
@@ -66,14 +68,6 @@ function googleDb(user: { uid: string; email: string }, claims: { emailVerified?
     email_verified: claims.emailVerified ?? true,
     firebase: { sign_in_provider: (claims.provider ?? 'google.com') as 'google.com' },
   }).firestore() as unknown as Firestore;
-}
-
-async function admin<T>(run: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => {
-    result = await run(context.firestore() as unknown as Firestore);
-  });
-  return result;
 }
 
 async function exists(docPath: string): Promise<boolean> {

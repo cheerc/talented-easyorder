@@ -13,6 +13,7 @@ import { createCloudReadRepository } from '../cloudReadRepository';
 import { meter } from './helpers/firestoreMeter';
 import { today } from './helpers/kindScenario';
 import { R02_LEASE_EPOCH, R02_OPERATOR, operatorUser, seedEmptySource, shiftDay, uuid } from './helpers/r02Scenario';
+import { adminRunner, googleDbFor } from './helpers/emulatorSetup';
 
 /**
  * P16e history scale (plan P16e item 1; run locally with `npm run capacity:history`, not in CI: it writes thousands of commands).
@@ -58,19 +59,11 @@ const historyDay = shiftDay(today, -DAYS - 5);
 let env: RulesTestEnvironment;
 let app: Firestore;
 let nextId = 50_000;
+const admin = adminRunner(() => env);
+const dbFor = googleDbFor(() => env);
 const id = () => uuid(++nextId);
 const epoch = R02_LEASE_EPOCH;
 
-function dbFor(identity: { uid: string; email: string }): Firestore {
-  return env.authenticatedContext(identity.uid, {
-    email: identity.email, email_verified: true, firebase: { sign_in_provider: 'google.com' },
-  }).firestore() as unknown as Firestore;
-}
-async function admin<T>(run: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => { result = await run(context.firestore() as unknown as Firestore); });
-  return result;
-}
 const read = async (path: string) => (await admin(async db => (await getDoc(doc(db, path))).data())) as Record<string, number & string>;
 const countOf = (path: string) => admin(async db => (await getDocs(collection(db, path))).size);
 

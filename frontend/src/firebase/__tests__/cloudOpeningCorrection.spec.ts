@@ -8,7 +8,6 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import type { User } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -21,9 +20,9 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { CommandResult } from '../../domain/cloudCommands';
 import { fingerprintCommandInput, normalizeEnabledCommandInput } from '../../domain/cloudCommandSchema';
 import { createCloudStudentRepository, type CorrectCloudOpeningInput } from '../cloudStudentRepository';
+import { adminRunner, fakeCurrentUser, googleDbFor, ok, shiftDate, taipeiDate, uuid } from './helpers/emulatorSetup';
 
 declare const process: { env: Record<string, string | undefined>; cwd: () => string };
 
@@ -43,41 +42,11 @@ const seedCommandId = '00000000-0000-4000-8000-00000000000b';
 let env: RulesTestEnvironment;
 let today = '';
 let openingDate = '';
+const withAdmin = adminRunner(() => env);
+const authedDb = googleDbFor(() => env);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw Firestore maps vary by attack case
 type RawMap = Record<string, any>;
-
-function taipeiDate(value: Date): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(value);
-}
-
-function shiftDate(date: string, offset: number): string {
-  const shifted = new Date(`${date}T00:00:00.000Z`);
-  shifted.setUTCDate(shifted.getUTCDate() + offset);
-  return shifted.toISOString().slice(0, 10);
-}
-
-async function withAdmin<T>(callback: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => {
-    result = await callback(context.firestore() as unknown as Firestore);
-  });
-  return result;
-}
-
-function fakeCurrentUser(operator: typeof operatorA) {
-  return {
-    uid: operator.uid, email: operator.email, emailVerified: true, providerData: [{ providerId: 'google.com' }],
-  } as unknown as User;
-}
-
-function authedDb(operator: { uid: string; email: string }): Firestore {
-  return env.authenticatedContext(operator.uid, {
-    email: operator.email, email_verified: true, firebase: { sign_in_provider: 'google.com' },
-  }).firestore() as unknown as Firestore;
-}
 
 function repository(operator: typeof operatorA = operatorA) {
   return createCloudStudentRepository(authedDb(operator), { currentUser: () => fakeCurrentUser(operator) });
@@ -132,17 +101,6 @@ async function seed(options: { day?: 'open' | 'closed' | 'reopened' | 'missing' 
     const day = options.day ?? 'open';
     if (day !== 'missing') await setDoc(doc(db, `days/${openingDate}`), dayDoc(openingDate, day));
   });
-}
-
-let idCounter = 0;
-function uuid(): string {
-  idCounter += 1;
-  return `${crypto.randomUUID().slice(0, 24)}${idCounter.toString(16).padStart(12, '0')}`;
-}
-
-function ok(result: CommandResult): { commandId: string; seq: number } {
-  if (!result.ok) throw new Error(`expected success, got ${result.error.code}: ${result.error.message}`);
-  return result.receipt;
 }
 
 async function read(pathName: string): Promise<RawMap | undefined> {
