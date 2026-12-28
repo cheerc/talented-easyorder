@@ -736,6 +736,31 @@ describe('CloudReportPage', () => {
     expect(screen.getByRole('button', { name: '匯出原始交易 CSV' })).toBeEnabled();
   });
 
+  it.each(['匯出原始交易 CSV', '匯出合併交易 CSV'])('%s appends each account\'s student number, blank for the cashier', async button => {
+    const { buildCloudMergedTransactions } = await import('../../domain/cloudLedgerReport');
+    const order = report.transactions[0]!;
+    const cashier = {
+      ...order, transactionId: 'transaction-cashier', studentId: '__cashier__', studentNameSnapshot: '櫃台',
+      type: 'expense' as const, mealKind: null, createdSeq: 11, sourceSeq: 11,
+    };
+    const transactions = [order, cashier];
+    mocks.readReport.mockResolvedValue({
+      ...report, transactions, mergedTransactions: buildCloudMergedTransactions(transactions),
+    });
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:student-code');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    render(<CloudReportPage db={{} as never} leaseEpoch={4} identityKey={`operator-a:4:student-code-${button}`} />);
+    await screen.findByTestId('report-ready');
+
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+    const [header, ...rows] = (await (createObjectURL.mock.calls[0]![0] as Blob).text()).split('\n');
+    expect(header!.split(',').at(-1)).toBe('student_code');
+    expect(rows.find(row => row.includes('"student-a"'))).toMatch(/,"001"$/);
+    expect(rows.find(row => row.includes('"__cashier__"'))).toMatch(/,""$/);
+  });
+
   // #600 (CheerC 2026-11-03): the P13d2 paper number is removed; a former `紙本X：` prefix is ordinary note text.
   describe('former paper-number notes (#600)', () => {
     const base = report.transactions[0]!;

@@ -4,6 +4,7 @@ import type {
   CloudReportDay,
   CloudReportPostCloseEntry,
   CloudReportSettlement,
+  CloudReportStudent,
   CloudReportTransaction,
 } from './cloudLedgerReport';
 
@@ -61,6 +62,7 @@ export const CLOUD_TRANSACTION_CSV_COLUMNS = [
   'source_seq',
   'source_transaction_ids',
   'balance_applicability',
+  'student_code',
 ] as const;
 
 export const CLOUD_SETTLEMENT_CSV_COLUMNS = [
@@ -108,9 +110,12 @@ function optionalNumber(value: number | undefined): CloudCsvCell {
   return value === undefined ? text('') : numeric(value);
 }
 
+/** student_code is the account's number when the report was read; rows of the cashier have none. */
 export function buildCloudTransactionCsvRows(
   transactions: readonly (CloudReportTransaction | CloudMergedTransaction)[],
+  students: readonly CloudReportStudent[],
 ): CloudCsvCell[][] {
+  const codeById = new Map(students.map(student => [student.studentId, student.studentCode]));
   return transactions.map(transaction => {
     const merged = 'kind' in transaction;
     const orderActive = transaction.status === 'active' && transaction.type === 'order';
@@ -150,6 +155,7 @@ export function buildCloudTransactionCsvRows(
     numeric(transaction.sourceSeq),
     text(JSON.stringify(transactionIds)),
     text(transaction.balanceApplicability ?? (transaction.studentId === '__cashier__' ? 'not-applicable' : 'unavailable')),
+    text(codeById.get(transaction.studentId) ?? ''),
     ];
   });
 }
@@ -196,12 +202,16 @@ export function buildCloudAuditCsvRows(rows: readonly CloudAuditRow[], sourceSeq
   ]);
 }
 
-export function buildCloudTransactionCsv(transactions: readonly CloudReportTransaction[]): string {
-  return serializeCloudCsv(CLOUD_TRANSACTION_CSV_COLUMNS, buildCloudTransactionCsvRows(transactions));
+export function buildCloudTransactionCsv(
+  transactions: readonly CloudReportTransaction[], students: readonly CloudReportStudent[],
+): string {
+  return serializeCloudCsv(CLOUD_TRANSACTION_CSV_COLUMNS, buildCloudTransactionCsvRows(transactions, students));
 }
 
-export function buildCloudMergedTransactionCsv(transactions: readonly CloudMergedTransaction[]): string {
-  return serializeCloudCsv(CLOUD_TRANSACTION_CSV_COLUMNS, buildCloudTransactionCsvRows(transactions));
+export function buildCloudMergedTransactionCsv(
+  transactions: readonly CloudMergedTransaction[], students: readonly CloudReportStudent[],
+): string {
+  return serializeCloudCsv(CLOUD_TRANSACTION_CSV_COLUMNS, buildCloudTransactionCsvRows(transactions, students));
 }
 
 export function buildCloudSettlementCsv(settlements: readonly CloudReportSettlement[], days: readonly CloudReportDay[]): string {

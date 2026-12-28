@@ -217,8 +217,8 @@ function sameEnvelope(report: CloudLedgerReport, audit: CloudAuditRangeSnapshot,
 
 function csvFor(type: RecordCloudExportInput['exportType'], snapshot: Snapshot, audit: CloudAuditRangeSnapshot | null): string {
   switch (type) {
-    case 'transactions-original': return buildCloudTransactionCsv(snapshot.report.transactions);
-    case 'transactions-merged': return buildCloudMergedTransactionCsv(snapshot.report.mergedTransactions);
+    case 'transactions-original': return buildCloudTransactionCsv(snapshot.report.transactions, snapshot.report.students);
+    case 'transactions-merged': return buildCloudMergedTransactionCsv(snapshot.report.mergedTransactions, snapshot.report.students);
     case 'settlements': return buildCloudSettlementCsv(snapshot.report.settlements, snapshot.report.days);
     case 'post-close-entries': return buildCloudPostCloseCsv(snapshot.report.postCloseEntries, snapshot.report.sourceSeq);
     case 'audit': return buildCloudAuditCsv(audit?.rows ?? [], audit?.sourceSeq ?? snapshot.report.sourceSeq);

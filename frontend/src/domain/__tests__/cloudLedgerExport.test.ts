@@ -65,7 +65,8 @@ describe('serializeCloudCsv', () => {
       revision: 1, lastCommandId: '00000000-0000-4000-8000-000000000001', updatedAt: '2026-10-18T04:00:00.000Z',
       backfilled: true, sourceSeq: 9, afterBalance: -8,
     };
-    const [row] = buildCloudTransactionCsvRows([transaction]);
+    const students = [{ studentId: transaction.studentId, studentCode: '007', displayName: '001', aliases: [], status: 'active' as const }];
+    const [row] = buildCloudTransactionCsvRows([transaction], students);
     expect(CLOUD_TRANSACTION_CSV_COLUMNS.slice(0, 24)).toEqual([
       'business_date', 'transaction_id', 'created_at', 'student_id', 'student_name_snapshot', 'type',
       'meal_price', 'paid_amount', 'amount', 'after_balance', 'menu_name_snapshot', 'vendor_name_snapshot',
@@ -73,14 +74,15 @@ describe('serializeCloudCsv', () => {
       'void_reason', 'deposit_amount', 'unpaid_amount', 'bento_count', 'other_meal_items',
     ]);
     expect(CLOUD_TRANSACTION_CSV_COLUMNS.slice(24)).toEqual([
-      'status', 'backfilled', 'source_seq', 'source_transaction_ids', 'balance_applicability',
+      'status', 'backfilled', 'source_seq', 'source_transaction_ids', 'balance_applicability', 'student_code',
     ]);
+    expect(row[CLOUD_TRANSACTION_CSV_COLUMNS.indexOf('student_code')]).toEqual(text('007'));
     expect(row[CLOUD_TRANSACTION_CSV_COLUMNS.indexOf('after_balance')]).toEqual(number(-8));
-    expect(buildCloudTransactionCsv([transaction])).toContain('"001"');
-    expect(buildCloudTransactionCsv([transaction])).toContain(',-8,');
+    expect(buildCloudTransactionCsv([transaction], students)).toContain('"001"');
+    expect(buildCloudTransactionCsv([transaction], students)).toContain(',-8,');
     expect(row[CLOUD_TRANSACTION_CSV_COLUMNS.indexOf('source_transaction_ids')]).toEqual(text('["tx-1"]'));
     const merged = buildCloudMergedTransactions([transaction]);
-    expect(buildCloudMergedTransactionCsv(merged)).toContain('[""tx-1""]');
+    expect(buildCloudMergedTransactionCsv(merged, students)).toContain('[""tx-1""]');
   });
 
   it('keeps cloud settlement export columns in the legacy order and appends cloud metadata', () => {
@@ -101,8 +103,7 @@ describe('serializeCloudCsv', () => {
       backfilled: true, sourceSeq: 9, afterBalance: -10,
     };
     expect(CLOUD_TRANSACTION_CSV_COLUMNS).not.toContain('paper_refs');
-    expect(CLOUD_TRANSACTION_CSV_COLUMNS.at(-1)).toBe('balance_applicability');
-    const row = buildCloudTransactionCsvRows([base])[0]!;
+    const row = buildCloudTransactionCsvRows([base], [])[0]!;
     expect(row).toHaveLength(CLOUD_TRANSACTION_CSV_COLUMNS.length);
     expect(row[CLOUD_TRANSACTION_CSV_COLUMNS.indexOf('note')]).toEqual(text('紙本A-0001：前天補登'));
   });

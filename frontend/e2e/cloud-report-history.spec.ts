@@ -506,7 +506,7 @@ test.describe('P12c cloud report and account history acceptance', () => {
           expect(csvRows[0]).toContain('source_seq');
           // #600: no paper_refs column; a former prefix stays in the note column as written.
           expect(csvRows[0]).not.toContain('paper_refs');
-          expect(csvRows[0].at(-1)).toBe('balance_applicability');
+          expect(csvRows[0].at(-1)).toBe('student_code');
           const noteColumn = csvRows[0].indexOf('note');
           expect(csvRows.slice(1).some(row => row[noteColumn]?.startsWith(PAPER_PREFIX))).toBe(true);
           const csvIds = exportedTransactionIds(csvRows);
