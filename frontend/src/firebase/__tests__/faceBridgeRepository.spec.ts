@@ -38,6 +38,7 @@ import {
   unbindBinding,
   type FaceBridgeCurrentUser,
 } from '../faceBridgeRepository';
+import { adminRunner } from './helpers/emulatorSetup';
 
 declare const process: { env: Record<string, string | undefined>; cwd: () => string };
 
@@ -185,6 +186,7 @@ describe('FaceOrder bridge domain strict decoders (contract-v3 fixture)', () => 
 });
 
 let env: RulesTestEnvironment;
+const admin = adminRunner(() => env);
 
 function staffDb(staff: typeof STAFF_A): Firestore {
   return env.authenticatedContext(staff.uid, {
@@ -200,14 +202,6 @@ function deviceDb(device: typeof DEVICE_A): Firestore {
     email_verified: true,
     firebase: { sign_in_provider: 'password' },
   }).firestore() as unknown as Firestore;
-}
-
-async function admin<T>(run: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => {
-    result = await run(context.firestore() as unknown as Firestore);
-  });
-  return result;
 }
 
 function makeStudentDoc(studentId: string, studentCode: string, displayName: string, status: 'active' | 'inactive' = 'active') {

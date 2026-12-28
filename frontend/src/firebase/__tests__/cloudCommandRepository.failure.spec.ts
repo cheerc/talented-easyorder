@@ -12,7 +12,6 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
-  type Firestore,
 } from 'firebase/firestore';
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { User } from 'firebase/auth';
@@ -26,6 +25,7 @@ import {
 } from '../cloudPendingJournal';
 import { SAFE_DIAGNOSTICS_STORAGE_KEY } from '../../errors/errorLogger';
 import { ENGINEERING_TERMS } from './helpers/plainMessage';
+import { adminRunner, fakeCurrentUser, googleDbFor } from './helpers/emulatorSetup';
 
 const PLAIN_WORDING_FORBIDDEN = /來源序號|資料序號|資料版本|學生版本|營業日版本|交易版本|revisions?|payload|command(?!\s*編號)|commandId|\bseq\b/i;
 type ServerRead = typeof import('firebase/firestore').getDocFromServer;
@@ -64,31 +64,8 @@ const operatorA = { uid: 'p05-failure-a', email: 'p05-failure-a@example.test', d
 const operatorB = { uid: 'p05-failure-b', email: 'p05-failure-b@example.test', displayName: 'Synthetic B', active: true };
 const studentId = '22222222-2222-4222-8222-222222222222';
 let env: RulesTestEnvironment;
-
-async function withAdmin<T>(callback: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => {
-    result = await callback(context.firestore() as unknown as Firestore);
-  });
-  return result;
-}
-
-function fakeCurrentUser(operator: typeof operatorA) {
-  return {
-    uid: operator.uid,
-    email: operator.email,
-    emailVerified: true,
-    providerData: [{ providerId: 'google.com' }],
-  } as unknown as User;
-}
-
-function dbFor(operator: typeof operatorA) {
-  return env.authenticatedContext(operator.uid, {
-    email: operator.email,
-    email_verified: true,
-    firebase: { sign_in_provider: 'google.com' },
-  }).firestore() as unknown as Firestore;
-}
+const withAdmin = adminRunner(() => env);
+const dbFor = googleDbFor(() => env);
 
 function repository(operator: typeof operatorA, pendingJournal?: CloudPendingJournal) {
   return createCloudCommandRepository(dbFor(operator), {

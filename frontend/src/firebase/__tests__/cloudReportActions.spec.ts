@@ -15,6 +15,7 @@ import { createCloudCommandRepository } from '../cloudCommandRepository';
 import { createCloudDayCloseRepository } from '../cloudDayCloseRepository';
 import { createCloudOrderRepository } from '../cloudOrderRepository';
 import { createCloudReportActionRepository } from '../cloudReportActionRepository';
+import { adminRunner, shiftDate } from './helpers/emulatorSetup';
 
 declare const process: { env: Record<string, string | undefined>; cwd: () => string };
 
@@ -30,14 +31,7 @@ const today = new Intl.DateTimeFormat('en-CA', {
 const operator = { uid: 'p12b-report-operator', email: 'p12b-report@example.test', displayName: 'Synthetic P12b', active: true };
 const studentId = '22222222-2222-4222-8222-222222222222';
 let env: RulesTestEnvironment;
-
-async function withAdmin<T>(callback: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => {
-    result = await callback(context.firestore() as unknown as Firestore);
-  });
-  return result;
-}
+const withAdmin = adminRunner(() => env);
 
 function fakeCurrentUser() {
   return {
@@ -76,12 +70,6 @@ function commandRepository() {
 
 function monthRange() {
   return { kind: 'custom' as const, startDate: today, endDate: shiftDate(today, 30) };
-}
-
-function shiftDate(date: string, offset: number): string {
-  const shifted = new Date(`${date}T00:00:00.000Z`);
-  shifted.setUTCDate(shifted.getUTCDate() + offset);
-  return shifted.toISOString().slice(0, 10);
 }
 
 function reportPayload(

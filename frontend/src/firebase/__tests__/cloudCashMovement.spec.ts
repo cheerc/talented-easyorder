@@ -8,7 +8,6 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import type { User } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -23,13 +22,9 @@ import {
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { fingerprintCommandInput, normalizeEnabledCommandInput } from '../../domain/cloudCommandSchema';
 import { expectedCashFromTotals } from '../../domain/cloudLedgerProjection';
-import {
-  createCloudOrderRepository,
-  type CreateCloudCashMovementInput,
-  type CreateCloudOrderInput,
-  type CreateCloudPaymentInput,
-} from '../cloudOrderRepository';
 import { plainMessage } from './helpers/plainMessage';
+import { adminRunner, fakeCurrentUser, googleDbFor, shiftDate, taipeiDate, uuid } from './helpers/emulatorSetup';
+import { cashRefundFixtures, seedCommandId, studentA, studentB } from './helpers/cashRefundFixtures';
 
 declare const process: { env: Record<string, string | undefined>; cwd: () => string };
 
@@ -42,89 +37,16 @@ const rulesPath = path.resolve(process.env.EASYORDER_TEST_RULES_PATH ?? defaultR
 
 const operatorA = { uid: 'p09-cash-a', email: 'p09-cash-a@example.test', displayName: 'Synthetic Cash A', active: true };
 const operatorB = { uid: 'p09-cash-b', email: 'p09-cash-b@example.test', displayName: 'Synthetic Cash B', active: true };
-const studentA = '11111111-1111-4111-8111-111111111111';
-const studentB = '22222222-2222-4222-8222-222222222222';
-const seedCommandId = '00000000-0000-4000-8000-000000000009';
 
 let env: RulesTestEnvironment;
 let today = '';
+const withAdmin = adminRunner(() => env);
+const authedDb = googleDbFor(() => env);
+const { repository, student, dayDoc, freshSnapshot, orderInput, paymentInput, cashInput, state } = cashRefundFixtures({ env: () => env, today: () => today, operatorA });
 
 // Emulator fixtures deliberately mutate nested Firestore maps to model raw SDK clients.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- map fields vary by attack case
 type RawMap = Record<string, any>;
-
-function taipeiDate(value: Date): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(value);
-}
-
-function shiftDate(date: string, offset: number): string {
-  const shifted = new Date(`${date}T00:00:00.000Z`);
-  shifted.setUTCDate(shifted.getUTCDate() + offset);
-  return shifted.toISOString().slice(0, 10);
-}
-
-async function withAdmin<T>(callback: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => {
-    result = await callback(context.firestore() as unknown as Firestore);
-  });
-  return result;
-}
-
-function fakeCurrentUser(operator: typeof operatorA) {
-  return {
-    uid: operator.uid,
-    email: operator.email,
-    emailVerified: true,
-    providerData: [{ providerId: 'google.com' }],
-  } as unknown as User;
-}
-
-function authedDb(operator: { uid: string; email: string }): Firestore {
-  return env.authenticatedContext(operator.uid, {
-    email: operator.email,
-    email_verified: true,
-    firebase: { sign_in_provider: 'google.com' },
-  }).firestore() as unknown as Firestore;
-}
-
-function repository(operator: typeof operatorA = operatorA) {
-  return createCloudOrderRepository(authedDb(operator), { currentUser: () => fakeCurrentUser(operator) });
-}
-
-function student(studentId: string, code: string, opening: number, displayName = `Synthetic ${code}`) {
-  return {
-    studentId, studentCode: code, displayName, aliases: [], status: 'active',
-    openingBalance: { amount: opening, asOfDate: shiftDate(today, -1), note: '', createdAt: serverTimestamp() },
-    currentBalance: opening, createdAt: serverTimestamp(), revision: 1,
-    lastCommandId: seedCommandId, updatedAt: serverTimestamp(),
-  };
-}
-
-function emptyTotals() {
-  return {
-    activeTransactionCount: 0, bentoCount: 0, otherMealCount: 0, mealTotal: 0,
-    retainedReceipts: 0, cashierIncome: 0, cashierExpense: 0, accountRefunds: 0,
-  };
-}
-
-function dayDoc(options: { status?: 'open' | 'closed' | 'reopened' | undefined; openingCash?: number | null; date?: string } = {}) {
-  const openingCash = options.openingCash === undefined ? 1000 : options.openingCash;
-  return {
-    status: options.status ?? 'open', revision: 1,
-    menu: {
-      businessDate: options.date ?? today, itemName: 'Synthetic Meal', price: 90, vendorId: 'p09-vendor',
-      vendorNameSnapshot: 'Synthetic Vendor', updatedAt: serverTimestamp(), revision: 1, inheritedFromDate: null,
-    },
-    openingCash,
-    openedBy: openingCash === null ? null : operatorA.uid,
-    openedAt: openingCash === null ? null : serverTimestamp(),
-    totals: emptyTotals(),
-    lastSettlementRevision: 0, lastCommandId: seedCommandId, updatedAt: serverTimestamp(),
-  };
-}
 
 async function seed(options: { dayStatus?: 'open' | 'closed' | 'reopened'; studentName?: string } = {}) {
   today = taipeiDate(new Date());
@@ -141,69 +63,6 @@ async function seed(options: { dayStatus?: 'open' | 'closed' | 'reopened'; stude
     await setDoc(doc(db, `students/${studentB}`), student(studentB, '002', 0));
     await setDoc(doc(db, 'studentCodes/002'), { studentId: studentB, lastCommandId: seedCommandId, updatedAt: serverTimestamp() });
     await setDoc(doc(db, `days/${today}`), dayDoc({ status: options.dayStatus }));
-  });
-}
-
-let idCounter = 0;
-function uuid(): string {
-  idCounter += 1;
-  return `${crypto.randomUUID().slice(0, 24)}${idCounter.toString(16).padStart(12, '0')}`;
-}
-
-async function freshSnapshot() {
-  return repository().loadSnapshot();
-}
-
-async function orderInput(studentId: string, overrides: Partial<CreateCloudOrderInput> = {}): Promise<CreateCloudOrderInput> {
-  const snapshot = await freshSnapshot();
-  const target = snapshot.students.find(item => item.studentId === studentId)!;
-  return {
-    commandId: uuid(), transactionId: uuid(), leaseEpoch: 1, studentId, dayId: snapshot.today,
-    expectedStudentRevision: target.revision, expectedDayRevision: snapshot.day!.revision,
-    mealKind: 'bento', mealPrice: snapshot.day!.menu!.price, paidAmount: 0,
-    menuRevision: snapshot.day!.menu!.revision, otherItemName: null, note: '',
-    ...overrides,
-  };
-}
-
-async function paymentInput(studentId: string, paidAmount: number, overrides: Partial<CreateCloudPaymentInput> = {}): Promise<CreateCloudPaymentInput> {
-  const snapshot = await freshSnapshot();
-  const target = snapshot.students.find(item => item.studentId === studentId)!;
-  return {
-    commandId: uuid(), transactionId: uuid(), leaseEpoch: 1, studentId, dayId: snapshot.today,
-    expectedStudentRevision: target.revision, expectedDayRevision: snapshot.day!.revision,
-    paidAmount, note: '', ...overrides,
-  };
-}
-
-async function cashInput(
-  direction: 'income' | 'expense',
-  amount: number,
-  overrides: Partial<CreateCloudCashMovementInput> = {},
-): Promise<CreateCloudCashMovementInput> {
-  const snapshot = await freshSnapshot();
-  return {
-    commandId: uuid(), transactionId: uuid(), leaseEpoch: 1, dayId: snapshot.today,
-    expectedDayRevision: snapshot.day!.revision, direction, amount,
-    reason: direction === 'expense' ? '付餐費給廠商' : '零錢補充', ...overrides,
-  };
-}
-
-async function state() {
-  return withAdmin(async db => {
-    const [head, day, a, b, transactions, commands] = await Promise.all([
-      getDoc(doc(db, 'system/dataHead')),
-      getDoc(doc(db, `days/${today}`)),
-      getDoc(doc(db, `students/${studentA}`)),
-      getDoc(doc(db, `students/${studentB}`)),
-      getDocs(collection(db, 'transactions')),
-      getDocs(collection(db, 'commands')),
-    ]);
-    return {
-      head: head.data(), day: day.data(), studentA: a.data(), studentB: b.data(),
-      transactions: transactions.docs.map(item => item.data()).sort((x, y) => x.createdSeq - y.createdSeq),
-      commandCount: commands.size,
-    };
   });
 }
 

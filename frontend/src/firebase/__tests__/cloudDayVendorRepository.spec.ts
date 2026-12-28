@@ -17,13 +17,13 @@ import {
   serverTimestamp,
   setDoc,
   writeBatch,
-  type Firestore,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   createCloudDayVendorRepository,
 } from '../cloudDayVendorRepository';
 import { plainMessage } from './helpers/plainMessage';
+import { adminRunner, googleDbFor, shiftDate } from './helpers/emulatorSetup';
 
 declare const process: { env: Record<string, string | undefined>; cwd: () => string };
 
@@ -41,6 +41,8 @@ const syntheticTimestamp = Timestamp.fromDate(new Date('2026-10-13T00:00:00.000Z
 let env: RulesTestEnvironment;
 let selectionDate = '';
 let targetDate = '';
+const withAdmin = adminRunner(() => env);
+const authedDb = googleDbFor(() => env);
 
 function taipeiDate(value: Timestamp): string {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -48,20 +50,6 @@ function taipeiDate(value: Timestamp): string {
   }).formatToParts(value.toDate());
   const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
   return `${part('year')}-${part('month')}-${part('day')}`;
-}
-
-function shiftDate(date: string, offset: number): string {
-  const shifted = new Date(`${date}T00:00:00.000Z`);
-  shifted.setUTCDate(shifted.getUTCDate() + offset);
-  return shifted.toISOString().slice(0, 10);
-}
-
-async function withAdmin<T>(callback: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => {
-    result = await callback(context.firestore() as unknown as Firestore);
-  });
-  return result;
 }
 
 function fakeCurrentUser(operator: typeof operatorA, overrides: Partial<User> = {}) {
@@ -72,14 +60,6 @@ function fakeCurrentUser(operator: typeof operatorA, overrides: Partial<User> = 
     providerData: [{ providerId: 'google.com' }],
     ...overrides,
   } as unknown as User;
-}
-
-function authedDb(operator: typeof operatorA): Firestore {
-  return env.authenticatedContext(operator.uid, {
-    email: operator.email,
-    email_verified: true,
-    firebase: { sign_in_provider: 'google.com' },
-  }).firestore() as unknown as Firestore;
 }
 
 function repository(operator: typeof operatorA, pageSize?: number) {

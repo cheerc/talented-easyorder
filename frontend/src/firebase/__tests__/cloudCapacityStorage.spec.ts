@@ -13,6 +13,7 @@ import { createCloudOrderRepository } from '../cloudOrderRepository';
 import { createCloudReportActionRepository } from '../cloudReportActionRepository';
 import { buildKindSteps, type KindScenarioDeps } from './helpers/kindScenario';
 import { R02_LEASE_EPOCH, R02_OPERATOR, operatorUser, seedEmptySource, uuid } from './helpers/r02Scenario';
+import { adminRunner, googleDbFor } from './helpers/emulatorSetup';
 
 /**
  * P16e storage footprints: what every committed command adds to the database, in bytes, by the official size formulas
@@ -69,18 +70,10 @@ let env: RulesTestEnvironment;
 let app: Firestore;
 let epoch = R02_LEASE_EPOCH;
 let nextId = 30_000;
+const admin = adminRunner(() => env);
+const dbFor = googleDbFor(() => env);
 const id = () => uuid(++nextId);
 
-function dbFor(identity: { uid: string; email: string }): Firestore {
-  return env.authenticatedContext(identity.uid, {
-    email: identity.email, email_verified: true, firebase: { sign_in_provider: 'google.com' },
-  }).firestore() as unknown as Firestore;
-}
-async function admin<T>(run: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => { result = await run(context.firestore() as unknown as Firestore); });
-  return result;
-}
 const adminData = (path: string) => admin(async db => (await getDoc(doc(db, path))).data());
 
 /** Every document of the collections the Rules allow, by path. */

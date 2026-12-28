@@ -19,12 +19,12 @@ import {
   setDoc,
   updateDoc,
   writeBatch,
-  type Firestore,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createCloudOrderRepository } from '../cloudOrderRepository';
 import { createCloudStudentRepository, listCloudStudents } from '../cloudStudentRepository';
 import { plainMessage } from './helpers/plainMessage';
+import { adminRunner, googleDbFor, shiftDate } from './helpers/emulatorSetup';
 
 declare const process: { env: Record<string, string | undefined>; cwd: () => string };
 
@@ -42,24 +42,12 @@ const operatorA = { uid: 'p06-list-operator-a', email: 'p06-list-a@example.test'
 const operatorB = { uid: 'p06-list-operator-b', email: 'p06-list-b@example.test', displayName: 'Synthetic List B', active: true };
 const syntheticTimestamp = Timestamp.fromDate(new Date('2026-10-13T00:00:00.000Z'));
 
-function shiftDate(date: string, offset: number): string {
-  const shifted = new Date(`${date}T00:00:00.000Z`);
-  shifted.setUTCDate(shifted.getUTCDate() + offset);
-  return shifted.toISOString().slice(0, 10);
-}
-
 let env: RulesTestEnvironment;
+const withAdmin = adminRunner(() => env);
+const authedDb = googleDbFor(() => env);
 
 function makeUuid(index: number): string {
   return `10000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`;
-}
-
-async function withAdmin<T>(callback: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => {
-    result = await callback(context.firestore() as unknown as Firestore);
-  });
-  return result;
 }
 
 function fakeCurrentUser(operator: typeof operatorA, overrides: Partial<User> = {}) {
@@ -70,14 +58,6 @@ function fakeCurrentUser(operator: typeof operatorA, overrides: Partial<User> = 
     providerData: [{ providerId: 'google.com' }],
     ...overrides,
   } as unknown as User;
-}
-
-function authedDb(operator: typeof operatorA): Firestore {
-  return env.authenticatedContext(operator.uid, {
-    email: operator.email,
-    email_verified: true,
-    firebase: { sign_in_provider: 'google.com' },
-  }).firestore() as unknown as Firestore;
 }
 
 function studentDocument(id: string, index: number) {

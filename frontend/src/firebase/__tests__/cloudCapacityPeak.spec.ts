@@ -1,13 +1,14 @@
 // @ts-expect-error Node-only file access loads the real Rules.
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { doc, getDoc, getDocs, collection, setDoc, type Firestore } from 'firebase/firestore';
+import { doc, getDoc, getDocs, collection, setDoc } from 'firebase/firestore';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createCloudCommandRepository } from '../cloudCommandRepository';
 import { createCloudOrderRepository } from '../cloudOrderRepository';
 import { meter, type MeterReport } from './helpers/firestoreMeter';
 import { today } from './helpers/kindScenario';
 import { R02_LEASE_EPOCH, R02_OPERATOR, operatorUser, seedEmptySource, uuid } from './helpers/r02Scenario';
+import { adminRunner, googleDbFor } from './helpers/emulatorSetup';
 
 /**
  * P16e peak and contention (plan P16e item 4), on the real Rules and the production repositories:
@@ -45,19 +46,11 @@ const studentIds = Array.from({ length: 6 }, (_item, index) => uuid(960_000 + in
 
 let env: RulesTestEnvironment;
 let nextId = 40_000;
+const admin = adminRunner(() => env);
+const dbFor = googleDbFor(() => env);
 const id = () => uuid(++nextId);
 const epoch = R02_LEASE_EPOCH;
 
-function dbFor(identity: { uid: string; email: string }): Firestore {
-  return env.authenticatedContext(identity.uid, {
-    email: identity.email, email_verified: true, firebase: { sign_in_provider: 'google.com' },
-  }).firestore() as unknown as Firestore;
-}
-async function admin<T>(run: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => { result = await run(context.firestore() as unknown as Firestore); });
-  return result;
-}
 const read = async (path: string) => (await admin(async db => (await getDoc(doc(db, path))).data())) as Record<string, number & string>;
 const countOf = (path: string) => admin(async db => (await getDocs(collection(db, path))).size);
 

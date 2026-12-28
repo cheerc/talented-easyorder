@@ -11,6 +11,7 @@ import { createCloudReadRepository } from '../cloudReadRepository';
 import { meter } from './helpers/firestoreMeter';
 import { today } from './helpers/kindScenario';
 import { R02_LEASE_EPOCH, R02_OPERATOR, operatorUser, seedEmptySource, shiftDay, uuid } from './helpers/r02Scenario';
+import { adminRunner, googleDbFor } from './helpers/emulatorSetup';
 
 /**
  * P16f2 page-level reductions on the production repositories and the real Rules (plan P16f §2 S4, S13): what the orders page
@@ -43,19 +44,11 @@ const students = Array.from({ length: STUDENTS }, (_item, index) => uuid(990_000
 
 let env: RulesTestEnvironment;
 let nextId = 70_000;
+const admin = adminRunner(() => env);
+const dbFor = googleDbFor(() => env);
 const id = () => uuid(++nextId);
 const epoch = R02_LEASE_EPOCH;
 
-function dbFor(identity: { uid: string; email: string }): Firestore {
-  return env.authenticatedContext(identity.uid, {
-    email: identity.email, email_verified: true, firebase: { sign_in_provider: 'google.com' },
-  }).firestore() as unknown as Firestore;
-}
-async function admin<T>(run: (db: Firestore) => Promise<T>): Promise<T> {
-  let result!: T;
-  await env.withSecurityRulesDisabled(async context => { result = await run(context.firestore() as unknown as Firestore); });
-  return result;
-}
 const read = async (path: string) => (await admin(async db => (await getDoc(doc(db, path))).data())) as Record<string, number & string>;
 
 describeWithEmulator('P16f2 page reduction: the orders page after a command, and the summary of a range', () => {
