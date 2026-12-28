@@ -22,12 +22,11 @@ import {
 } from './cloudCommandRepository';
 import type { CloudRecoveryReader } from './cloudRecoveryReader';
 import { dataHeadPath, dayPath } from './firestorePaths';
+import { UUID, plainRecord, exactKeys, validDate, timestampIso, isVerifiedGoogleUser } from './documentFields';
 
-type Data = Record<string, unknown>;
 type CurrentUser = Pick<User, 'uid' | 'email' | 'emailVerified' | 'providerData'>;
 
 const STUDENT_PAGE_SIZE = 200;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export interface CloudStudentRecord {
   studentId: string;
@@ -264,19 +263,6 @@ export interface CloudOpeningDayState {
   status: 'open' | 'closed' | 'reopened';
 }
 
-function plainRecord(value: unknown): value is Data {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-function exactKeys(value: unknown, keys: string[]): value is Data {
-  if (!plainRecord(value)) return false;
-  const expected = [...keys].sort();
-  const actual = Object.keys(value).sort();
-  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
-}
-
 function integer(value: unknown, minimum: number, maximum = 1_000_000_000): value is number {
   return typeof value === 'number'
     && Number.isSafeInteger(value)
@@ -285,24 +271,12 @@ function integer(value: unknown, minimum: number, maximum = 1_000_000_000): valu
     && value <= maximum;
 }
 
-function validDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
-
 function validStudentId(value: unknown): value is string {
   return typeof value === 'string' && UUID.test(value);
 }
 
 function validStudentCode(value: unknown): value is string {
   return typeof value === 'string' && STUDENT_CODE_REGEX.test(value);
-}
-
-function timestampIso(value: unknown): string | null {
-  if (!(value instanceof Timestamp)) return null;
-  const date = value.toDate();
-  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
 function decodeHead(value: unknown): { seq: number; datasetId: string; goLiveDate: string; maintenance: boolean } {
@@ -383,8 +357,7 @@ function readError(error: unknown): CloudStudentRepositoryError {
 
 function assertAuthenticated(options: CloudStudentRepositoryOptions): void {
   const user = options.currentUser ? options.currentUser() : getCurrentUser();
-  if (!user || !user.uid || !user.email || user.emailVerified !== true
-    || !user.providerData.some(provider => provider.providerId === 'google.com')) {
+  if (!isVerifiedGoogleUser(user)) {
     throw new CloudStudentRepositoryError('UNAUTHORIZED', '需要已驗證的 Google 操作員身分');
   }
 }

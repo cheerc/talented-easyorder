@@ -35,11 +35,13 @@ import {
 } from './cloudDayCloseRepository';
 import type { CloudOpeningContextLookup } from '../domain/openingPostClose';
 import { accessLeasePath, dataHeadPath, dayPath } from './firestorePaths';
+import {
+  UUID, plainRecord, exactKeys, validDate, timestampIso, taipeiDate, isVerifiedGoogleUser,
+} from './documentFields';
 
 type Data = Record<string, unknown>;
 type CurrentUser = Pick<User, 'uid' | 'email' | 'emailVerified' | 'providerData'>;
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PAGE_SIZE = 200;
 const MAX_VENDOR_DOCUMENTS = 500;
 
@@ -223,25 +225,6 @@ export interface CloudDayVendorRepository {
   readCommand(commandId: string): Promise<CommandReceipt | null>;
 }
 
-function isPlainRecord(value: unknown): value is Data {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-function hasExactKeys(value: unknown, keys: string[]): value is Data {
-  if (!isPlainRecord(value)) return false;
-  const expected = [...keys].sort();
-  const actual = Object.keys(value).sort();
-  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
-}
-
-function validDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
-
 function validVendorId(value: unknown): value is string {
   return typeof value === 'string' && value.length >= 1 && value.length <= 64 && !value.includes('/');
 }
@@ -249,20 +232,6 @@ function validVendorId(value: unknown): value is string {
 function integer(value: unknown, minimum = 0, maximum = Number.MAX_SAFE_INTEGER): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && !Object.is(value, -0)
     && value >= minimum && value <= maximum;
-}
-
-function timestampIso(value: unknown): string | null {
-  if (!(value instanceof Timestamp)) return null;
-  const date = value.toDate();
-  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
-}
-
-function taipeiDate(timestamp: Timestamp): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(timestamp.toDate());
-  const part = (type: string) => parts.find(value => value.type === type)?.value ?? '';
-  return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
 function currentUser(options: CloudDayVendorRepositoryOptions): CurrentUser | null {
@@ -326,8 +295,7 @@ function buildDayVendorCommand(intent: CloudDayVendorCommandIntent): CanonicalEn
 
 function requireGoogleUser(options: CloudDayVendorRepositoryOptions): CurrentUser {
   const user = currentUser(options);
-  if (!user?.uid || !user.email || user.emailVerified !== true
-    || !user.providerData.some(provider => provider.providerId === 'google.com')) {
+  if (!isVerifiedGoogleUser(user)) {
     throw new CloudDayVendorRepositoryError('UNAUTHORIZED', '需要已驗證的 Google 操作員身分');
   }
   return user;
@@ -346,7 +314,7 @@ function readError(error: unknown): CloudDayVendorRepositoryError {
 }
 
 function decodeHead(value: unknown): { seq: number; datasetId: string; goLiveDate: string } {
-  if (!hasExactKeys(value, ['schemaVersion', 'datasetId', 'seq', 'lastCommandId', 'maintenance', 'goLiveDate', 'updatedAt'])
+  if (!exactKeys(value, ['schemaVersion', 'datasetId', 'seq', 'lastCommandId', 'maintenance', 'goLiveDate', 'updatedAt'])
     || value.schemaVersion !== 1 || typeof value.datasetId !== 'string' || !value.datasetId
     || !integer(value.seq) || (value.lastCommandId !== null && typeof value.lastCommandId !== 'string')
     || typeof value.maintenance !== 'boolean' || !validDate(value.goLiveDate)
@@ -358,7 +326,7 @@ function decodeHead(value: unknown): { seq: number; datasetId: string; goLiveDat
 }
 
 function decodeLease(value: unknown, uid: string): { selectionDate: string } {
-  if (!hasExactKeys(value, ['holderUid', 'epoch', 'updatedAt'])
+  if (!exactKeys(value, ['holderUid', 'epoch', 'updatedAt'])
     || value.holderUid !== uid || !integer(value.epoch) || !(value.updatedAt instanceof Timestamp)) {
     throw new CloudDayVendorRepositoryError('LEASE_LOST', '目前無法確認登入狀態，請重新登入後再試。');
   }
@@ -368,8 +336,8 @@ function decodeLease(value: unknown, uid: string): { selectionDate: string } {
 function decodeVendor(id: string, value: unknown): CloudVendorRecord {
   const keys = ['vendorId', 'name', 'phone', 'note', 'status', 'deleted', 'createdAt', 'revision', 'lastCommandId', 'updatedAt'];
   // P2 (plan R8)：舊供應商只有 10 個欄位；存過便當清單的多一個合法的 menuItems，其他形狀一律拒絕。
-  const withList = isPlainRecord(value) && Object.hasOwn(value, 'menuItems');
-  if (!validVendorId(id) || !hasExactKeys(value, withList ? [...keys, 'menuItems'] : keys)
+  const withList = plainRecord(value) && Object.hasOwn(value, 'menuItems');
+  if (!validVendorId(id) || !exactKeys(value, withList ? [...keys, 'menuItems'] : keys)
     || (withList && !isVendorMenuItems(value.menuItems))
     || value.vendorId !== id
     || typeof value.name !== 'string' || value.name.length < 1 || value.name.length > 100
@@ -396,7 +364,7 @@ function decodeDay(id: string, value: unknown): CloudDayRecord {
     'status', 'revision', 'menu', 'openingCash', 'openedBy', 'openedAt', 'totals',
     'lastSettlementRevision', 'lastCommandId', 'updatedAt',
   ];
-  if (!validDate(id) || !hasExactKeys(value, keys)
+  if (!validDate(id) || !exactKeys(value, keys)
     || !['open', 'closed', 'reopened'].includes(String(value.status))
     || !integer(value.revision, 1)
     || (value.openingCash !== null && !integer(value.openingCash, 0, 20_000))
@@ -404,7 +372,7 @@ function decodeDay(id: string, value: unknown): CloudDayRecord {
     || (value.openedAt !== null && !(value.openedAt instanceof Timestamp))
     || ((value.openingCash === null) !== (value.openedBy === null))
     || ((value.openingCash === null) !== (value.openedAt === null))
-    || !hasExactKeys(value.totals, [
+    || !exactKeys(value.totals, [
       'activeTransactionCount', 'bentoCount', 'otherMealCount', 'mealTotal',
       'retainedReceipts', 'cashierIncome', 'cashierExpense', 'accountRefunds',
     ]) || !integer(value.totals.activeTransactionCount)
@@ -422,7 +390,7 @@ function decodeDay(id: string, value: unknown): CloudDayRecord {
   let menu: CloudDayMenuRecord | null = null;
   if (value.menu !== null) {
     const raw = value.menu;
-    if (!hasExactKeys(raw, [
+    if (!exactKeys(raw, [
       'businessDate', 'itemName', 'price', 'vendorId', 'vendorNameSnapshot', 'updatedAt', 'revision', 'inheritedFromDate',
     ]) || raw.businessDate !== id || !validDate(raw.businessDate)
       || typeof raw.itemName !== 'string' || raw.itemName.length < 1 || raw.itemName.length > 100

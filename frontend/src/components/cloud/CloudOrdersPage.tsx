@@ -46,6 +46,7 @@ import { cloudPendingJournalForRepository, type PendingCommandIdentity } from '.
 import { CloudAccountBalance } from './CloudAccountBalance';
 import { formatAccountBalance, formatAccountBalanceText } from './accountBalance';
 import './CloudOrdersPage.css';
+import { errorCode, isAuthorizationLoss, clientCommandId } from './commandFlowText';
 
 export interface CloudOrdersPageProps {
   db: Firestore;
@@ -219,10 +220,6 @@ function initialState(scopeKey: string): OrdersPageState {
   };
 }
 
-function errorCode(error: unknown): string {
-  return error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
-}
-
 function errorText(error: unknown): string {
   const code = errorCode(error);
   if (code === 'OFFLINE') return '目前無法連線到雲端，沒有顯示本機或不完整資料。請恢復連線後重新載入。';
@@ -240,10 +237,6 @@ function errorText(error: unknown): string {
     if (typeof message === 'string' && message) return message;
   }
   return '雲端訂餐資料無法讀取。請重新載入。';
-}
-
-function isAuthorizationLoss(error: unknown): boolean {
-  return ['LEASE_LOST', 'UNAUTHORIZED', 'ACCESS_BUSY'].includes(errorCode(error));
 }
 
 function uidFromIdentityKey(identityKey: string, leaseEpoch: number): string | null {
@@ -374,14 +367,6 @@ function parseAmount(text: string, emptyAs: number | null): number | null {
   if (!/^\d{1,7}$/.test(trimmed)) return null;
   const value = Number(trimmed);
   return value <= 1_000_000 ? value : null;
-}
-
-function newId(): string | null {
-  try {
-    return crypto.randomUUID();
-  } catch {
-    return null;
-  }
 }
 
 /** Note and reason cap of the Rules (spec §6.1). */
@@ -1347,8 +1332,8 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
       setPageStateRaw(previous => ({ ...previous, confirmDuplicateOpen: false, actionError: NOTE_TOO_LONG_ERROR }));
       return;
     }
-    const commandId = newId();
-    const transactionId = newId();
+    const commandId = clientCommandId();
+    const transactionId = clientCommandId();
     if (!commandId || !transactionId) {
       setPageStateRaw(previous => ({ ...previous, confirmDuplicateOpen: false, actionError: '此瀏覽器無法產生安全的命令編號，未送出。' }));
       return;
@@ -1393,8 +1378,8 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
       setPageStateRaw(previous => ({ ...previous, actionError: NOTE_TOO_LONG_ERROR }));
       return;
     }
-    const commandId = newId();
-    const transactionId = newId();
+    const commandId = clientCommandId();
+    const transactionId = clientCommandId();
     if (!commandId || !transactionId) {
       setPageStateRaw(previous => ({ ...previous, actionError: '此瀏覽器無法產生安全的命令編號，未送出。' }));
       return;
@@ -1427,8 +1412,8 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
       setPageStateRaw(previous => ({ ...previous, actionError: '櫃台收支原因必填，且不能超過 500 字' }));
       return;
     }
-    const commandId = newId();
-    const transactionId = newId();
+    const commandId = clientCommandId();
+    const transactionId = clientCommandId();
     if (!commandId || !transactionId) {
       setPageStateRaw(previous => ({ ...previous, actionError: '此瀏覽器無法產生安全的命令編號，未送出。' }));
       return;
@@ -1478,8 +1463,8 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
     if (selectedStudent.status === 'deleted') return;
     const reason = page.refundReason.trim();
     if (!reason || reason.length > 500) return;
-    const commandId = newId();
-    const transactionId = newId();
+    const commandId = clientCommandId();
+    const transactionId = clientCommandId();
     if (!commandId || !transactionId) {
       setPageStateRaw(previous => ({ ...previous, refundConfirmOpen: false, actionError: '此瀏覽器無法產生安全的命令編號，未送出。' }));
       return;
@@ -1512,7 +1497,7 @@ export function CloudOrdersPage({ db, leaseEpoch, identityKey, onNavigationState
       setPageStateRaw(previous => ({ ...previous, actionError: DELETED_ACCOUNT_FROZEN }));
       return false;
     }
-    const commandId = newId();
+    const commandId = clientCommandId();
     if (!commandId) {
       setPageStateRaw(previous => ({ ...previous, actionError: '此瀏覽器無法產生安全的命令編號，未送出。' }));
       return false;
