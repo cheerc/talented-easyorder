@@ -54,7 +54,7 @@ import {
   type CloudRecoveryReader,
   type RecoveryDocumentSnapshot,
 } from './cloudRecoveryReader';
-import { plainRecord, validDate, isVerifiedGoogleUser } from './documentFields';
+import { plainRecord, exactKeys, validDate, taipeiDate, isVerifiedGoogleUser } from './documentFields';
 
 type Data = Record<string, unknown>;
 type CurrentUser = Pick<User, 'uid' | 'email' | 'emailVerified' | 'providerData'>;
@@ -190,12 +190,6 @@ function errorResult(code: CommandErrorCode, message: string): CommandResult {
 
 const LOCAL_STORAGE_UNAVAILABLE_MESSAGE = '尚未送出，無法安全保存確認編號；請重試本機儲存檢查，或改用紙本流程。';
 
-function hasExactKeys(value: unknown, keys: string[]): value is Data {
-  if (!plainRecord(value)) return false;
-  const actual = Object.keys(value).sort();
-  return actual.length === keys.length && actual.every((key, index) => key === [...keys].sort()[index]);
-}
-
 function integer(value: unknown, minimum = 0): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && !Object.is(value, -0) && value >= minimum;
 }
@@ -208,7 +202,7 @@ function sameStringList(left: unknown, right: unknown): boolean {
 
 function decodeHead(value: unknown): Data {
   const keys = ['schemaVersion', 'datasetId', 'seq', 'lastCommandId', 'maintenance', 'goLiveDate', 'updatedAt'];
-  if (!hasExactKeys(value, keys)
+  if (!exactKeys(value, keys)
     || value.schemaVersion !== 1
     || typeof value.datasetId !== 'string' || value.datasetId.length === 0
     || !integer(value.seq)
@@ -222,7 +216,7 @@ function decodeHead(value: unknown): Data {
 }
 
 function decodeLease(value: unknown): Data {
-  if (!hasExactKeys(value, ['holderUid', 'epoch', 'updatedAt'])
+  if (!exactKeys(value, ['holderUid', 'epoch', 'updatedAt'])
     || (value.holderUid !== null && (typeof value.holderUid !== 'string' || value.holderUid.length === 0))
     || !integer(value.epoch)
     || !(value.updatedAt instanceof Timestamp)) {
@@ -233,14 +227,14 @@ function decodeLease(value: unknown): Data {
 
 function decodeStudent(value: unknown): Data {
   const keys = ['studentId', 'studentCode', 'displayName', 'aliases', 'status', 'openingBalance', 'currentBalance', 'createdAt', 'revision', 'lastCommandId', 'updatedAt'];
-  if (!hasExactKeys(value, keys)
+  if (!exactKeys(value, keys)
     || typeof value.studentId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.studentId)
     || typeof value.studentCode !== 'string' || !STUDENT_CODE_REGEX.test(value.studentCode)
     || typeof value.displayName !== 'string' || value.displayName.length < 1 || value.displayName.length > 100
     || !Array.isArray(value.aliases) || value.aliases.length > 10 || !value.aliases.every(x => typeof x === 'string' && x.length > 0 && x.length <= 100)
     || (value.status !== 'active' && value.status !== 'inactive' && value.status !== 'deleted')
     || !plainRecord(value.openingBalance)
-    || !hasExactKeys(value.openingBalance, ['amount', 'asOfDate', 'note', 'createdAt'])
+    || !exactKeys(value.openingBalance, ['amount', 'asOfDate', 'note', 'createdAt'])
     || !integer(value.openingBalance.amount, -1_000_000_000)
     || !validDate(value.openingBalance.asOfDate)
     || typeof value.openingBalance.note !== 'string' || value.openingBalance.note.length > 500
@@ -258,7 +252,7 @@ function decodeStudent(value: unknown): Data {
 
 function decodeDay(value: unknown): Data {
   const keys = ['status', 'revision', 'menu', 'openingCash', 'openedBy', 'openedAt', 'totals', 'lastSettlementRevision', 'lastCommandId', 'updatedAt'];
-  if (!hasExactKeys(value, keys)
+  if (!exactKeys(value, keys)
     || !['open', 'closed', 'reopened'].includes(String(value.status))
     || !integer(value.revision, 1)
     || (value.openingCash !== null && (!integer(value.openingCash) || value.openingCash > 20_000))
@@ -267,7 +261,7 @@ function decodeDay(value: unknown): Data {
     || ((value.openingCash === null) !== (value.openedBy === null))
     || ((value.openingCash === null) !== (value.openedAt === null))
     || !plainRecord(value.totals)
-    || !hasExactKeys(value.totals, ['activeTransactionCount', 'bentoCount', 'otherMealCount', 'mealTotal', 'retainedReceipts', 'cashierIncome', 'cashierExpense', 'accountRefunds'])
+    || !exactKeys(value.totals, ['activeTransactionCount', 'bentoCount', 'otherMealCount', 'mealTotal', 'retainedReceipts', 'cashierIncome', 'cashierExpense', 'accountRefunds'])
     || !integer(value.totals.activeTransactionCount)
     || !integer(value.totals.bentoCount)
     || !integer(value.totals.otherMealCount)
@@ -284,7 +278,7 @@ function decodeDay(value: unknown): Data {
   if (value.menu !== null) {
     const menu = value.menu;
     if (!plainRecord(menu)
-      || !hasExactKeys(menu, ['businessDate', 'itemName', 'price', 'vendorId', 'vendorNameSnapshot', 'updatedAt', 'revision', 'inheritedFromDate'])
+      || !exactKeys(menu, ['businessDate', 'itemName', 'price', 'vendorId', 'vendorNameSnapshot', 'updatedAt', 'revision', 'inheritedFromDate'])
       || !validDate(menu.businessDate)
       || typeof menu.itemName !== 'string' || menu.itemName.length < 1 || menu.itemName.length > 100
       || !integer(menu.price, 1) || menu.price > 1_000_000
@@ -303,7 +297,7 @@ function decodeVendor(value: unknown): Data {
   // P2 (plan R8): an older vendor has these 10 fields; one saved since the bento list also has a legal `menuItems`.
   const keys = ['vendorId', 'name', 'phone', 'note', 'status', 'deleted', 'createdAt', 'revision', 'lastCommandId', 'updatedAt'];
   const withList = plainRecord(value) && Object.hasOwn(value, 'menuItems');
-  if (!hasExactKeys(value, withList ? [...keys, 'menuItems'] : keys)
+  if (!exactKeys(value, withList ? [...keys, 'menuItems'] : keys)
     || (withList && !isVendorMenuItems(value.menuItems))
     || typeof value.vendorId !== 'string' || value.vendorId.length < 1 || value.vendorId.length > 64 || value.vendorId.includes('/')
     || typeof value.name !== 'string' || value.name.length < 1 || value.name.length > 100
@@ -326,7 +320,7 @@ function decodeTransaction(value: unknown): Data {
     'otherItemName', 'status', 'revision', 'createdAt', 'createdSeq', 'operatorUid', 'operatorEmail',
     'sourceDevice', 'note', 'lastCommandId', 'updatedAt',
   ];
-  if (!hasExactKeys(value, keys)
+  if (!exactKeys(value, keys)
     || typeof value.transactionId !== 'string' || typeof value.studentId !== 'string' || !validDate(value.businessDate)
     || !['order', 'payment', 'expense', 'refund'].includes(String(value.type))
     || (value.mealKind !== null && value.mealKind !== 'bento' && value.mealKind !== 'other')
@@ -340,14 +334,6 @@ function decodeTransaction(value: unknown): Data {
     throw new RejectCommand('UNSUPPORTED_SCHEMA', '交易資料格式異常，請停止操作並聯絡維護者');
   }
   return value;
-}
-
-function taipeiCalendarDate(timestamp: Timestamp): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(timestamp.toDate());
-  const part = (type: string) => parts.find(item => item.type === type)?.value ?? '';
-  return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
 function getCurrentUser(options: CloudCommandRepositoryOptions): CurrentUser | null {
@@ -451,7 +437,7 @@ type Diagnosis = CommandErrorCode | 'DAY_REOPENED_NO_MARKER' | 'DAY_NOT_BACKFILL
 async function diagnoseTransactionDay(db: Firestore, dayId: string, dayValue: Data): Promise<Diagnosis> {
   const lease = await getDocFromServer(doc(db, accessLeasePath()));
   if (!lease.exists()) return 'INVALID_INPUT';
-  const today = taipeiCalendarDate((lease.data() as Data).updatedAt as Timestamp);
+  const today = taipeiDate((lease.data() as Data).updatedAt as Timestamp);
   if (dayId === today) return dayValue.status === 'closed' ? 'DAY_CLOSED' : 'INVALID_INPUT';
   if (dayValue.status === 'closed') return 'DAY_CLOSED';
   if (dayId > today) return 'INVALID_INPUT';
@@ -1288,7 +1274,7 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
           const dayBefore = decodeDay(daySnapshot.data());
           checkRevision(dayBefore.revision, input.expectedRevisions.day, '營業日版本');
           checkRevision(dayBefore.lastSettlementRevision, input.expectedRevisions.settlement, '日結版本');
-          if (dayId > taipeiCalendarDate(Timestamp.now())) throw new RejectCommand('INVALID_INPUT', '未來日期不能關帳或重開');
+          if (dayId > taipeiDate(Timestamp.now())) throw new RejectCommand('INVALID_INPUT', '未來日期不能關帳或重開');
           if (close && dayBefore.status === 'closed') throw new RejectCommand('DAY_CLOSED', '這個營業日已關帳');
           if (!close && dayBefore.status !== 'closed') throw new RejectCommand('INVALID_INPUT', '只有已關帳的營業日可以重開');
           if (close && dayBefore.openingCash === null) throw new RejectCommand('INVALID_INPUT', '尚未確認開帳現金，不能關帳');
@@ -1374,7 +1360,7 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
           checkRevision(dayBefore.revision, input.expectedRevisions.day, '營業日版本');
           if (dayBefore.status === 'closed') throw new RejectCommand('DAY_CLOSED', '已關帳的營業日不能補開帳');
           requireDateAfterGoLive(dayId, String(headBefore.goLiveDate));
-          const today = taipeiCalendarDate((leaseSnapshot.data() as Data).updatedAt as Timestamp);
+          const today = taipeiDate((leaseSnapshot.data() as Data).updatedAt as Timestamp);
           if (dayId >= today) throw new RejectCommand('INVALID_INPUT', '只有今天以前的營業日可以補開帳；今天請直接確認開帳現金');
           if (dayBefore.openingCash !== null) throw new RejectCommand('INVALID_INPUT', '這個營業日已確認開帳現金，不需補開帳');
           const payload = input.payload as { openingCash: number; reason: string };
@@ -1405,7 +1391,7 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
             throw new RejectCommand('DAY_CLOSED', '關過帳的營業日不能用補登修改');
           }
           requireDateAfterGoLive(dayId, String(headBefore.goLiveDate));
-          const today = taipeiCalendarDate((leaseSnapshot.data() as Data).updatedAt as Timestamp);
+          const today = taipeiDate((leaseSnapshot.data() as Data).updatedAt as Timestamp);
           if (dayId >= today) throw new RejectCommand('INVALID_INPUT', '只有今天以前的營業日可以補登；今天請直接登錄');
           const markerRef = doc(db, backfillDayPath(dayId));
           if ((await tx.get(markerRef)).exists()) throw new RejectCommand('INVALID_INPUT', '這個營業日已經在補登中');
@@ -1610,7 +1596,7 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
             if (input.expectedRevisions.headSeq !== headBefore.seq) {
               throw new RejectCommand('REVISION_CONFLICT', '讀取菜單來源後雲端資料已變更，請重新載入');
             }
-            if (taipeiCalendarDate((leaseSnapshot.data() as Data).updatedAt as Timestamp) !== payload.selectionDate) {
+            if (taipeiDate((leaseSnapshot.data() as Data).updatedAt as Timestamp) !== payload.selectionDate) {
               throw new RejectCommand('REVISION_CONFLICT', '日期已更新（可能剛過午夜），請重新載入後再儲存菜單。');
             }
             if (!vendorSnapshot?.exists()) throw new RejectCommand('INVALID_INPUT', '菜單供應商不存在');
@@ -1662,7 +1648,7 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
           }
 
           const payload = input.payload;
-          const today = taipeiCalendarDate((leaseSnapshot.data() as Data).updatedAt as Timestamp);
+          const today = taipeiDate((leaseSnapshot.data() as Data).updatedAt as Timestamp);
           if (input.targets.dayId !== today) throw new RejectCommand('INVALID_INPUT', '開帳現金只可設定伺服器台北今日');
           const wasUnconfirmed = dayBefore.openingCash === null;
           const dayAfter: Data = {
@@ -1985,7 +1971,7 @@ export function createCloudCommandRepository(db: Firestore, options: CloudComman
           if (dayBefore.status === 'closed') throw new RejectCommand('DAY_CLOSED', '該日已關帳，不能更正');
           requireDateAfterGoLive(dayId, String(headBefore.goLiveDate));
           if (mutation.kind === 'CancelRefund' || mutation.kind === 'Undo') {
-            const today = taipeiCalendarDate((leaseSnapshot.data() as Data).updatedAt as Timestamp);
+            const today = taipeiDate((leaseSnapshot.data() as Data).updatedAt as Timestamp);
             if (dayId !== today) throw new RejectCommand('INVALID_INPUT', '只能撤回或退還台北今天的交易');
           }
           if (mutation.kind === 'Undo' && (transactionBefore.revision !== 1 || transactionBefore.operatorUid !== user.uid
