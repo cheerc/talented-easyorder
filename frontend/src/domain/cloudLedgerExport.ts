@@ -110,7 +110,7 @@ function optionalNumber(value: number | undefined): CloudCsvCell {
   return value === undefined ? text('') : numeric(value);
 }
 
-/** student_code is the account's number at export time; rows of the cashier have none. */
+/** student_code is the account's number when the report was read; rows of the cashier have none. */
 export function buildCloudTransactionCsvRows(
   transactions: readonly (CloudReportTransaction | CloudMergedTransaction)[],
   students: readonly CloudReportStudent[],
