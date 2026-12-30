@@ -54,6 +54,27 @@
 2. fixture 兩邊逐位元相同；平板 repo 的 CI 會比對。
 3. 新欄位要讓已安裝的舊平板與已開著的舊櫃台分頁都不會壞；部署順序寫在契約 §3.11。
 
+## High-Risk 範圍
+
+符合下面任一項的 PR 就是 High-Risk：出錯會影響錢、授權或既有資料，需要更嚴格的獨立審查。開 PR 或派工時先對照這一節；審查標準見 [`REVIEW.md`](REVIEW.md)，由誰審查、誰合併依 [CONTRIBUTING.md](CONTRIBUTING.md#合併)。
+
+**看路徑**，改到以下檔案就算：
+
+| 範圍 | 路徑 | 風險 |
+|---|---|---|
+| 帳務與命令 | `frontend/src/domain/**`、`frontend/src/firebase/**` | 餘額或現金算錯、重複收款、結果未知卻當成失敗重送 |
+| Rules、登入與使用權 | `firestore.rules`、`firestore.indexes.json`、`frontend/src/auth/**`、`frontend/src/providers/**`、`frontend/src/appMode.ts` | 授權放寬、兩台裝置同時操作、缺設定時沒有停下 |
+| 備份、還原與資料維護 | `frontend/src/firebase/cloudBackup*.ts`、`frontend/src/maintenance/**`、`scripts/easyorder-data-maintenance.mjs` | 舊資料或已匯出的備份讀不回來 |
+| 平板橋接 | `frontend/src/domain/faceBridge.ts`、`frontend/src/firebase/faceBridgeRepository.ts`、`frontend/src/firebase/faceOrderConsumer.ts`、`frontend/src/hooks/useFaceOrderConsumer.ts`、`frontend/src/firebase/__tests__/fixtures/faceBridge/**`、`docs/superpowers/specs/faceorder-handoff-spec.md` | 已安裝的平板或已開著的櫃台分頁壞掉、送錯帳戶 |
+| 部署、機密與 CI | `deploy.sh`、`firebase.json`、`vercel.json`、`frontend/index.html`（CSP）、`.github/workflows/**`、`.github/actions/**`、`scripts/**` | 正式環境被誤部署、機密外洩、CI 檢查被削弱 |
+
+**看行為**，路徑不在上表也算：
+
+- `frontend/src/` 其他檔案（例如 `App.tsx`、`components/`、`hooks/`、`store/`）中，改到送出、防連按、結果未知的復原、金額計算、缺設定時停下或登出清除資料的部分。
+- 刪除、放寬或略過上述範圍的測試或 CI 檢查，包含改測試、型別與 lint 的設定檔。
+
+**不列入**（即使路徑在上表）：純版面、樣式與文案，不改規則的文件，只新增測試。無法確定時，視為 High-Risk。
+
 ## 文件
 
 - 一件事只寫一處，其他地方用連結。命令與路徑寫之前先核對存在；`node scripts/check-docs.mjs` 會檢查連結、錨點與路徑。
