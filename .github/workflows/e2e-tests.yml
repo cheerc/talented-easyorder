@@ -70,7 +70,7 @@ jobs:
       - name: Install system packages via apt (Playwright deps and PDF tools)
         timeout-minutes: 9
         run: |
-          printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "20";' 'Acquire::https::Timeout "20";' 'DPkg::Lock::Timeout "60";' | sudo tee /etc/apt/apt.conf.d/99ci-bounded
+          printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Dl-Limit "30";' 'Acquire::https::Dl-Limit "0";' 'Acquire::http::Timeout "20";' 'Acquire::https::Timeout "20";' 'DPkg::Lock::Timeout "60";' | sudo tee /etc/apt/apt.conf.d/99ci-bounded
           for attempt in 1 2; do
             echo "::group::apt attempt $attempt/2: playwright install-deps chromium + poppler-utils"
             timeout 240 bash -c 'npx playwright install-deps chromium && sudo apt-get install --no-install-recommends -y poppler-utils' && { echo "::endgroup::"; exit 0; }
