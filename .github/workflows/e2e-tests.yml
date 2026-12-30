@@ -81,6 +81,9 @@ jobs:
             sudo pkill -TERM -x apt-get || true
             sleep 3
             sudo dpkg --configure -a || true
+            # apt 只在鏡像連不上時換下一個，速度極慢時不會換（#822：165 kB/s，兩次嘗試都耗在同一個 azure 鏡像）。
+            # 所以重試前把 runner 的鏡像清單換成 Ubuntu 官方站，不再走剛剛失敗的那一個。
+            echo 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt
             if [ "$status" -eq 124 ]; then reason="timed out after 240s"; else reason="exit $status"; fi
             echo "::warning::apt attempt $attempt/2 failed ($reason)"
           done

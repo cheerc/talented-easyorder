@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -172,6 +174,61 @@ test('a timed-out apt attempt reaps the orphaned root apt-get before the retry s
   assert.ok(loop.indexOf(reap) > loop.indexOf('timeout 240 bash -c'), 'reaping happens after the attempt');
   assert.ok(loop.indexOf(reap) < loop.indexOf('done'), 'reaping happens inside the retry loop, before the next attempt');
   assert.match(loop, /sudo dpkg --configure -a/, 'repair an interrupted dpkg state before retrying');
+});
+
+// Issue #822, run 52631519338: one runner reached the Azure mirror at 165 kB/s and slower while the
+// other eight shards got 10+ MB/s from the same mirror. apt only leaves the priority:1 mirror when it
+// fails, not when it is slow, so both 240s attempts ran out on the same link.
+// Runs the step's real script with /etc/apt redirected to a sandbox and system commands stubbed.
+const AZURE = 'http://azure.archive.ubuntu.com/ubuntu/';
+const runAptStep = (attemptExitCodes) => {
+  const root = mkdtempSync(join(tmpdir(), 'e2e-apt-'));
+  try {
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    mkdirSync(join(root, 'apt.conf.d'));
+    const mirrors = join(root, 'apt-mirrors.txt');
+    const initial = `${AZURE}\tpriority:1\nhttps://archive.ubuntu.com/ubuntu/\tpriority:2\nhttps://security.ubuntu.com/ubuntu/\tpriority:3\n`;
+    writeFileSync(mirrors, initial);
+    const stub = (name, body) => writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+    stub('sudo', 'exec "$@"');
+    for (const name of ['pkill', 'dpkg', 'sleep']) stub(name, 'exit 0');
+    // Stands in for one install attempt: records the mirror list apt would use, then exits as scripted.
+    stub('timeout', `n=$(cat "${root}/count" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "${root}/count"
+cp "${mirrors}" "${root}/mirrors-$n"
+codes=(${attemptExitCodes.join(' ')}); exit "\${codes[$((n - 1))]}"`);
+    const script = (stepNamed(/apt/i)?.split(/\n {8}run: \|\n/)[1] ?? '')
+      .replace(/^ {10}/gm, '').replaceAll('/etc/apt/', `${root}/`);
+    const result = spawnSync('bash', ['-e', '-c', script], {
+      encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+    });
+    const attempts = Number(readFileSync(join(root, 'count'), 'utf8'));
+    return {
+      status: result.status, output: result.stdout + result.stderr, initial,
+      mirrors: Array.from({ length: attempts }, (_, i) => readFileSync(join(root, `mirrors-${i + 1}`), 'utf8')),
+    };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+};
+
+test('the apt retry leaves the mirror that just timed out instead of repeating the same slow link', () => {
+  const { status, mirrors, initial, output } = runAptStep([124, 0]);
+  assert.equal(status, 0, output);
+  assert.equal(mirrors.length, 2);
+  assert.equal(mirrors[0], initial, 'the first attempt keeps the runner default');
+  assert.doesNotMatch(mirrors[1], /azure\.archive\.ubuntu\.com/, 'the retry must not use the Azure mirror again');
+  assert.match(mirrors[1], /^https:\/\/archive\.ubuntu\.com\/ubuntu\/(\s|$)/m, 'the retry needs a usable mirror');
+});
+
+test('the apt step still installs once on success and still fails after two failed attempts', () => {
+  const ok = runAptStep([0]);
+  assert.equal(ok.status, 0, ok.output);
+  assert.equal(ok.mirrors.length, 1);
+  const failed = runAptStep([124, 124]);
+  assert.equal(failed.status, 1);
+  assert.equal(failed.mirrors.length, 2);
+  assert.match(failed.output, /::error::apt install/);
 });
 
 test('install steps plus observed suite budget still fit inside the job timeout', () => {
